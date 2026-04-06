@@ -57,6 +57,8 @@ public class SettingsActivity extends AppCompatActivity {
                 "application/octet-stream",
                 "*/*"
         }));
+        findViewById(R.id.row_category_manage).setOnClickListener(v ->
+                startActivity(new Intent(this, CategoryManagementActivity.class)));
         findViewById(R.id.row_about_app).setOnClickListener(v ->
                 Toast.makeText(this, R.string.placeholder_action, Toast.LENGTH_SHORT).show());
     }

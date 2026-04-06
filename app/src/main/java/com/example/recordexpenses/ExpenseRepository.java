@@ -3,8 +3,11 @@ package com.example.recordexpenses;
 import android.content.Context;
 
 import com.example.recordexpenses.dao.CategoryStat;
+import com.example.recordexpenses.dao.CategoryDao;
 import com.example.recordexpenses.dao.ExpenseDao;
+import com.example.recordexpenses.database.AppDatabase;
 import com.example.recordexpenses.database.DatabaseProvider;
+import com.example.recordexpenses.model.Category;
 import com.example.recordexpenses.model.Expense;
 
 import java.text.SimpleDateFormat;
@@ -25,15 +28,23 @@ public class ExpenseRepository {
     public static final int PERIOD_MONTH = 1;
     public static final int PERIOD_YEAR = 2;
 
+    private final AppDatabase database;
+    private final CategoryDao categoryDao;
     private final ExpenseDao expenseDao;
 
     public ExpenseRepository(Context context) {
-        expenseDao = DatabaseProvider.getDatabase(context).expenseDao();
+        database = DatabaseProvider.getDatabase(context);
+        categoryDao = database.categoryDao();
+        expenseDao = database.expenseDao();
     }
 
     public MonthOverview getCurrentMonthOverview() {
         Calendar calendar = Calendar.getInstance();
         return getMonthOverview(calendar.get(Calendar.YEAR), calendar.get(Calendar.MONTH));
+    }
+
+    public void insertExpense(Expense expense) {
+        expenseDao.insertExpense(expense);
     }
 
     public MonthOverview getMonthOverview(int year, int month) {
@@ -94,6 +105,7 @@ public class ExpenseRepository {
         DateRange range = createRangeForPeriod(period);
         List<Expense> expenses = expenseDao.getExpensesByTypeAndDateRange(type, range.start, range.end);
         List<CategoryStat> categoryStats = expenseDao.getCategoryStatsByType(type, range.start, range.end);
+        List<Category> categories = getCategoriesByType(type);
 
         double totalAmount = 0D;
         for (Expense expense : expenses) {
@@ -102,7 +114,7 @@ public class ExpenseRepository {
 
         return new ChartData(
                 buildTrendPoints(expenses, period, range),
-                buildRankingItems(categoryStats, totalAmount),
+                buildRankingItems(categoryStats, totalAmount, categories),
                 totalAmount,
                 expenses.isEmpty() ? 0D : totalAmount / expenses.size(),
                 range
@@ -129,11 +141,106 @@ public class ExpenseRepository {
         return new UserStats(allExpenses.size(), (int) diffDays, totalAmount);
     }
 
-    private List<RankingItemModel> buildRankingItems(List<CategoryStat> stats, double totalAmount) {
+    public List<Category> getCategoriesByType(int type) {
+        ensureCategoriesSeeded();
+        return categoryDao.getCategoriesByType(type);
+    }
+
+    public Category addCategory(int type, String name, int iconResId) {
+        String normalizedName = normalizeCategoryName(name);
+        if (normalizedName.isEmpty()) {
+            throw new IllegalArgumentException("分类名称不能为空");
+        }
+        ensureCategoriesSeeded();
+        if (categoryDao.countByTypeAndNameExcludeId(type, normalizedName, 0L) > 0) {
+            throw new IllegalArgumentException("同类型下分类名称不能重复");
+        }
+        List<Category> categories = categoryDao.getCategoriesByType(type);
+        int nextSortOrder = categories.isEmpty() ? 0 : categories.get(categories.size() - 1).getSortOrder() + 1;
+        Category category = new Category(normalizedName, type, iconResId, nextSortOrder);
+        categoryDao.insertCategory(category);
+        return categoryDao.getCategoryByNameAndType(normalizedName, type);
+    }
+
+    public void renameCategory(int type, String oldName, String newName, int iconResId) {
+        String normalizedName = normalizeCategoryName(newName);
+        if (normalizedName.isEmpty()) {
+            throw new IllegalArgumentException("分类名称不能为空");
+        }
+        ensureCategoriesSeeded();
+        database.runInTransaction(() -> {
+            Category existing = categoryDao.getCategoryByNameAndType(oldName, type);
+            if (existing == null) {
+                throw new IllegalArgumentException("分类不存在");
+            }
+            if (categoryDao.countByTypeAndNameExcludeId(type, normalizedName, existing.getId()) > 0) {
+                throw new IllegalArgumentException("同类型下分类名称不能重复");
+            }
+            String previousName = existing.getName();
+            existing.setName(normalizedName);
+            existing.setIconResId(iconResId);
+            categoryDao.updateCategory(existing);
+            if (!previousName.equals(normalizedName)) {
+                expenseDao.updateCategoryName(type, previousName, normalizedName);
+            }
+        });
+    }
+
+    public void mergeAndDeleteCategory(int type, String sourceName, String targetName) {
+        if (sourceName == null || targetName == null || sourceName.equals(targetName)) {
+            throw new IllegalArgumentException("请选择有效的迁移分类");
+        }
+        ensureCategoriesSeeded();
+        database.runInTransaction(() -> {
+            List<Category> categories = categoryDao.getCategoriesByType(type);
+            if (categories.size() <= 1) {
+                throw new IllegalArgumentException("至少保留一个分类");
+            }
+            Category source = categoryDao.getCategoryByNameAndType(sourceName, type);
+            Category target = categoryDao.getCategoryByNameAndType(targetName, type);
+            if (source == null || target == null) {
+                throw new IllegalArgumentException("分类不存在");
+            }
+            expenseDao.replaceCategoryName(type, sourceName, targetName);
+            categoryDao.deleteCategoryById(source.getId());
+            normalizeSortOrders(type);
+        });
+    }
+
+    public void reorderCategories(int type, List<Long> orderedIds) {
+        ensureCategoriesSeeded();
+        database.runInTransaction(() -> {
+            List<Category> categories = categoryDao.getCategoriesByType(type);
+            Map<Long, Category> categoryById = new LinkedHashMap<>();
+            for (Category category : categories) {
+                categoryById.put(category.getId(), category);
+            }
+            if (orderedIds.size() != categoryById.size()) {
+                throw new IllegalArgumentException("排序数据不完整");
+            }
+            for (int i = 0; i < orderedIds.size(); i++) {
+                Category category = categoryById.get(orderedIds.get(i));
+                if (category == null) {
+                    throw new IllegalArgumentException("排序数据无效");
+                }
+                category.setSortOrder(i);
+                categoryDao.updateCategory(category);
+            }
+        });
+    }
+
+    private List<RankingItemModel> buildRankingItems(List<CategoryStat> stats, double totalAmount, List<Category> categories) {
+        Map<String, Integer> categoryIcons = new LinkedHashMap<>();
+        for (Category category : categories) {
+            categoryIcons.put(category.getName(), category.getIconResId());
+        }
         List<RankingItemModel> items = new ArrayList<>();
         for (CategoryStat stat : stats) {
             double percentage = totalAmount > 0 ? (stat.total / totalAmount) * 100D : 0D;
-            items.add(new RankingItemModel(stat.category, stat.total, percentage, CategoryCatalog.getIconForName(stat.category)));
+            int iconResId = categoryIcons.containsKey(stat.category)
+                    ? categoryIcons.get(stat.category)
+                    : CategoryCatalog.getIconForName(stat.category);
+            items.add(new RankingItemModel(stat.category, stat.total, percentage, iconResId));
         }
         return items;
     }
@@ -228,6 +335,48 @@ public class ExpenseRepository {
 
     private double valueOrZero(Double value) {
         return value == null ? 0D : value;
+    }
+
+    private void ensureCategoriesSeeded() {
+        if (categoryDao.countCategories() > 0) {
+            return;
+        }
+        database.runInTransaction(() -> {
+            if (categoryDao.countCategories() > 0) {
+                return;
+            }
+            for (Category category : CategoryCatalog.getCategoriesForType(TYPE_EXPENSE)) {
+                categoryDao.insertCategory(new Category(
+                        category.getName(),
+                        category.getType(),
+                        category.getIconResId(),
+                        category.getSortOrder()
+                ));
+            }
+            for (Category category : CategoryCatalog.getCategoriesForType(TYPE_INCOME)) {
+                categoryDao.insertCategory(new Category(
+                        category.getName(),
+                        category.getType(),
+                        category.getIconResId(),
+                        category.getSortOrder()
+                ));
+            }
+        });
+    }
+
+    private void normalizeSortOrders(int type) {
+        List<Category> categories = categoryDao.getCategoriesByType(type);
+        for (int i = 0; i < categories.size(); i++) {
+            Category category = categories.get(i);
+            if (category.getSortOrder() != i) {
+                category.setSortOrder(i);
+                categoryDao.updateCategory(category);
+            }
+        }
+    }
+
+    private String normalizeCategoryName(String name) {
+        return name == null ? "" : name.trim();
     }
 
     private static class BillAccumulator {

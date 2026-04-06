@@ -9,7 +9,7 @@ import com.example.recordexpenses.dao.ExpenseDao;
 import com.example.recordexpenses.model.Category;
 import com.example.recordexpenses.model.Expense;
 
-@Database(entities = {Expense.class, Category.class}, version = 1, exportSchema = false)
+@Database(entities = {Expense.class, Category.class}, version = 2, exportSchema = false)
 @TypeConverters(Converters.class)
 public abstract class AppDatabase extends RoomDatabase {
     public abstract ExpenseDao expenseDao();

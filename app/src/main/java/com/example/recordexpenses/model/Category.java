@@ -11,11 +11,17 @@ public class Category {
     private String name;
     private int type; // 0: 支出分类, 1: 收入分类
     private int iconResId;
+    private int sortOrder;
     
     public Category(String name, int type, int iconResId) {
+        this(name, type, iconResId, 0);
+    }
+
+    public Category(String name, int type, int iconResId, int sortOrder) {
         this.name = name;
         this.type = type;
         this.iconResId = iconResId;
+        this.sortOrder = sortOrder;
     }
     
     public long getId() {
@@ -48,5 +54,13 @@ public class Category {
     
     public void setIconResId(int iconResId) {
         this.iconResId = iconResId;
+    }
+
+    public int getSortOrder() {
+        return sortOrder;
+    }
+
+    public void setSortOrder(int sortOrder) {
+        this.sortOrder = sortOrder;
     }
 }

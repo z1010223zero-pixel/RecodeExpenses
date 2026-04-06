@@ -10,11 +10,11 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import com.example.recordexpenses.adapter.CategoryAdapter;
-import com.example.recordexpenses.database.DatabaseProvider;
 import com.example.recordexpenses.model.Category;
 import com.example.recordexpenses.model.Expense;
 
 import java.util.Date;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 
@@ -28,6 +28,7 @@ public class RecordActivity extends AppCompatActivity implements CategoryAdapter
     private GridView gvCategories;
     private CategoryAdapter adapter;
     private List<Category> categories;
+    private ExpenseRepository repository;
     private int currentType = 0; // 0: 支出, 1: 收入
     private Category selectedCategory;
     private String amountText = "0";
@@ -38,6 +39,7 @@ public class RecordActivity extends AppCompatActivity implements CategoryAdapter
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_record);
+        repository = new ExpenseRepository(this);
 
         initViews();
         initCategories();
@@ -57,9 +59,10 @@ public class RecordActivity extends AppCompatActivity implements CategoryAdapter
     }
 
     private void initCategories() {
-        categories = CategoryCatalog.getCategoriesForType(currentType);
+        categories = Collections.emptyList();
         adapter = new CategoryAdapter(this, categories, this);
         gvCategories.setAdapter(adapter);
+        loadCategories();
     }
 
     private void setupListeners() {
@@ -87,8 +90,19 @@ public class RecordActivity extends AppCompatActivity implements CategoryAdapter
             tvExpense.setBackgroundResource(0);
             tvExpense.setTextColor(ContextCompat.getColor(this, R.color.textSecondary));
         }
-        initCategories();
+        loadCategories();
         hideAmountPanel();
+    }
+
+    private void loadCategories() {
+        new Thread(() -> {
+            List<Category> loadedCategories = repository.getCategoriesByType(currentType);
+            runOnUiThread(() -> {
+                categories = loadedCategories;
+                adapter = new CategoryAdapter(this, categories, this);
+                gvCategories.setAdapter(adapter);
+            });
+        }).start();
     }
 
     @Override
@@ -249,7 +263,7 @@ public class RecordActivity extends AppCompatActivity implements CategoryAdapter
         Expense expense = new Expense(category.getName(), amount, currentType, new Date(), noteText);
         
         new Thread(() -> {
-            DatabaseProvider.getDatabase(this).expenseDao().insertExpense(expense);
+            repository.insertExpense(expense);
             runOnUiThread(() -> {
                 Toast.makeText(this, String.format(Locale.getDefault(), "%s %.2f 已保存", category.getName(), amount), Toast.LENGTH_SHORT).show();
                 finish();

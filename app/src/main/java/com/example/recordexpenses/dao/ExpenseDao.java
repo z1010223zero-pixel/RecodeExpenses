@@ -31,6 +31,12 @@ public interface ExpenseDao {
     
     @Query("SELECT category, SUM(amount) as total FROM expenses WHERE type = :type AND date BETWEEN :startDate AND :endDate GROUP BY category ORDER BY total DESC")
     List<CategoryStat> getCategoryStatsByType(int type, Date startDate, Date endDate);
+
+    @Query("UPDATE expenses SET category = :newName WHERE type = :type AND category = :oldName")
+    void updateCategoryName(int type, String oldName, String newName);
+
+    @Query("UPDATE expenses SET category = :targetName WHERE type = :type AND category = :sourceName")
+    void replaceCategoryName(int type, String sourceName, String targetName);
     
     @Query("DELETE FROM expenses WHERE id = :id")
     void deleteExpense(long id);
