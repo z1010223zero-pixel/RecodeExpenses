@@ -1,0 +1,37 @@
+package com.example.recordexpenses.dao;
+
+import androidx.room.Dao;
+import androidx.room.Insert;
+import androidx.room.Query;
+
+import com.example.recordexpenses.model.Expense;
+
+import java.util.Date;
+import java.util.List;
+
+@Dao
+public interface ExpenseDao {
+    @Insert
+    void insertExpense(Expense expense);
+    
+    @Query("SELECT * FROM expenses ORDER BY date DESC")
+    List<Expense> getAllExpenses();
+    
+    @Query("SELECT * FROM expenses WHERE type = :type ORDER BY date DESC")
+    List<Expense> getExpensesByType(int type);
+    
+    @Query("SELECT * FROM expenses WHERE date BETWEEN :startDate AND :endDate ORDER BY date DESC")
+    List<Expense> getExpensesByDateRange(Date startDate, Date endDate);
+
+    @Query("SELECT * FROM expenses WHERE type = :type AND date BETWEEN :startDate AND :endDate ORDER BY date DESC")
+    List<Expense> getExpensesByTypeAndDateRange(int type, Date startDate, Date endDate);
+    
+    @Query("SELECT SUM(amount) FROM expenses WHERE type = :type AND date BETWEEN :startDate AND :endDate")
+    Double getTotalAmountByType(int type, Date startDate, Date endDate);
+    
+    @Query("SELECT category, SUM(amount) as total FROM expenses WHERE type = :type AND date BETWEEN :startDate AND :endDate GROUP BY category ORDER BY total DESC")
+    List<CategoryStat> getCategoryStatsByType(int type, Date startDate, Date endDate);
+    
+    @Query("DELETE FROM expenses WHERE id = :id")
+    void deleteExpense(long id);
+}

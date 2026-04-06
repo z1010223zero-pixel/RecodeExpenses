@@ -1,0 +1,109 @@
+package com.example.recordexpenses;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+import java.util.Locale;
+
+public class ProfileStore {
+
+    private static final String PREFS_NAME = "profile_prefs";
+    private static final String KEY_ACCOUNT_ID = "account_id";
+    private static final String KEY_NICKNAME = "nickname";
+    private static final String KEY_GENDER = "gender";
+    private static final String KEY_PHONE = "phone";
+    private static final String KEY_WECHAT = "wechat";
+    private static final String KEY_REMINDER_ENABLED = "reminder_enabled";
+    private static final String KEY_SECURITY_ENABLED = "security_enabled";
+
+    private final SharedPreferences preferences;
+    private final Context context;
+
+    public ProfileStore(Context context) {
+        this.context = context.getApplicationContext();
+        preferences = this.context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        ensureDefaults();
+    }
+
+    public Profile getProfile() {
+        return new Profile(
+                preferences.getString(KEY_ACCOUNT_ID, generateAccountId()),
+                preferences.getString(KEY_NICKNAME, context.getString(R.string.default_nickname)),
+                preferences.getString(KEY_GENDER, context.getString(R.string.not_set)),
+                preferences.getString(KEY_PHONE, context.getString(R.string.not_set)),
+                preferences.getString(KEY_WECHAT, context.getString(R.string.not_set))
+        );
+    }
+
+    public void updateNickname(String nickname) {
+        preferences.edit().putString(KEY_NICKNAME, emptyToDefault(nickname)).apply();
+    }
+
+    public void updateGender(String gender) {
+        preferences.edit().putString(KEY_GENDER, emptyToDefault(gender)).apply();
+    }
+
+    public void updatePhone(String phone) {
+        preferences.edit().putString(KEY_PHONE, emptyToDefault(phone)).apply();
+    }
+
+    public void updateWechat(String wechat) {
+        preferences.edit().putString(KEY_WECHAT, emptyToDefault(wechat)).apply();
+    }
+
+    public boolean isReminderEnabled() {
+        return preferences.getBoolean(KEY_REMINDER_ENABLED, false);
+    }
+
+    public void setReminderEnabled(boolean enabled) {
+        preferences.edit().putBoolean(KEY_REMINDER_ENABLED, enabled).apply();
+    }
+
+    public boolean isSecurityEnabled() {
+        return preferences.getBoolean(KEY_SECURITY_ENABLED, false);
+    }
+
+    public void setSecurityEnabled(boolean enabled) {
+        preferences.edit().putBoolean(KEY_SECURITY_ENABLED, enabled).apply();
+    }
+
+    private void ensureDefaults() {
+        if (!preferences.contains(KEY_ACCOUNT_ID)) {
+            preferences.edit()
+                    .putString(KEY_ACCOUNT_ID, generateAccountId())
+                    .putString(KEY_NICKNAME, context.getString(R.string.default_nickname))
+                    .putString(KEY_GENDER, context.getString(R.string.not_set))
+                    .putString(KEY_PHONE, context.getString(R.string.not_set))
+                    .putString(KEY_WECHAT, context.getString(R.string.not_set))
+                    .apply();
+        }
+    }
+
+    private String emptyToDefault(String value) {
+        if (value == null || value.trim().isEmpty()) {
+            return context.getString(R.string.not_set);
+        }
+        return value.trim();
+    }
+
+    private String generateAccountId() {
+        long seed = System.currentTimeMillis() % 100000000L;
+        return String.format(Locale.getDefault(), "%08d", seed);
+    }
+
+    public static class Profile {
+        public final String accountId;
+        public final String nickname;
+        public final String gender;
+        public final String phone;
+        public final String wechat;
+
+        public Profile(String accountId, String nickname, String gender, String phone, String wechat) {
+            this.accountId = accountId;
+            this.nickname = nickname;
+            this.gender = gender;
+            this.phone = phone;
+            this.wechat = wechat;
+        }
+    }
+}

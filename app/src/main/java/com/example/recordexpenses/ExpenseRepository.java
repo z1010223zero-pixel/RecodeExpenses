@@ -1,0 +1,340 @@
+package com.example.recordexpenses;
+
+import android.content.Context;
+
+import com.example.recordexpenses.dao.CategoryStat;
+import com.example.recordexpenses.dao.ExpenseDao;
+import com.example.recordexpenses.database.DatabaseProvider;
+import com.example.recordexpenses.model.Expense;
+
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Calendar;
+import java.util.Collections;
+import java.util.Date;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+public class ExpenseRepository {
+
+    public static final int TYPE_EXPENSE = 0;
+    public static final int TYPE_INCOME = 1;
+    public static final int PERIOD_WEEK = 0;
+    public static final int PERIOD_MONTH = 1;
+    public static final int PERIOD_YEAR = 2;
+
+    private final ExpenseDao expenseDao;
+
+    public ExpenseRepository(Context context) {
+        expenseDao = DatabaseProvider.getDatabase(context).expenseDao();
+    }
+
+    public MonthOverview getCurrentMonthOverview() {
+        Calendar calendar = Calendar.getInstance();
+        return getMonthOverview(calendar.get(Calendar.YEAR), calendar.get(Calendar.MONTH));
+    }
+
+    public MonthOverview getMonthOverview(int year, int month) {
+        DateRange range = createMonthRange(year, month);
+        List<Expense> expenses = expenseDao.getExpensesByDateRange(range.start, range.end);
+        double income = valueOrZero(expenseDao.getTotalAmountByType(TYPE_INCOME, range.start, range.end));
+        double expense = valueOrZero(expenseDao.getTotalAmountByType(TYPE_EXPENSE, range.start, range.end));
+        return new MonthOverview(expenses, income, expense, range);
+    }
+
+    public BillSummary getYearSummary(int year) {
+        DateRange range = createYearRange(year);
+        double income = valueOrZero(expenseDao.getTotalAmountByType(TYPE_INCOME, range.start, range.end));
+        double expense = valueOrZero(expenseDao.getTotalAmountByType(TYPE_EXPENSE, range.start, range.end));
+        return new BillSummary(income, expense);
+    }
+
+    public List<BillRow> getMonthBillRows(int year, int endMonthInclusive) {
+        List<BillRow> rows = new ArrayList<>();
+        for (int month = 0; month <= endMonthInclusive; month++) {
+            DateRange range = createMonthRange(year, month);
+            double income = valueOrZero(expenseDao.getTotalAmountByType(TYPE_INCOME, range.start, range.end));
+            double expense = valueOrZero(expenseDao.getTotalAmountByType(TYPE_EXPENSE, range.start, range.end));
+            rows.add(new BillRow((month + 1) + "月", income, expense));
+        }
+        Collections.reverse(rows);
+        return rows;
+    }
+
+    public List<BillRow> getYearBillRows() {
+        List<Expense> allExpenses = expenseDao.getAllExpenses();
+        Map<Integer, BillAccumulator> yearlyData = new LinkedHashMap<>();
+        for (Expense expense : allExpenses) {
+            Calendar calendar = Calendar.getInstance();
+            calendar.setTime(expense.getDate());
+            int year = calendar.get(Calendar.YEAR);
+            BillAccumulator accumulator = yearlyData.get(year);
+            if (accumulator == null) {
+                accumulator = new BillAccumulator();
+                yearlyData.put(year, accumulator);
+            }
+            if (expense.getType() == TYPE_INCOME) {
+                accumulator.income += expense.getAmount();
+            } else {
+                accumulator.expense += expense.getAmount();
+            }
+        }
+
+        List<BillRow> rows = new ArrayList<>();
+        for (Map.Entry<Integer, BillAccumulator> entry : yearlyData.entrySet()) {
+            rows.add(new BillRow(entry.getKey() + "年", entry.getValue().income, entry.getValue().expense));
+        }
+        Collections.reverse(rows);
+        return rows;
+    }
+
+    public ChartData getChartData(int type, int period) {
+        DateRange range = createRangeForPeriod(period);
+        List<Expense> expenses = expenseDao.getExpensesByTypeAndDateRange(type, range.start, range.end);
+        List<CategoryStat> categoryStats = expenseDao.getCategoryStatsByType(type, range.start, range.end);
+
+        double totalAmount = 0D;
+        for (Expense expense : expenses) {
+            totalAmount += expense.getAmount();
+        }
+
+        return new ChartData(
+                buildTrendPoints(expenses, period, range),
+                buildRankingItems(categoryStats, totalAmount),
+                totalAmount,
+                expenses.isEmpty() ? 0D : totalAmount / expenses.size(),
+                range
+        );
+    }
+
+    public UserStats getUserStats() {
+        List<Expense> allExpenses = expenseDao.getAllExpenses();
+        if (allExpenses.isEmpty()) {
+            return new UserStats(0, 0, 0D);
+        }
+
+        double totalAmount = 0D;
+        long minTime = Long.MAX_VALUE;
+        long maxTime = Long.MIN_VALUE;
+        for (Expense expense : allExpenses) {
+            totalAmount += expense.getAmount();
+            long time = expense.getDate().getTime();
+            minTime = Math.min(minTime, time);
+            maxTime = Math.max(maxTime, time);
+        }
+
+        long diffDays = ((maxTime - minTime) / (24L * 60L * 60L * 1000L)) + 1;
+        return new UserStats(allExpenses.size(), (int) diffDays, totalAmount);
+    }
+
+    private List<RankingItemModel> buildRankingItems(List<CategoryStat> stats, double totalAmount) {
+        List<RankingItemModel> items = new ArrayList<>();
+        for (CategoryStat stat : stats) {
+            double percentage = totalAmount > 0 ? (stat.total / totalAmount) * 100D : 0D;
+            items.add(new RankingItemModel(stat.category, stat.total, percentage, CategoryCatalog.getIconForName(stat.category)));
+        }
+        return items;
+    }
+
+    private List<ChartPoint> buildTrendPoints(List<Expense> expenses, int period, DateRange range) {
+        Map<String, Double> groupedValues = new LinkedHashMap<>();
+        Calendar cursor = Calendar.getInstance();
+        cursor.setTime(range.start);
+        SimpleDateFormat keyFormat;
+        SimpleDateFormat labelFormat;
+
+        if (period == PERIOD_YEAR) {
+            keyFormat = new SimpleDateFormat("yyyy-MM", Locale.getDefault());
+            labelFormat = new SimpleDateFormat("MM月", Locale.getDefault());
+            for (int i = 0; i < 12; i++) {
+                groupedValues.put(keyFormat.format(cursor.getTime()), 0D);
+                cursor.add(Calendar.MONTH, 1);
+            }
+        } else {
+            keyFormat = new SimpleDateFormat("yyyy-MM-dd", Locale.getDefault());
+            labelFormat = new SimpleDateFormat("dd", Locale.getDefault());
+            int pointCount = period == PERIOD_WEEK ? 7 : cursor.getActualMaximum(Calendar.DAY_OF_MONTH);
+            for (int i = 0; i < pointCount; i++) {
+                groupedValues.put(keyFormat.format(cursor.getTime()), 0D);
+                cursor.add(Calendar.DAY_OF_MONTH, 1);
+            }
+        }
+
+        for (Expense expense : expenses) {
+            String key = keyFormat.format(expense.getDate());
+            Double currentValue = groupedValues.get(key);
+            if (currentValue != null) {
+                groupedValues.put(key, currentValue + expense.getAmount());
+            }
+        }
+
+        List<ChartPoint> points = new ArrayList<>();
+        for (Map.Entry<String, Double> entry : groupedValues.entrySet()) {
+            try {
+                Date date = keyFormat.parse(entry.getKey());
+                if (date != null) {
+                    points.add(new ChartPoint(labelFormat.format(date), entry.getValue()));
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return points;
+    }
+
+    public static DateRange createRangeForPeriod(int period) {
+        Calendar calendar = Calendar.getInstance();
+        if (period == PERIOD_WEEK) {
+            calendar.set(Calendar.HOUR_OF_DAY, 0);
+            calendar.set(Calendar.MINUTE, 0);
+            calendar.set(Calendar.SECOND, 0);
+            calendar.set(Calendar.MILLISECOND, 0);
+            calendar.add(Calendar.DAY_OF_MONTH, -6);
+            Date start = calendar.getTime();
+            calendar.add(Calendar.DAY_OF_MONTH, 6);
+            calendar.set(Calendar.HOUR_OF_DAY, 23);
+            calendar.set(Calendar.MINUTE, 59);
+            calendar.set(Calendar.SECOND, 59);
+            return new DateRange(start, calendar.getTime());
+        }
+        if (period == PERIOD_YEAR) {
+            return createYearRange(Calendar.getInstance().get(Calendar.YEAR));
+        }
+        Calendar now = Calendar.getInstance();
+        return createMonthRange(now.get(Calendar.YEAR), now.get(Calendar.MONTH));
+    }
+
+    public static DateRange createMonthRange(int year, int month) {
+        Calendar calendar = Calendar.getInstance();
+        calendar.set(year, month, 1, 0, 0, 0);
+        calendar.set(Calendar.MILLISECOND, 0);
+        Date start = calendar.getTime();
+        calendar.set(Calendar.DAY_OF_MONTH, calendar.getActualMaximum(Calendar.DAY_OF_MONTH));
+        calendar.set(Calendar.HOUR_OF_DAY, 23);
+        calendar.set(Calendar.MINUTE, 59);
+        calendar.set(Calendar.SECOND, 59);
+        return new DateRange(start, calendar.getTime());
+    }
+
+    public static DateRange createYearRange(int year) {
+        Calendar calendar = Calendar.getInstance();
+        calendar.set(year, Calendar.JANUARY, 1, 0, 0, 0);
+        calendar.set(Calendar.MILLISECOND, 0);
+        Date start = calendar.getTime();
+        calendar.set(year, Calendar.DECEMBER, 31, 23, 59, 59);
+        return new DateRange(start, calendar.getTime());
+    }
+
+    private double valueOrZero(Double value) {
+        return value == null ? 0D : value;
+    }
+
+    private static class BillAccumulator {
+        double income;
+        double expense;
+    }
+
+    public static class DateRange {
+        public final Date start;
+        public final Date end;
+
+        public DateRange(Date start, Date end) {
+            this.start = start;
+            this.end = end;
+        }
+    }
+
+    public static class MonthOverview {
+        public final List<Expense> expenses;
+        public final double income;
+        public final double expense;
+        public final DateRange range;
+
+        public MonthOverview(List<Expense> expenses, double income, double expense, DateRange range) {
+            this.expenses = expenses;
+            this.income = income;
+            this.expense = expense;
+            this.range = range;
+        }
+    }
+
+    public static class BillSummary {
+        public final double income;
+        public final double expense;
+
+        public BillSummary(double income, double expense) {
+            this.income = income;
+            this.expense = expense;
+        }
+
+        public double getBalance() {
+            return income - expense;
+        }
+    }
+
+    public static class BillRow {
+        public final String label;
+        public final double income;
+        public final double expense;
+
+        public BillRow(String label, double income, double expense) {
+            this.label = label;
+            this.income = income;
+            this.expense = expense;
+        }
+    }
+
+    public static class ChartPoint {
+        public final String label;
+        public final double amount;
+
+        public ChartPoint(String label, double amount) {
+            this.label = label;
+            this.amount = amount;
+        }
+    }
+
+    public static class RankingItemModel {
+        public final String category;
+        public final double amount;
+        public final double percentage;
+        public final int iconResId;
+
+        public RankingItemModel(String category, double amount, double percentage, int iconResId) {
+            this.category = category;
+            this.amount = amount;
+            this.percentage = percentage;
+            this.iconResId = iconResId;
+        }
+    }
+
+    public static class ChartData {
+        public final List<ChartPoint> points;
+        public final List<RankingItemModel> rankings;
+        public final double totalAmount;
+        public final double averageAmount;
+        public final DateRange range;
+
+        public ChartData(List<ChartPoint> points, List<RankingItemModel> rankings, double totalAmount,
+                         double averageAmount, DateRange range) {
+            this.points = points;
+            this.rankings = rankings;
+            this.totalAmount = totalAmount;
+            this.averageAmount = averageAmount;
+            this.range = range;
+        }
+    }
+
+    public static class UserStats {
+        public final int recordsCount;
+        public final int recordDays;
+        public final double totalAmount;
+
+        public UserStats(int recordsCount, int recordDays, double totalAmount) {
+            this.recordsCount = recordsCount;
+            this.recordDays = recordDays;
+            this.totalAmount = totalAmount;
+        }
+    }
+}
