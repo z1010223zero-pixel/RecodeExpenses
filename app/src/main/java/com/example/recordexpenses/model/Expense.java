@@ -9,66 +9,131 @@ import java.util.Date;
 public class Expense {
     @PrimaryKey(autoGenerate = true)
     private long id;
-    
+
+    private long ledgerId;
     private String category;
     private double amount;
     private int type; // 0: 支出, 1: 收入
     private Date date;
     private String note;
-    
+    private String accountName;
+    private String source;
+    private String status;
+    private String createdAt;
+    private String updatedAt;
+
     public Expense(String category, double amount, int type, Date date, String note) {
+        this(1L, category, amount, type, date, note, "", "manual", "confirmed", null, null);
+    }
+
+    public Expense(long ledgerId, String category, double amount, int type, Date date, String note,
+                   String accountName, String source, String status, String createdAt, String updatedAt) {
+        this.ledgerId = ledgerId;
         this.category = category;
         this.amount = amount;
         this.type = type;
         this.date = date;
         this.note = note;
+        this.accountName = accountName;
+        this.source = source;
+        this.status = status;
+        this.createdAt = createdAt;
+        this.updatedAt = updatedAt;
     }
-    
+
     public long getId() {
         return id;
     }
-    
+
     public void setId(long id) {
         this.id = id;
     }
-    
+
+    public long getLedgerId() {
+        return ledgerId;
+    }
+
+    public void setLedgerId(long ledgerId) {
+        this.ledgerId = ledgerId;
+    }
+
     public String getCategory() {
         return category;
     }
-    
+
     public void setCategory(String category) {
         this.category = category;
     }
-    
+
     public double getAmount() {
         return amount;
     }
-    
+
     public void setAmount(double amount) {
         this.amount = amount;
     }
-    
+
     public int getType() {
         return type;
     }
-    
+
     public void setType(int type) {
         this.type = type;
     }
-    
+
     public Date getDate() {
         return date;
     }
-    
+
     public void setDate(Date date) {
         this.date = date;
     }
-    
+
     public String getNote() {
         return note;
     }
-    
+
     public void setNote(String note) {
         this.note = note;
+    }
+
+    public String getAccountName() {
+        return accountName;
+    }
+
+    public void setAccountName(String accountName) {
+        this.accountName = accountName;
+    }
+
+    public String getSource() {
+        return source;
+    }
+
+    public void setSource(String source) {
+        this.source = source;
+    }
+
+    public String getStatus() {
+        return status;
+    }
+
+    public void setStatus(String status) {
+        this.status = status;
+    }
+
+    public String getCreatedAt() {
+        return createdAt;
+    }
+
+    public void setCreatedAt(String createdAt) {
+        this.createdAt = createdAt;
+    }
+
+    public String getUpdatedAt() {
+        return updatedAt;
+    }
+
+    public void setUpdatedAt(String updatedAt) {
+        this.updatedAt = updatedAt;
     }
 }

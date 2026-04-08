@@ -15,6 +15,7 @@ public class ProfileStore {
     private static final String KEY_WECHAT = "wechat";
     private static final String KEY_REMINDER_ENABLED = "reminder_enabled";
     private static final String KEY_SECURITY_ENABLED = "security_enabled";
+    private static final String KEY_ACTIVE_LEDGER_ID = "active_ledger_id";
 
     private final SharedPreferences preferences;
     private final Context context;
@@ -63,6 +64,14 @@ public class ProfileStore {
         return preferences.getBoolean(KEY_SECURITY_ENABLED, false);
     }
 
+    public long getActiveLedgerId() {
+        return preferences.getLong(KEY_ACTIVE_LEDGER_ID, 1L);
+    }
+
+    public void setActiveLedgerId(long ledgerId) {
+        preferences.edit().putLong(KEY_ACTIVE_LEDGER_ID, ledgerId).apply();
+    }
+
     public void setSecurityEnabled(boolean enabled) {
         preferences.edit().putBoolean(KEY_SECURITY_ENABLED, enabled).apply();
     }
@@ -75,6 +84,7 @@ public class ProfileStore {
                     .putString(KEY_GENDER, context.getString(R.string.not_set))
                     .putString(KEY_PHONE, context.getString(R.string.not_set))
                     .putString(KEY_WECHAT, context.getString(R.string.not_set))
+                    .putLong(KEY_ACTIVE_LEDGER_ID, 1L)
                     .apply();
         }
     }

@@ -6,26 +6,18 @@ import android.net.Uri;
 import com.example.recordexpenses.database.DatabaseProvider;
 import com.example.recordexpenses.model.Expense;
 
+import java.io.BufferedReader;
+import java.io.BufferedWriter;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
-import java.text.ParseException;
+import java.io.OutputStreamWriter;
+import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.Date;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-
-import jxl.Cell;
-import jxl.CellType;
-import jxl.DateCell;
-import jxl.Sheet;
-import jxl.Workbook;
-import jxl.WorkbookSettings;
-import jxl.write.DateTime;
-import jxl.write.Label;
-import jxl.write.Number;
-import jxl.write.WritableSheet;
-import jxl.write.WritableWorkbook;
-import jxl.write.WriteException;
 
 public class DataTransferManager {
 
@@ -35,11 +27,14 @@ public class DataTransferManager {
 
     private final Context context;
     private final SimpleDateFormat dateFormat = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault());
+    private final List<String> lastImportErrors = new ArrayList<>();
+    private final List<String> failedImportRows = new ArrayList<>();
 
     public DataTransferManager(Context context) {
         this.context = context.getApplicationContext();
     }
 
+    // 为兼容现有调用，方法名保留，但实现改为 CSV。
     public void exportToExcel(Uri uri) throws Exception {
         List<Expense> expenses = DatabaseProvider.getDatabase(context).expenseDao().getAllExpenses();
         OutputStream outputStream = context.getContentResolver().openOutputStream(uri);
@@ -47,101 +42,105 @@ public class DataTransferManager {
             throw new IllegalStateException("Output stream unavailable");
         }
 
-        WritableWorkbook workbook = null;
-        try {
-            workbook = Workbook.createWorkbook(outputStream);
-            WritableSheet sheet = workbook.createSheet("账单", 0);
-            writeHeaders(sheet);
-            for (int i = 0; i < expenses.size(); i++) {
-                writeExpenseRow(sheet, i + 1, expenses.get(i));
+        try (BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(outputStream, StandardCharsets.UTF_8))) {
+            writer.write(String.join(",", HEADERS));
+            writer.newLine();
+            for (Expense expense : expenses) {
+                String type = expense.getType() == ExpenseRepository.TYPE_INCOME ? TYPE_INCOME : TYPE_EXPENSE;
+                String note = escapeCsv(expense.getNote());
+                String category = escapeCsv(expense.getCategory());
+                writer.write(dateFormat.format(expense.getDate()) + "," + category + "," + type + "," + expense.getAmount() + "," + note);
+                writer.newLine();
             }
-            workbook.write();
-        } finally {
-            if (workbook != null) {
-                workbook.close();
-            } else {
-                outputStream.close();
-            }
+            writer.flush();
         }
     }
 
+    public List<String> getLastImportErrors() {
+        return new ArrayList<>(lastImportErrors);
+    }
+
+    public int retryFailedRows() {
+        if (failedImportRows.isEmpty()) {
+            return 0;
+        }
+        int success = 0;
+        List<String> rows = new ArrayList<>(failedImportRows);
+        failedImportRows.clear();
+        for (String row : rows) {
+            Expense expense = parseExpense(row);
+            if (expense == null) {
+                failedImportRows.add(row);
+                continue;
+            }
+            DatabaseProvider.getDatabase(context).expenseDao().insertExpense(expense);
+            success++;
+        }
+        return success;
+    }
+
+    // 为兼容现有调用，方法名保留，但实现改为 CSV。
     public int importFromExcel(Uri uri) throws Exception {
-        Workbook workbook = null;
         InputStream inputStream = context.getContentResolver().openInputStream(uri);
         if (inputStream == null) {
             throw new IllegalStateException("Input stream unavailable");
         }
 
         int importedCount = 0;
-        try {
-            WorkbookSettings settings = new WorkbookSettings();
-            settings.setEncoding("UTF-8");
-            workbook = Workbook.getWorkbook(inputStream, settings);
-            Sheet sheet = workbook.getSheet(0);
-            if (sheet == null) {
-                return 0;
-            }
-
-            for (int row = 1; row < sheet.getRows(); row++) {
-                Expense expense = parseExpense(sheet, row);
+        lastImportErrors.clear();
+        failedImportRows.clear();
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(inputStream, StandardCharsets.UTF_8))) {
+            String line;
+            boolean isFirstLine = true;
+            int lineNo = 0;
+            while ((line = reader.readLine()) != null) {
+                lineNo++;
+                if (isFirstLine) {
+                    isFirstLine = false;
+                    continue;
+                }
+                Expense expense = parseExpense(line);
                 if (expense == null) {
+                    String excerpt = line.length() > 60 ? line.substring(0, 60) + "..." : line;
+                    lastImportErrors.add("第" + lineNo + "行格式错误: " + excerpt);
+                    failedImportRows.add(line);
                     continue;
                 }
                 DatabaseProvider.getDatabase(context).expenseDao().insertExpense(expense);
                 importedCount++;
             }
-        } finally {
-            if (workbook != null) {
-                workbook.close();
-            } else {
-                inputStream.close();
-            }
         }
         return importedCount;
     }
 
-    private void writeHeaders(WritableSheet sheet) throws WriteException {
-        for (int i = 0; i < HEADERS.length; i++) {
-            sheet.addCell(new Label(i, 0, HEADERS[i]));
-        }
-    }
-
-    private void writeExpenseRow(WritableSheet sheet, int row, Expense expense) throws WriteException {
-        sheet.addCell(new DateTime(0, row, expense.getDate()));
-        sheet.addCell(new Label(1, row, expense.getCategory()));
-        sheet.addCell(new Label(2, row, expense.getType() == ExpenseRepository.TYPE_INCOME ? TYPE_INCOME : TYPE_EXPENSE));
-        sheet.addCell(new Number(3, row, expense.getAmount()));
-        sheet.addCell(new Label(4, row, expense.getNote() == null ? "" : expense.getNote()));
-    }
-
-    private Expense parseExpense(Sheet sheet, int row) throws ParseException {
-        String category = getContents(sheet, 1, row);
-        String typeText = getContents(sheet, 2, row);
-        String amountText = getContents(sheet, 3, row);
-        if (category.isEmpty() || typeText.isEmpty() || amountText.isEmpty()) {
+    private Expense parseExpense(String csvLine) {
+        String[] values = splitCsv(csvLine);
+        if (values.length < 5) {
             return null;
         }
-
-        int type = TYPE_INCOME.equals(typeText) ? ExpenseRepository.TYPE_INCOME : ExpenseRepository.TYPE_EXPENSE;
-        double amount = Double.parseDouble(amountText);
-        Date date = getDateValue(sheet, 0, row);
-        String note = getContents(sheet, 4, row);
-        return new Expense(category, amount, type, date, note);
+        try {
+            Date date = values[0].trim().isEmpty() ? new Date() : dateFormat.parse(values[0].trim());
+            String category = values[1].trim();
+            int type = TYPE_INCOME.equals(values[2].trim()) ? ExpenseRepository.TYPE_INCOME : ExpenseRepository.TYPE_EXPENSE;
+            double amount = Double.parseDouble(values[3].trim());
+            String note = values[4].trim();
+            if (category.isEmpty() || amount <= 0) {
+                return null;
+            }
+            return new Expense(category, amount, type, date, note);
+        } catch (Exception exception) {
+            return null;
+        }
     }
 
-    private String getContents(Sheet sheet, int column, int row) {
-        Cell cell = sheet.getCell(column, row);
-        return cell == null ? "" : cell.getContents().trim();
+    private String[] splitCsv(String line) {
+        return line.split(",", -1);
     }
 
-    private Date getDateValue(Sheet sheet, int column, int row) throws ParseException {
-        Cell cell = sheet.getCell(column, row);
-        if (cell == null || cell.getContents().trim().isEmpty()) {
-            return new Date();
+    private String escapeCsv(String value) {
+        if (value == null) {
+            return "";
         }
-        if (cell.getType() == CellType.DATE || cell.getType() == CellType.DATE_FORMULA) {
-            return ((DateCell) cell).getDate();
-        }
-        return dateFormat.parse(cell.getContents().trim());
+        return value.replace(",", "，").replace("\n", " ").trim();
     }
 }
