@@ -261,7 +261,8 @@ public class RecordActivity extends AppCompatActivity implements CategoryAdapter
 
     private void saveExpense(Category category, double amount) {
         Expense expense = new Expense(category.getName(), amount, currentType, new Date(), noteText);
-        
+        expense.setLedgerId(repository.resolveActiveLedgerId());
+
         new Thread(() -> {
             repository.insertExpense(expense);
             runOnUiThread(() -> {
