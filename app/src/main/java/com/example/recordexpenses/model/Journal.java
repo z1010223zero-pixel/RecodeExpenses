@@ -1,5 +1,6 @@
 package com.example.recordexpenses.model;
 
+import androidx.annotation.NonNull;
 import androidx.room.Entity;
 import androidx.room.PrimaryKey;
 
@@ -8,13 +9,14 @@ public class Journal {
     @PrimaryKey(autoGenerate = true)
     private long id;
 
+    @NonNull
     private String journalDate;
     private String mood;
     private String content;
     private String createdAt;
     private String updatedAt;
 
-    public Journal(String journalDate, String mood, String content, String createdAt, String updatedAt) {
+    public Journal(@NonNull String journalDate, String mood, String content, String createdAt, String updatedAt) {
         this.journalDate = journalDate;
         this.mood = mood;
         this.content = content;
@@ -30,11 +32,12 @@ public class Journal {
         this.id = id;
     }
 
+    @NonNull
     public String getJournalDate() {
         return journalDate;
     }
 
-    public void setJournalDate(String journalDate) {
+    public void setJournalDate(@NonNull String journalDate) {
         this.journalDate = journalDate;
     }
 

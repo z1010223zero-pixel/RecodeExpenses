@@ -4,7 +4,9 @@ import android.content.Context;
 
 import androidx.room.Room;
 import androidx.room.migration.Migration;
+import androidx.sqlite.db.SimpleSQLiteQuery;
 import androidx.sqlite.db.SupportSQLiteDatabase;
+import androidx.sqlite.db.SupportSQLiteQuery;
 
 import com.example.recordexpenses.CategoryCatalog;
 import com.example.recordexpenses.dao.CategoryDao;
@@ -13,9 +15,11 @@ import com.example.recordexpenses.model.Category;
 import com.example.recordexpenses.model.Ledger;
 
 import java.text.SimpleDateFormat;
+import java.util.HashSet;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 public class DatabaseProvider {
     private static AppDatabase database;
@@ -29,12 +33,57 @@ public class DatabaseProvider {
     private static final Migration MIGRATION_2_3 = new Migration(2, 3) {
         @Override
         public void migrate(SupportSQLiteDatabase db) {
-            db.execSQL("ALTER TABLE expenses ADD COLUMN ledgerId INTEGER NOT NULL DEFAULT 1");
-            db.execSQL("ALTER TABLE expenses ADD COLUMN accountName TEXT NOT NULL DEFAULT ''");
-            db.execSQL("ALTER TABLE expenses ADD COLUMN source TEXT NOT NULL DEFAULT 'manual'");
-            db.execSQL("ALTER TABLE expenses ADD COLUMN status TEXT NOT NULL DEFAULT 'confirmed'");
-            db.execSQL("ALTER TABLE expenses ADD COLUMN createdAt TEXT");
-            db.execSQL("ALTER TABLE expenses ADD COLUMN updatedAt TEXT");
+            rebuildExpensesTable(db);
+
+            db.execSQL("CREATE TABLE IF NOT EXISTS ledgers ("
+                    + "id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, "
+                    + "name TEXT NOT NULL, "
+                    + "isDefault INTEGER NOT NULL, "
+                    + "createdAt TEXT, "
+                    + "updatedAt TEXT)");
+
+            db.execSQL("CREATE TABLE IF NOT EXISTS journals ("
+                    + "id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, "
+                    + "journalDate TEXT NOT NULL, "
+                    + "mood TEXT, "
+                    + "content TEXT, "
+                    + "createdAt TEXT, "
+                    + "updatedAt TEXT)");
+
+            db.execSQL("CREATE TABLE IF NOT EXISTS journal_images ("
+                    + "id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, "
+                    + "journalId INTEGER NOT NULL, "
+                    + "uri TEXT, "
+                    + "sortOrder INTEGER NOT NULL, "
+                    + "createdAt TEXT)");
+
+            db.execSQL("CREATE TABLE IF NOT EXISTS reminders ("
+                    + "id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, "
+                    + "type TEXT NOT NULL, "
+                    + "timeOfDay TEXT, "
+                    + "cronExpr TEXT, "
+                    + "enabled INTEGER NOT NULL, "
+                    + "payload TEXT)");
+
+            db.execSQL("CREATE TABLE IF NOT EXISTS deleted_transactions ("
+                    + "id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, "
+                    + "originTransactionId INTEGER NOT NULL, "
+                    + "snapshotJson TEXT, "
+                    + "deletedAt TEXT, "
+                    + "expireAt TEXT)");
+
+            db.execSQL("INSERT INTO ledgers(name, isDefault, createdAt, updatedAt) "
+                    + "SELECT '个人账本', 1, datetime('now'), datetime('now') "
+                    + "WHERE NOT EXISTS (SELECT 1 FROM ledgers WHERE isDefault = 1)");
+        }
+    };
+
+    private static final Migration MIGRATION_3_4 = new Migration(3, 4) {
+        @Override
+        public void migrate(SupportSQLiteDatabase db) {
+            addColumnIfMissing(db, "categories", "sortOrder", "INTEGER NOT NULL DEFAULT 0");
+
+            rebuildExpensesTable(db);
 
             db.execSQL("CREATE TABLE IF NOT EXISTS ledgers ("
                     + "id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, "
@@ -88,15 +137,90 @@ public class DatabaseProvider {
         return MIGRATION_2_3;
     }
 
+    public static Migration migration3To4() {
+        return MIGRATION_3_4;
+    }
+
     public static synchronized AppDatabase getDatabase(Context context) {
         if (database == null) {
             database = Room.databaseBuilder(context.getApplicationContext(),
                             AppDatabase.class, "expenses_database")
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build();
             seedDefaultsIfNeeded(database);
         }
         return database;
+    }
+
+    private static void addColumnIfMissing(SupportSQLiteDatabase db, String tableName, String columnName,
+                                           String columnDefinition) {
+        SupportSQLiteQuery query = new SimpleSQLiteQuery("PRAGMA table_info(" + tableName + ")");
+        try (android.database.Cursor cursor = db.query(query)) {
+            int nameIndex = cursor.getColumnIndex("name");
+            while (cursor.moveToNext()) {
+                if (columnName.equals(cursor.getString(nameIndex))) {
+                    return;
+                }
+            }
+        }
+        db.execSQL("ALTER TABLE " + tableName + " ADD COLUMN " + columnName + " " + columnDefinition);
+    }
+
+    private static void rebuildExpensesTable(SupportSQLiteDatabase db) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS expenses_new ("
+                + "id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, "
+                + "ledgerId INTEGER NOT NULL, "
+                + "category TEXT, "
+                + "amount REAL NOT NULL, "
+                + "type INTEGER NOT NULL, "
+                + "date INTEGER, "
+                + "note TEXT, "
+                + "accountName TEXT, "
+                + "source TEXT, "
+                + "status TEXT, "
+                + "createdAt TEXT, "
+                + "updatedAt TEXT)");
+
+        Set<String> columns = getColumnNames(db, "expenses");
+        String ledgerIdExpr = columns.contains("ledgerId") ? "COALESCE(ledgerId, 1)" : "1";
+        String accountNameExpr = columns.contains("accountName") ? "accountName" : "NULL";
+        String sourceExpr = columns.contains("source") ? "source" : "NULL";
+        String statusExpr = columns.contains("status") ? "status" : "NULL";
+        String createdAtExpr = columns.contains("createdAt") ? "createdAt" : "NULL";
+        String updatedAtExpr = columns.contains("updatedAt") ? "updatedAt" : "NULL";
+
+        db.execSQL("INSERT INTO expenses_new("
+                + "id, ledgerId, category, amount, type, date, note, "
+                + "accountName, source, status, createdAt, updatedAt"
+                + ") SELECT "
+                + "id, "
+                + ledgerIdExpr + ", "
+                + "category, "
+                + "amount, "
+                + "type, "
+                + "date, "
+                + "note, "
+                + accountNameExpr + ", "
+                + sourceExpr + ", "
+                + statusExpr + ", "
+                + createdAtExpr + ", "
+                + updatedAtExpr + " "
+                + "FROM expenses");
+
+        db.execSQL("DROP TABLE expenses");
+        db.execSQL("ALTER TABLE expenses_new RENAME TO expenses");
+    }
+
+    private static Set<String> getColumnNames(SupportSQLiteDatabase db, String tableName) {
+        Set<String> columns = new HashSet<>();
+        SupportSQLiteQuery query = new SimpleSQLiteQuery("PRAGMA table_info(" + tableName + ")");
+        try (android.database.Cursor cursor = db.query(query)) {
+            int nameIndex = cursor.getColumnIndex("name");
+            while (cursor.moveToNext()) {
+                columns.add(cursor.getString(nameIndex));
+            }
+        }
+        return columns;
     }
 
     private static void seedDefaultsIfNeeded(AppDatabase database) {

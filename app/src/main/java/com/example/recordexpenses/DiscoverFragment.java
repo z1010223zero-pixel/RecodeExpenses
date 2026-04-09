@@ -257,25 +257,41 @@ public class DiscoverFragment extends Fragment {
         Journal journal = journals.get(position);
         String dateText = new SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(new Date());
         String title = journal.getJournalDate() == null ? dateText : journal.getJournalDate();
-        List<JournalImage> images = journalRepository.listImages(journal.getId());
-
         View detailView = LayoutInflater.from(requireContext()).inflate(R.layout.dialog_journal_detail, null, false);
         TextView tvContent = detailView.findViewById(R.id.tv_detail_content);
         GridView gvImages = detailView.findViewById(R.id.gv_detail_images);
+        gvImages.setVisibility(View.GONE);
 
-        StringBuilder details = new StringBuilder(safeText(journal.getContent()));
-        if (!images.isEmpty()) {
-            details.append("\n\n").append(getString(R.string.journal_image_count, images.size()));
-        }
-        tvContent.setText(details);
-        gvImages.setAdapter(new ThumbAdapter(images));
-        gvImages.setVisibility(images.isEmpty() ? View.GONE : View.VISIBLE);
+        String baseDetails = safeText(journal.getContent());
+        tvContent.setText(baseDetails);
 
         new AlertDialog.Builder(requireContext())
                 .setTitle(title + " " + safeText(journal.getMood()))
                 .setView(detailView)
                 .setPositiveButton(R.string.confirm, null)
                 .show();
+
+        new Thread(() -> {
+            List<JournalImage> images = journalRepository.listImages(journal.getId());
+            if (!isAdded()) {
+                return;
+            }
+            requireActivity().runOnUiThread(() -> {
+                if (!isAdded()) {
+                    return;
+                }
+                StringBuilder details = new StringBuilder(baseDetails);
+                if (!images.isEmpty()) {
+                    details.append("\n\n").append(getString(R.string.journal_image_count, images.size()));
+                    gvImages.setAdapter(new ThumbAdapter(images));
+                    gvImages.setVisibility(View.VISIBLE);
+                } else {
+                    gvImages.setAdapter(null);
+                    gvImages.setVisibility(View.GONE);
+                }
+                tvContent.setText(details);
+            });
+        }).start();
     }
 
     private int extractDay(String dateText) {

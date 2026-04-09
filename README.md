@@ -1,249 +1,160 @@
 # RecordExpenses
 
-`RecordExpenses` 是一个基于原生 Android 的个人记账应用，当前聚焦于本地单机记账场景，支持收支记录、月度明细、账单统计、图表分析、个人信息管理，以及 Excel 导入导出。
+`RecordExpenses` 是一个基于原生 Android 的个人记账应用。当前项目按照 [doc/prd.md](D:/test/agent/record-expenses/RecordExpenses/doc/prd.md) 的 V1 方向推进，目标是实现“上班族快速记账 + 轻手帐”的本地优先方案，并为后续图片、语音、AI 记账预留数据结构与服务契约。
 
-## 项目目标
+## 当前状态
 
-- 提供轻量、离线可用的个人账本体验
-- 以本地 Room 数据库作为唯一数据源
-- 通过多页面和底部导航覆盖常见记账路径
-- 保持 Java + XML 的简单工程结构，降低维护门槛
+- 产品阶段：V1 开发中，已完成数据层与部分业务闭环
+- 当前重点：快速记账、多账本、发现页手帐、CSV 导入导出
+- 开发路线：先稳定数据模型、迁移与仓库层，再逐步补齐 UI 和交互
+- 当前分支进展依据：[doc/progress.md](D:/test/agent/record-expenses/RecordExpenses/doc/progress.md)
+
+## V1 目标范围
+
+- 快速记账：收入、支出、转账，历史可编辑
+- 分类体系：预设分类 + 自定义分类
+- 多账本：默认个人账本，支持新增与切换
+- 图表分析：分类占比、趋势、环比、高消费日
+- 发现页手帐：文本、图片、心情、日历浏览
+- CSV 导入导出：预览、错误提示、错误报告
+- 提醒能力：记账提醒与周期提醒
+
+当前明确不做：
+
+- 共享账本
+- 微信公众号自动记账
+- 语音记账
+- AI 自动入账
+- 社区功能
+
+## 已完成进展
+
+基于 [doc/progress.md](D:/test/agent/record-expenses/RecordExpenses/doc/progress.md) ，当前已落地的能力包括：
+
+- Room 数据库已升级到 v3，新增 `ledgers`、`journals`、`journal_images`、`reminders`、`deleted_transactions`
+- `expenses` 已扩展账本、来源、状态、创建/更新时间等字段，并保留旧调用兼容能力
+- 账本链路已打通：活动账本持久化、记账写入账本 ID、明细与统计按账本口径计算
+- 发现页手帐已支持文本 + 图片记录、日期筛选、缩略图与全屏查看
+- 分类管理页与账本管理页已接入
+- 导入导出已从 Excel 路线迁移到 CSV，并支持错误报告导出
+- 迁移测试骨架与 GitHub Actions 工作流已接入
+
+当前仍在推进：
+
+- CSV 失败行修复后重试导入
+- 更完整的数据库迁移样本与断言
+- 手帐图片加载失败占位与重试
+- 月历周视图切换模式
 
 ## 技术栈
 
 - 语言：Java 8
 - UI：Android Views + XML
-- 架构形态：轻量分层，`Activity/Fragment + Controller + Repository + Room`
+- 架构：`Activity/Fragment + Controller + Repository + Room`
 - 数据库：Room / SQLite
 - 图表：MPAndroidChart
-- Excel 导入导出：JExcelAPI (`jxl`)
-- 构建：Gradle 9.0.0 + Android Gradle Plugin 8.13.2
-- 最低系统版本：Android 7.0 (`minSdk 24`)
-- 目标版本：Android 14 (`targetSdk 34`)
+- 导入导出：CSV 为主，当前代码中仍保留 `jxl` 依赖待后续清理
+- 构建：Gradle 8.7 + Android Gradle Plugin 8.5.2
+- 最低系统版本：Android 7.0（`minSdk 24`）
+- 目标版本：Android 14（`targetSdk 34`）
 
-## 模块结构
+## 项目结构
 
-项目目前是单模块结构：
+- 根工程：Gradle 配置、工作流、文档
+- [app](D:/test/agent/record-expenses/RecordExpenses/app)：主应用模块
+- [doc](D:/test/agent/record-expenses/RecordExpenses/doc)：产品与进展文档
+- [.github/workflows](D:/test/agent/record-expenses/RecordExpenses/.github/workflows)：CI 工作流
 
-- 根工程：Gradle 与仓库配置
-- `app`：主应用模块，包含界面、数据库、导入导出和个人设置逻辑
+主要代码目录：
 
-`app/src/main/java/com/example/recordexpenses` 主要按职责拆分：
+- [app/src/main/java/com/example/recordexpenses](D:/test/agent/record-expenses/RecordExpenses/app/src/main/java/com/example/recordexpenses)
+- [app/src/main/res](D:/test/agent/record-expenses/RecordExpenses/app/src/main/res)
+- [app/src/androidTest](D:/test/agent/record-expenses/RecordExpenses/app/src/androidTest)
 
-- 页面入口：`NavigationActivity`、`BillActivity`、`ChartActivity`、`RecordActivity`、`AccountSettingsActivity`、`SettingsActivity`
-- Fragment：`DetailsFragment`、`ChartsFragment`、`DiscoverFragment`、`MyFragment`
-- 控制器：`DetailsScreenController`、`ChartsScreenController`
-- 数据层：`ExpenseRepository`
-- 本地存储：
-  - Room：`database/`、`dao/`、`model/`
-  - 偏好配置：`ProfileStore`
-- 工具类：`DatePickerDialogs`、`DataTransferManager`、`CategoryCatalog`
-- 适配器：`adapter/`
+## 关键模块
 
-## 页面与功能
+- 首页与导航：[NavigationActivity](D:/test/agent/record-expenses/RecordExpenses/app/src/main/java/com/example/recordexpenses/NavigationActivity.java)
+- 明细页：[DetailsFragment](D:/test/agent/record-expenses/RecordExpenses/app/src/main/java/com/example/recordexpenses/DetailsFragment.java)、[DetailsScreenController](D:/test/agent/record-expenses/RecordExpenses/app/src/main/java/com/example/recordexpenses/DetailsScreenController.java)
+- 记账页：[RecordActivity](D:/test/agent/record-expenses/RecordExpenses/app/src/main/java/com/example/recordexpenses/RecordActivity.java)
+- 图表页：[ChartsFragment](D:/test/agent/record-expenses/RecordExpenses/app/src/main/java/com/example/recordexpenses/ChartsFragment.java)、[ChartsScreenController](D:/test/agent/record-expenses/RecordExpenses/app/src/main/java/com/example/recordexpenses/ChartsScreenController.java)
+- 发现页手帐：[DiscoverFragment](D:/test/agent/record-expenses/RecordExpenses/app/src/main/java/com/example/recordexpenses/DiscoverFragment.java)、[JournalRepository](D:/test/agent/record-expenses/RecordExpenses/app/src/main/java/com/example/recordexpenses/JournalRepository.java)、[FullscreenImageActivity](D:/test/agent/record-expenses/RecordExpenses/app/src/main/java/com/example/recordexpenses/FullscreenImageActivity.java)
+- 账本管理：[LedgerManagementActivity](D:/test/agent/record-expenses/RecordExpenses/app/src/main/java/com/example/recordexpenses/LedgerManagementActivity.java)、[LedgerRepository](D:/test/agent/record-expenses/RecordExpenses/app/src/main/java/com/example/recordexpenses/LedgerRepository.java)
+- 分类管理：[CategoryManagementActivity](D:/test/agent/record-expenses/RecordExpenses/app/src/main/java/com/example/recordexpenses/CategoryManagementActivity.java)、[CategoryRepository](D:/test/agent/record-expenses/RecordExpenses/app/src/main/java/com/example/recordexpenses/CategoryRepository.java)
+- 导入导出：[SettingsActivity](D:/test/agent/record-expenses/RecordExpenses/app/src/main/java/com/example/recordexpenses/SettingsActivity.java)、[DataTransferManager](D:/test/agent/record-expenses/RecordExpenses/app/src/main/java/com/example/recordexpenses/DataTransferManager.java)
 
-### 1. 明细页
-
-- 展示当前选中月份的收入、支出汇总
-- 展示该月份的记账列表
-- 支持点击左上角年月切换查看月份
-- 支持跳转到账单页、图表页和记账页
-
-关键实现：
-
-- [`DetailsFragment`](D:\test\agent\record-expenses\RecordExpenses\app\src\main\java\com\example\recordexpenses\DetailsFragment.java)
-- [`DetailsScreenController`](D:\test\agent\record-expenses\RecordExpenses\app\src\main\java\com\example\recordexpenses\DetailsScreenController.java)
-
-### 2. 记账页
-
-- 支持支出 / 收入类型切换
-- 进入后先选类目，再显示底部固定金额面板
-- 金额面板使用自定义数字键盘，不依赖系统输入法
-- 支持填写备注并保存到本地数据库
-
-关键实现：
-
-- [`RecordActivity`](D:\test\agent\record-expenses\RecordExpenses\app\src\main\java\com\example\recordexpenses\RecordActivity.java)
-- [`CategoryAdapter`](D:\test\agent\record-expenses\RecordExpenses\app\src\main\java\com\example\recordexpenses\adapter\CategoryAdapter.java)
-- [`activity_record.xml`](D:\test\agent\record-expenses\RecordExpenses\app\src\main\res\layout\activity_record.xml)
-
-### 3. 账单页
-
-- 支持月账单 / 年账单切换
-- 左上角年份可切换
-- 当选择当前年份时，月账单不会展示未来月份
-- 汇总展示总收入、总支出、结余
-
-关键实现：
-
-- [`BillActivity`](D:\test\agent\record-expenses\RecordExpenses\app\src\main\java\com\example\recordexpenses\BillActivity.java)
-
-### 4. 图表页
-
-- 支持收入 / 支出切换
-- 支持周 / 月 / 年周期切换
-- 展示趋势折线图和分类排行榜
-
-关键实现：
-
-- [`ChartsFragment`](D:\test\agent\record-expenses\RecordExpenses\app\src\main\java\com\example\recordexpenses\ChartsFragment.java)
-- [`ChartsScreenController`](D:\test\agent\record-expenses\RecordExpenses\app\src\main\java\com\example\recordexpenses\ChartsScreenController.java)
-
-### 5. 我的页
-
-- 展示昵称、账号 ID、统计信息
-- 提供账号设置、数据管理、设置入口
-- 当前“发现”页仍是占位页面
-
-关键实现：
-
-- [`MyFragment`](D:\test\agent\record-expenses\RecordExpenses\app\src\main\java\com\example\recordexpenses\MyFragment.java)
-- [`fragment_my.xml`](D:\test\agent\record-expenses\RecordExpenses\app\src\main\res\layout\fragment_my.xml)
-
-### 6. 账号设置页
-
-- 支持维护昵称、性别、手机号、微信
-- 使用 `SharedPreferences` 保存资料
-
-关键实现：
-
-- [`AccountSettingsActivity`](D:\test\agent\record-expenses\RecordExpenses\app\src\main\java\com\example\recordexpenses\AccountSettingsActivity.java)
-- [`ProfileStore`](D:\test\agent\record-expenses\RecordExpenses\app\src\main\java\com\example\recordexpenses\ProfileStore.java)
-
-### 7. 设置页
-
-- 支持 Excel 导出
-- 支持 Excel 导入
-- 支持记账提醒、启动密码开关占位
-
-关键实现：
-
-- [`SettingsActivity`](D:\test\agent\record-expenses\RecordExpenses\app\src\main\java\com\example\recordexpenses\SettingsActivity.java)
-- [`DataTransferManager`](D:\test\agent\record-expenses\RecordExpenses\app\src\main\java\com\example\recordexpenses\DataTransferManager.java)
-
-## 数据架构
-
-### Room 数据库
-
-数据库定义在 [`AppDatabase`](D:\test\agent\record-expenses\RecordExpenses\app\src\main\java\com\example\recordexpenses\database\AppDatabase.java)，当前包含两张表：
-
-- `expenses`
-- `categories`
-
-实体定义：
-
-- [`Expense`](D:\test\agent\record-expenses\RecordExpenses\app\src\main\java\com\example\recordexpenses\model\Expense.java)
-- [`Category`](D:\test\agent\record-expenses\RecordExpenses\app\src\main\java\com\example\recordexpenses\model\Category.java)
-
-DAO：
-
-- [`ExpenseDao`](D:\test\agent\record-expenses\RecordExpenses\app\src\main\java\com\example\recordexpenses\dao\ExpenseDao.java)
-- [`CategoryDao`](D:\test\agent\record-expenses\RecordExpenses\app\src\main\java\com\example\recordexpenses\dao\CategoryDao.java)
+## 数据层概览
 
 数据库入口：
 
-- [`DatabaseProvider`](D:\test\agent\record-expenses\RecordExpenses\app\src\main\java\com\example\recordexpenses\database\DatabaseProvider.java)
+- [AppDatabase](D:/test/agent/record-expenses/RecordExpenses/app/src/main/java/com/example/recordexpenses/database/AppDatabase.java)
+- [DatabaseProvider](D:/test/agent/record-expenses/RecordExpenses/app/src/main/java/com/example/recordexpenses/database/DatabaseProvider.java)
 
-时间字段转换：
+当前核心实体：
 
-- [`Converters`](D:\test\agent\record-expenses\RecordExpenses\app\src\main\java\com\example\recordexpenses\database\Converters.java)
+- [Expense](D:/test/agent/record-expenses/RecordExpenses/app/src/main/java/com/example/recordexpenses/model/Expense.java)
+- [Category](D:/test/agent/record-expenses/RecordExpenses/app/src/main/java/com/example/recordexpenses/model/Category.java)
+- [Ledger](D:/test/agent/record-expenses/RecordExpenses/app/src/main/java/com/example/recordexpenses/model/Ledger.java)
+- [Journal](D:/test/agent/record-expenses/RecordExpenses/app/src/main/java/com/example/recordexpenses/model/Journal.java)
+- [JournalImage](D:/test/agent/record-expenses/RecordExpenses/app/src/main/java/com/example/recordexpenses/model/JournalImage.java)
+- [Reminder](D:/test/agent/record-expenses/RecordExpenses/app/src/main/java/com/example/recordexpenses/model/Reminder.java)
+- [DeletedTransaction](D:/test/agent/record-expenses/RecordExpenses/app/src/main/java/com/example/recordexpenses/model/DeletedTransaction.java)
 
-### Repository
+当前仓库层：
 
-[`ExpenseRepository`](D:\test\agent\record-expenses\RecordExpenses\app\src\main\java\com\example\recordexpenses\ExpenseRepository.java) 是当前业务聚合层，主要负责：
+- [ExpenseRepository](D:/test/agent/record-expenses/RecordExpenses/app/src/main/java/com/example/recordexpenses/ExpenseRepository.java)
+- [TransactionRepository](D:/test/agent/record-expenses/RecordExpenses/app/src/main/java/com/example/recordexpenses/TransactionRepository.java)
+- [CategoryRepository](D:/test/agent/record-expenses/RecordExpenses/app/src/main/java/com/example/recordexpenses/CategoryRepository.java)
+- [LedgerRepository](D:/test/agent/record-expenses/RecordExpenses/app/src/main/java/com/example/recordexpenses/LedgerRepository.java)
+- [JournalRepository](D:/test/agent/record-expenses/RecordExpenses/app/src/main/java/com/example/recordexpenses/JournalRepository.java)
 
-- 按月统计首页数据
-- 按年 / 按月统计账单页数据
-- 为图表页生成趋势与排名数据
-- 为“我的”页计算记账统计信息
+说明：
 
-当前项目没有引入 ViewModel、LiveData 或 Flow，数据读取主要通过后台线程直接访问 Repository。
+- `ExpenseRepository` 仍承载大量现有业务统计逻辑
+- 新仓库拆分已开始，但尚未完全从 `ExpenseRepository` 迁移
 
-### 偏好数据
+## 测试与 CI
 
-用户资料和简单开关保存在 [`ProfileStore`](D:\test\agent\record-expenses\RecordExpenses\app\src\main\java\com\example\recordexpenses\ProfileStore.java) 中，底层是 `SharedPreferences`。
+- 数据库迁移测试骨架：[DatabaseMigrationTest](D:/test/agent/record-expenses/RecordExpenses/app/src/androidTest/java/com/example/recordexpenses/database/DatabaseMigrationTest.java)
+- CI 工作流：[android-migration-test.yml](D:/test/agent/record-expenses/RecordExpenses/.github/workflows/android-migration-test.yml)
 
-## 导入导出格式
+当前限制：
 
-当前 Excel 导入导出使用 `.xls` 格式。
-
-表头固定为：
-
-- `日期`
-- `分类`
-- `类型`
-- `金额`
-- `备注`
-
-约定：
-
-- `类型` 只能是 `支出` 或 `收入`
-- 导入逻辑当前为追加导入，不做去重
-- 导入失败时会抛出异常并在 UI 显示错误信息
+- 本地如果缺少 Android SDK 路径配置，无法完整构建或运行 `androidTest`
+- 完整迁移验证当前更适合在 CI 或具备 SDK 的机器执行
 
 ## 运行与构建
 
-### 环境要求
+环境要求：
 
-- JDK 17 及以上
-- Android SDK 已安装且 `local.properties` 中 `sdk.dir` 指向有效路径
+- JDK 17+
+- 已安装 Android SDK
+- `local.properties` 中 `sdk.dir` 指向有效 SDK 路径，或正确设置 `ANDROID_HOME`
 
-### 常用命令
+常用命令：
 
 ```powershell
 .\gradlew.bat assembleDebug
 .\gradlew.bat build
-.\gradlew.bat assembleRelease
+.\gradlew.bat connectedDebugAndroidTest
 ```
 
-### 重要配置
+关键构建文件：
 
-- AndroidX 已启用：[`gradle.properties`](D:\test\agent\record-expenses\RecordExpenses\gradle.properties)
-- JitPack 仓库已在 [`settings.gradle`](D:\test\agent\record-expenses\RecordExpenses\settings.gradle) 中配置，用于 MPAndroidChart
+- [build.gradle](D:/test/agent/record-expenses/RecordExpenses/build.gradle)
+- [app/build.gradle](D:/test/agent/record-expenses/RecordExpenses/app/build.gradle)
+- [gradle/wrapper/gradle-wrapper.properties](D:/test/agent/record-expenses/RecordExpenses/gradle/wrapper/gradle-wrapper.properties)
+- [settings.gradle](D:/test/agent/record-expenses/RecordExpenses/settings.gradle)
 
-### APK 产物
+## 当前风险
 
-- 调试包：[`app-debug.apk`](D:\test\agent\record-expenses\RecordExpenses\app\build\outputs\apk\debug\app-debug.apk)
-- 已签名发布包：[`app-release.apk`](D:\test\agent\record-expenses\RecordExpenses\app\build\outputs\apk\release\app-release.apk)
+- `ExpenseRepository` 仍偏大，拆分未彻底完成
+- UI 层仍以 Activity/Controller 直接驱动，状态管理较分散
+- 迁移测试覆盖面还不够，真实旧库样本不足
+- CSV 错误行重试尚未完成
+- 提醒能力的产品闭环仍待完善
 
-### Release 签名
+## 参考文档
 
-项目已经接入本地 `release` 签名配置：
-
-- Gradle 配置：[`app/build.gradle`](D:\test\agent\record-expenses\RecordExpenses\app\build.gradle)
-- 签名参数：[`keystore.properties`](D:\test\agent\record-expenses\RecordExpenses\keystore.properties)
-- Keystore 文件：项目根目录 `recordexpenses-release.jks`
-
-当前签名用于本地打包测试，已通过 `.gitignore` 排除：
-
-- [`\.gitignore`](D:\test\agent\record-expenses\RecordExpenses\.gitignore)
-
-注意：
-
-- 如果后续要长期分发或持续升级安装包，应尽快替换为正式 keystore
-- 应用后续升级必须使用同一套签名证书
-
-## 当前架构特点
-
-优点：
-
-- 工程简单，页面入口清晰
-- 本地离线闭环完整
-- 适合快速迭代 UI 和记账功能
-
-限制：
-
-- 页面逻辑较多集中在 Activity / Controller 中
-- 缺少统一状态管理和异步抽象
-- 缺少测试代码
-- 导入导出当前只支持 `.xls`
-- `DiscoverFragment` 仍是占位实现
-
-## 后续建议
-
-- 引入 ViewModel，收敛页面状态和生命周期问题
-- 为导入逻辑补充去重策略
-- 将 Excel 导出升级为 `.xlsx`
-- 完善分类管理与自定义分类能力
-- 为“发现”页补充真实业务内容
-- 为数据库和导入导出增加测试
+- 产品方案：[doc/prd.md](D:/test/agent/record-expenses/RecordExpenses/doc/prd.md)
+- 开发进展：[doc/progress.md](D:/test/agent/record-expenses/RecordExpenses/doc/progress.md)
+- Agent 工作指引：[AGENT_GUIDE.md](D:/test/agent/record-expenses/RecordExpenses/AGENT_GUIDE.md)

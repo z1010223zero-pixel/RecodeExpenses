@@ -1,6 +1,7 @@
 package com.example.recordexpenses.model;
 
 import androidx.room.Entity;
+import androidx.room.Ignore;
 import androidx.room.PrimaryKey;
 
 @Entity(tableName = "categories")
@@ -13,6 +14,7 @@ public class Category {
     private int iconResId;
     private int sortOrder;
     
+    @Ignore
     public Category(String name, int type, int iconResId) {
         this(name, type, iconResId, 0);
     }

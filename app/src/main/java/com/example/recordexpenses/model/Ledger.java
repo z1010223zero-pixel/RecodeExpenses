@@ -1,5 +1,6 @@
 package com.example.recordexpenses.model;
 
+import androidx.annotation.NonNull;
 import androidx.room.Entity;
 import androidx.room.PrimaryKey;
 
@@ -8,12 +9,13 @@ public class Ledger {
     @PrimaryKey(autoGenerate = true)
     private long id;
 
+    @NonNull
     private String name;
     private int isDefault;
     private String createdAt;
     private String updatedAt;
 
-    public Ledger(String name, int isDefault, String createdAt, String updatedAt) {
+    public Ledger(@NonNull String name, int isDefault, String createdAt, String updatedAt) {
         this.name = name;
         this.isDefault = isDefault;
         this.createdAt = createdAt;
@@ -28,6 +30,7 @@ public class Ledger {
         this.id = id;
     }
 
+    @NonNull
     public String getName() {
         return name;
     }

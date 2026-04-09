@@ -1,6 +1,7 @@
 package com.example.recordexpenses.model;
 
 import androidx.room.Entity;
+import androidx.room.Ignore;
 import androidx.room.PrimaryKey;
 
 import java.util.Date;
@@ -22,6 +23,7 @@ public class Expense {
     private String createdAt;
     private String updatedAt;
 
+    @Ignore
     public Expense(String category, double amount, int type, Date date, String note) {
         this(1L, category, amount, type, date, note, "", "manual", "confirmed", null, null);
     }

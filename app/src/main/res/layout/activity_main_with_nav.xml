@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical">
@@ -32,7 +33,7 @@
                 android:layout_width="24dp"
                 android:layout_height="24dp"
                 android:src="@android:drawable/ic_menu_agenda"
-                android:tint="@color/primaryDark"/>
+                app:tint="@color/primaryDark"/>
 
             <TextView
                 android:id="@+id/label_details"
@@ -58,7 +59,7 @@
                 android:layout_width="24dp"
                 android:layout_height="24dp"
                 android:src="@android:drawable/ic_menu_sort_by_size"
-                android:tint="@color/textSecondary"/>
+                app:tint="@color/textSecondary"/>
 
             <TextView
                 android:id="@+id/label_charts"
@@ -86,7 +87,7 @@
                 android:src="@drawable/ic_add"
                 android:background="@drawable/fab_bg"
                 android:padding="12dp"
-                android:tint="@color/textPrimary"
+                app:tint="@color/textPrimary"
                 android:layout_marginTop="-24dp"/>
         </LinearLayout>
 
@@ -104,7 +105,7 @@
                 android:layout_width="24dp"
                 android:layout_height="24dp"
                 android:src="@android:drawable/ic_menu_search"
-                android:tint="@color/textSecondary"/>
+                app:tint="@color/textSecondary"/>
 
             <TextView
                 android:id="@+id/label_discover"
@@ -130,7 +131,7 @@
                 android:layout_width="24dp"
                 android:layout_height="24dp"
                 android:src="@android:drawable/ic_menu_myplaces"
-                android:tint="@color/textSecondary"/>
+                app:tint="@color/textSecondary"/>
 
             <TextView
                 android:id="@+id/label_my"

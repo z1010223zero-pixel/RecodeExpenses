@@ -24,19 +24,39 @@ public class JournalImage {
         return id;
     }
 
+    public void setId(long id) {
+        this.id = id;
+    }
+
     public long getJournalId() {
         return journalId;
+    }
+
+    public void setJournalId(long journalId) {
+        this.journalId = journalId;
     }
 
     public String getUri() {
         return uri;
     }
 
+    public void setUri(String uri) {
+        this.uri = uri;
+    }
+
     public int getSortOrder() {
         return sortOrder;
     }
 
+    public void setSortOrder(int sortOrder) {
+        this.sortOrder = sortOrder;
+    }
+
     public String getCreatedAt() {
         return createdAt;
+    }
+
+    public void setCreatedAt(String createdAt) {
+        this.createdAt = createdAt;
     }
 }
