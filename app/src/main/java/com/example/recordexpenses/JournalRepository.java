@@ -28,13 +28,13 @@ public class JournalRepository {
         this.journalImageDao = DatabaseProvider.getDatabase(context).journalImageDao();
     }
 
-    public void saveOrUpdateToday(String mood, String content, List<String> imageUris) {
+    public void saveDiaryEntryToday(String mood, String content, List<String> imageUris) {
         String today = dayFormatter.format(new Date());
-        Journal existing = journalDao.getByDate(today);
+        Journal existing = journalDao.getByDateAndKind(today, Journal.KIND_DIARY);
         String now = dateTimeFormatter.format(new Date());
         long journalId;
         if (existing == null) {
-            journalId = journalDao.insertJournal(new Journal(today, mood, content, now, now));
+            journalId = journalDao.insertJournal(new Journal(today, Journal.KIND_DIARY, mood, content, now, now));
         } else {
             String merged = (existing.getContent() == null || existing.getContent().isEmpty()) ? content : existing.getContent() + "\n" + content;
             existing.setMood(mood);
@@ -57,30 +57,59 @@ public class JournalRepository {
         }
     }
 
-    public List<Journal> listCurrentMonth() {
-        Calendar calendar = Calendar.getInstance();
-        return listMonth(calendar.get(Calendar.YEAR), calendar.get(Calendar.MONTH));
+    public void saveInspirationMessage(String content, List<String> imageUris) {
+        String today = dayFormatter.format(new Date());
+        String now = dateTimeFormatter.format(new Date());
+        long journalId = journalDao.insertJournal(new Journal(
+                today,
+                Journal.KIND_INSPIRATION,
+                "",
+                content,
+                now,
+                now
+        ));
+
+        if (imageUris == null || imageUris.isEmpty()) {
+            return;
+        }
+
+        int sort = 0;
+        for (String uri : imageUris) {
+            if (uri == null || uri.trim().isEmpty()) {
+                continue;
+            }
+            journalImageDao.insertJournalImage(new JournalImage(journalId, uri.trim(), sort++, now));
+        }
     }
 
-    public List<Journal> listMonth(int year, int monthZeroBased) {
+    public List<Journal> listCurrentMonth() {
+        Calendar calendar = Calendar.getInstance();
+        return listMonth(calendar.get(Calendar.YEAR), calendar.get(Calendar.MONTH), Journal.KIND_DIARY);
+    }
+
+    public List<Journal> listMonth(int year, int monthZeroBased, String kind) {
         Calendar calendar = Calendar.getInstance();
         calendar.set(year, monthZeroBased, 1);
         String start = dayFormatter.format(calendar.getTime());
         calendar.set(Calendar.DAY_OF_MONTH, calendar.getActualMaximum(Calendar.DAY_OF_MONTH));
         String end = dayFormatter.format(calendar.getTime());
-        List<Journal> journals = journalDao.listByDateRange(start, end);
+        List<Journal> journals = journalDao.listByDateRangeAndKind(start, end, kind);
         List<Journal> reversed = new ArrayList<>(journals);
         java.util.Collections.reverse(reversed);
         return reversed;
     }
 
-    public Map<Integer, String> getCurrentMonthDayMarkers() {
-        Calendar calendar = Calendar.getInstance();
-        return getMonthDayMarkers(calendar.get(Calendar.YEAR), calendar.get(Calendar.MONTH));
+    public List<Journal> listInspirationMessages() {
+        return journalDao.listByKind(Journal.KIND_INSPIRATION);
     }
 
-    public Map<Integer, String> getMonthDayMarkers(int year, int monthZeroBased) {
-        List<Journal> journals = listMonth(year, monthZeroBased);
+    public Map<Integer, String> getCurrentMonthDayMarkers() {
+        Calendar calendar = Calendar.getInstance();
+        return getMonthDayMarkers(calendar.get(Calendar.YEAR), calendar.get(Calendar.MONTH), Journal.KIND_DIARY);
+    }
+
+    public Map<Integer, String> getMonthDayMarkers(int year, int monthZeroBased, String kind) {
+        List<Journal> journals = listMonth(year, monthZeroBased, kind);
         Map<Integer, String> markers = new LinkedHashMap<>();
         for (Journal journal : journals) {
             int day = extractDay(journal.getJournalDate());
@@ -98,7 +127,7 @@ public class JournalRepository {
     }
 
     public Journal getByDate(String date) {
-        return journalDao.getByDate(date);
+        return journalDao.getByDateAndKind(date, Journal.KIND_DIARY);
     }
 
     private int extractDay(String dateText) {

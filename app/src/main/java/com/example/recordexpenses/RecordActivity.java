@@ -4,7 +4,9 @@ import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
 
+import android.content.Intent;
 import android.os.Bundle;
+import android.util.Log;
 import android.widget.GridView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -19,6 +21,8 @@ import java.util.List;
 import java.util.Locale;
 
 public class RecordActivity extends AppCompatActivity implements CategoryAdapter.OnCategoryClickListener {
+
+    private static final String TAG = "RecordActivity";
 
     private TextView tvExpense, tvIncome, tvCancel;
     private TextView tvAmountDisplay;
@@ -260,15 +264,29 @@ public class RecordActivity extends AppCompatActivity implements CategoryAdapter
     }
 
     private void saveExpense(Category category, double amount) {
-        Expense expense = new Expense(category.getName(), amount, currentType, new Date(), noteText);
-        expense.setLedgerId(repository.resolveActiveLedgerId());
-
         new Thread(() -> {
-            repository.insertExpense(expense);
-            runOnUiThread(() -> {
-                Toast.makeText(this, String.format(Locale.getDefault(), "%s %.2f 已保存", category.getName(), amount), Toast.LENGTH_SHORT).show();
-                finish();
-            });
+            try {
+                Expense expense = new Expense(category.getName(), amount, currentType, new Date(), noteText);
+                expense.setLedgerId(repository.resolveActiveLedgerId());
+                Log.d(TAG, "saveExpense prepared: category=" + category.getName()
+                        + ", amount=" + amount
+                        + ", type=" + currentType
+                        + ", ledgerId=" + expense.getLedgerId()
+                        + ", date=" + expense.getDate().getTime()
+                        + ", note=" + noteText);
+
+                repository.insertExpense(expense);
+                Log.d(TAG, "saveExpense inserted: ledgerId=" + expense.getLedgerId()
+                        + ", date=" + expense.getDate().getTime());
+                runOnUiThread(() -> {
+                    Toast.makeText(this, String.format(Locale.getDefault(), "%s %.2f 已保存", category.getName(), amount), Toast.LENGTH_SHORT).show();
+                    setResult(RESULT_OK, new Intent().putExtra("record_saved", true));
+                    finish();
+                });
+            } catch (Exception exception) {
+                Log.e(TAG, "saveExpense failed", exception);
+                runOnUiThread(() -> Toast.makeText(this, "保存失败，请重试", Toast.LENGTH_SHORT).show());
+            }
         }).start();
     }
 

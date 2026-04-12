@@ -1,6 +1,8 @@
 package com.example.recordexpenses;
 
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.core.content.ContextCompat;
 import androidx.fragment.app.Fragment;
 
@@ -16,6 +18,7 @@ public class NavigationActivity extends AppCompatActivity {
     private LinearLayout navRecord;
     private ImageView iconDetails, iconCharts, iconDiscover, iconMy;
     private TextView labelDetails, labelCharts, labelDiscover, labelMy;
+    private ActivityResultLauncher<Intent> recordLauncher;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -23,9 +26,22 @@ public class NavigationActivity extends AppCompatActivity {
         setContentView(R.layout.activity_main_with_nav);
 
         initViews();
+        initLaunchers();
         setupListeners();
         selectNavItem(navDetails);
         loadFragment(new DetailsFragment());
+    }
+
+    private void initLaunchers() {
+        recordLauncher = registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
+            if (result.getResultCode() != RESULT_OK || result.getData() == null) {
+                return;
+            }
+            if (result.getData().getBooleanExtra("record_saved", false)) {
+                selectNavItem(navDetails);
+                loadFragment(new DetailsFragment());
+            }
+        });
     }
 
     private void initViews() {
@@ -55,7 +71,7 @@ public class NavigationActivity extends AppCompatActivity {
             loadFragment(new ChartsFragment());
         });
 
-        navRecord.setOnClickListener(v -> startActivity(new Intent(this, RecordActivity.class)));
+        navRecord.setOnClickListener(v -> recordLauncher.launch(new Intent(this, RecordActivity.class)));
 
         navDiscover.setOnClickListener(v -> {
             selectNavItem(navDiscover);

@@ -17,9 +17,12 @@ public interface JournalDao {
     @Update
     void updateJournal(Journal journal);
 
-    @Query("SELECT * FROM journals WHERE journalDate = :date LIMIT 1")
-    Journal getByDate(String date);
+    @Query("SELECT * FROM journals WHERE journalDate = :date AND kind = :kind ORDER BY updatedAt DESC LIMIT 1")
+    Journal getByDateAndKind(String date, String kind);
 
-    @Query("SELECT * FROM journals WHERE journalDate BETWEEN :startDate AND :endDate ORDER BY journalDate ASC")
-    List<Journal> listByDateRange(String startDate, String endDate);
+    @Query("SELECT * FROM journals WHERE journalDate BETWEEN :startDate AND :endDate AND kind = :kind ORDER BY journalDate ASC, updatedAt ASC")
+    List<Journal> listByDateRangeAndKind(String startDate, String endDate, String kind);
+
+    @Query("SELECT * FROM journals WHERE kind = :kind ORDER BY updatedAt ASC")
+    List<Journal> listByKind(String kind);
 }

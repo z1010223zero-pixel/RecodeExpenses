@@ -40,6 +40,17 @@
                 android:textStyle="bold"
                 android:textColor="@color/textPrimary"/>
 
+            <ImageView
+                android:id="@+id/iv_amount_visibility"
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:layout_marginEnd="16dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/toggle_amount_visibility"
+                android:padding="2dp"
+                android:src="@drawable/ic_visibility_on"
+                app:tint="@color/textPrimary" />
+
             <LinearLayout
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
@@ -212,12 +223,4 @@
         android:divider="@color/divider"
         android:dividerHeight="1dp"/>
 
-    <com.google.android.material.floatingactionbutton.FloatingActionButton
-        android:id="@+id/fab_add"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="center_horizontal"
-        android:layout_marginBottom="78dp"
-        android:backgroundTint="@color/primary"
-        android:src="@drawable/ic_add"/>
 </LinearLayout>

@@ -3,6 +3,7 @@ package com.example.recordexpenses.dao;
 import androidx.room.Dao;
 import androidx.room.Insert;
 import androidx.room.Query;
+import androidx.room.Update;
 
 import com.example.recordexpenses.model.Expense;
 
@@ -13,6 +14,9 @@ import java.util.List;
 public interface ExpenseDao {
     @Insert
     void insertExpense(Expense expense);
+
+    @Update
+    void updateExpense(Expense expense);
 
     @Query("SELECT * FROM expenses ORDER BY date DESC")
     List<Expense> getAllExpenses();

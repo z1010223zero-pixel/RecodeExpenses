@@ -1,14 +1,17 @@
 package com.example.recordexpenses;
 
 import android.content.Context;
+import android.util.Log;
 
 import com.example.recordexpenses.dao.CategoryStat;
 import com.example.recordexpenses.dao.CategoryDao;
+import com.example.recordexpenses.dao.DeletedTransactionDao;
 import com.example.recordexpenses.dao.ExpenseDao;
 import com.example.recordexpenses.dao.LedgerDao;
 import com.example.recordexpenses.database.AppDatabase;
 import com.example.recordexpenses.database.DatabaseProvider;
 import com.example.recordexpenses.model.Category;
+import com.example.recordexpenses.model.DeletedTransaction;
 import com.example.recordexpenses.model.Expense;
 import com.example.recordexpenses.model.Ledger;
 
@@ -24,6 +27,8 @@ import java.util.Map;
 
 public class ExpenseRepository {
 
+    private static final String TAG = "ExpenseRepository";
+
     public static final int TYPE_EXPENSE = 0;
     public static final int TYPE_INCOME = 1;
     public static final int PERIOD_WEEK = 0;
@@ -34,6 +39,7 @@ public class ExpenseRepository {
     private final CategoryDao categoryDao;
     private final ExpenseDao expenseDao;
     private final LedgerDao ledgerDao;
+    private final DeletedTransactionDao deletedTransactionDao;
     private final ProfileStore profileStore;
 
     public ExpenseRepository(Context context) {
@@ -41,6 +47,7 @@ public class ExpenseRepository {
         categoryDao = database.categoryDao();
         expenseDao = database.expenseDao();
         ledgerDao = database.ledgerDao();
+        deletedTransactionDao = database.deletedTransactionDao();
         profileStore = new ProfileStore(context);
     }
 
@@ -50,7 +57,41 @@ public class ExpenseRepository {
     }
 
     public void insertExpense(Expense expense) {
+        Log.d(TAG, "insertExpense: ledgerId=" + expense.getLedgerId()
+                + ", category=" + expense.getCategory()
+                + ", amount=" + expense.getAmount()
+                + ", type=" + expense.getType()
+                + ", date=" + (expense.getDate() == null ? "null" : expense.getDate().getTime()));
         expenseDao.insertExpense(expense);
+    }
+
+    public void updateExpense(Expense expense) {
+        Log.d(TAG, "updateExpense: id=" + expense.getId()
+                + ", ledgerId=" + expense.getLedgerId()
+                + ", category=" + expense.getCategory()
+                + ", amount=" + expense.getAmount()
+                + ", type=" + expense.getType()
+                + ", date=" + (expense.getDate() == null ? "null" : expense.getDate().getTime()));
+        expenseDao.updateExpense(expense);
+    }
+
+    public void deleteExpense(Expense expense) {
+        if (expense == null) {
+            return;
+        }
+        String deletedAt = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(new Date());
+        Calendar expireCalendar = Calendar.getInstance();
+        expireCalendar.add(Calendar.DAY_OF_MONTH, 7);
+        String expireAt = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(expireCalendar.getTime());
+        database.runInTransaction(() -> {
+            deletedTransactionDao.insertDeletedTransaction(new DeletedTransaction(
+                    expense.getId(),
+                    buildExpenseSnapshot(expense),
+                    deletedAt,
+                    expireAt
+            ));
+            expenseDao.deleteExpense(expense.getId());
+        });
     }
 
     public MonthOverview getMonthOverview(int year, int month) {
@@ -59,6 +100,14 @@ public class ExpenseRepository {
         List<Expense> expenses = expenseDao.getExpensesByLedgerAndDateRange(ledgerId, range.start, range.end);
         double income = valueOrZero(expenseDao.getTotalAmountByLedgerAndType(ledgerId, TYPE_INCOME, range.start, range.end));
         double expense = valueOrZero(expenseDao.getTotalAmountByLedgerAndType(ledgerId, TYPE_EXPENSE, range.start, range.end));
+        Log.d(TAG, "getMonthOverview: year=" + year
+                + ", month=" + month
+                + ", ledgerId=" + ledgerId
+                + ", start=" + range.start.getTime()
+                + ", end=" + range.end.getTime()
+                + ", count=" + expenses.size()
+                + ", income=" + income
+                + ", expense=" + expense);
         return new MonthOverview(expenses, income, expense, range);
     }
 
@@ -259,25 +308,31 @@ public class ExpenseRepository {
 
     public long resolveActiveLedgerId() {
         long ledgerId = profileStore.getActiveLedgerId();
+        Log.d(TAG, "resolveActiveLedgerId: storedLedgerId=" + ledgerId);
         Ledger selected = null;
         List<Ledger> ledgers = ledgerDao.getAllLedgers();
+        Log.d(TAG, "resolveActiveLedgerId: ledgerCount=" + ledgers.size());
         for (Ledger ledger : ledgers) {
+            Log.d(TAG, "resolveActiveLedgerId: ledger candidate id=" + ledger.getId() + ", name=" + ledger.getName());
             if (ledger.getId() == ledgerId) {
                 selected = ledger;
                 break;
             }
         }
         if (selected != null) {
+            Log.d(TAG, "resolveActiveLedgerId: using stored ledgerId=" + ledgerId);
             return ledgerId;
         }
         Ledger defaultLedger = ledgerDao.getDefaultLedger();
         if (defaultLedger != null) {
             profileStore.setActiveLedgerId(defaultLedger.getId());
+            Log.d(TAG, "resolveActiveLedgerId: fallback to default ledgerId=" + defaultLedger.getId());
             return defaultLedger.getId();
         }
         String now = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(new Date());
         long created = ledgerDao.insertLedger(new Ledger("个人账本", 1, now, now));
         profileStore.setActiveLedgerId(created);
+        Log.d(TAG, "resolveActiveLedgerId: created default ledgerId=" + created);
         return created;
     }
 
@@ -429,6 +484,25 @@ public class ExpenseRepository {
 
     private String normalizeCategoryName(String name) {
         return name == null ? "" : name.trim();
+    }
+
+    private String buildExpenseSnapshot(Expense expense) {
+        return "{"
+                + "\"id\":" + expense.getId() + ","
+                + "\"ledgerId\":" + expense.getLedgerId() + ","
+                + "\"category\":\"" + escapeJson(expense.getCategory()) + "\","
+                + "\"amount\":" + expense.getAmount() + ","
+                + "\"type\":" + expense.getType() + ","
+                + "\"date\":" + (expense.getDate() == null ? "null" : expense.getDate().getTime()) + ","
+                + "\"note\":\"" + escapeJson(expense.getNote()) + "\""
+                + "}";
+    }
+
+    private String escapeJson(String value) {
+        if (value == null) {
+            return "";
+        }
+        return value.replace("\\", "\\\\").replace("\"", "\\\"");
     }
 
     private static class BillAccumulator {

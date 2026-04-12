@@ -16,6 +16,7 @@ public class ProfileStore {
     private static final String KEY_REMINDER_ENABLED = "reminder_enabled";
     private static final String KEY_SECURITY_ENABLED = "security_enabled";
     private static final String KEY_ACTIVE_LEDGER_ID = "active_ledger_id";
+    private static final String KEY_DETAILS_AMOUNT_HIDDEN = "details_amount_hidden";
 
     private final SharedPreferences preferences;
     private final Context context;
@@ -70,6 +71,14 @@ public class ProfileStore {
 
     public void setActiveLedgerId(long ledgerId) {
         preferences.edit().putLong(KEY_ACTIVE_LEDGER_ID, ledgerId).apply();
+    }
+
+    public boolean isDetailsAmountHidden() {
+        return preferences.getBoolean(KEY_DETAILS_AMOUNT_HIDDEN, false);
+    }
+
+    public void setDetailsAmountHidden(boolean hidden) {
+        preferences.edit().putBoolean(KEY_DETAILS_AMOUNT_HIDDEN, hidden).apply();
     }
 
     public void setSecurityEnabled(boolean enabled) {

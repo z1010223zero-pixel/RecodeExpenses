@@ -18,7 +18,7 @@ import java.util.Locale;
 public class BillActivity extends AppCompatActivity {
 
     private TextView tvYear, tvMonthBill, tvYearBill;
-    private TextView tvBalanceTitle, tvBalanceAmount, tvYearIncome, tvYearExpense;
+    private TextView tvBalanceTitle, tvBalanceAmount, tvBalanceSummary;
     private ListView lvMonthData;
     private MonthDataAdapter adapter;
     private List<MonthDataAdapter.MonthData> monthDataList = new ArrayList<>();
@@ -51,8 +51,7 @@ public class BillActivity extends AppCompatActivity {
         tvYearBill = findViewById(R.id.tv_year_bill);
         tvBalanceTitle = findViewById(R.id.tv_balance_title);
         tvBalanceAmount = findViewById(R.id.tv_balance_amount);
-        tvYearIncome = findViewById(R.id.tv_year_income);
-        tvYearExpense = findViewById(R.id.tv_year_expense);
+        tvBalanceSummary = findViewById(R.id.tv_balance_summary);
         lvMonthData = findViewById(R.id.lv_month_data);
 
         adapter = new MonthDataAdapter(this, monthDataList);
@@ -125,8 +124,11 @@ public class BillActivity extends AppCompatActivity {
                 adapter.notifyDataSetChanged();
 
                 tvBalanceTitle.setText(isMonthBill ? "年结余" : "累计结余");
-                tvYearIncome.setText(String.format(Locale.getDefault(), "%.2f", summary.income));
-                tvYearExpense.setText(String.format(Locale.getDefault(), "%.2f", summary.expense));
+                tvBalanceSummary.setText(getString(
+                        isMonthBill ? R.string.bill_summary_year : R.string.bill_summary_total,
+                        String.format(Locale.getDefault(), "%.2f", summary.income),
+                        String.format(Locale.getDefault(), "%.2f", summary.expense)
+                ));
 
                 if (summary.getBalance() >= 0) {
                     tvBalanceAmount.setTextColor(ContextCompat.getColor(this, R.color.textIncome));

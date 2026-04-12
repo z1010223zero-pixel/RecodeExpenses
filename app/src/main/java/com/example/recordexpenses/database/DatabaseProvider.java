@@ -95,6 +95,7 @@ public class DatabaseProvider {
             db.execSQL("CREATE TABLE IF NOT EXISTS journals ("
                     + "id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, "
                     + "journalDate TEXT NOT NULL, "
+                    + "kind TEXT NOT NULL DEFAULT 'diary', "
                     + "mood TEXT, "
                     + "content TEXT, "
                     + "createdAt TEXT, "
@@ -128,6 +129,13 @@ public class DatabaseProvider {
         }
     };
 
+    private static final Migration MIGRATION_4_5 = new Migration(4, 5) {
+        @Override
+        public void migrate(SupportSQLiteDatabase db) {
+            addColumnIfMissing(db, "journals", "kind", "TEXT NOT NULL DEFAULT 'diary'");
+        }
+    };
+
 
     public static Migration migration1To2() {
         return MIGRATION_1_2;
@@ -141,11 +149,15 @@ public class DatabaseProvider {
         return MIGRATION_3_4;
     }
 
+    public static Migration migration4To5() {
+        return MIGRATION_4_5;
+    }
+
     public static synchronized AppDatabase getDatabase(Context context) {
         if (database == null) {
             database = Room.databaseBuilder(context.getApplicationContext(),
                             AppDatabase.class, "expenses_database")
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .build();
             seedDefaultsIfNeeded(database);
         }
