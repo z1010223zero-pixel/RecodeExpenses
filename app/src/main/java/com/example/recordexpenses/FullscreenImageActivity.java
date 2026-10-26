@@ -3,6 +3,7 @@ package com.example.recordexpenses;
 import android.net.Uri;
 import android.os.Bundle;
 import android.widget.ImageView;
+import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.viewpager2.widget.ViewPager2;
@@ -53,7 +54,7 @@ public class FullscreenImageActivity extends AppCompatActivity {
 
         @Override
         public void onBindViewHolder(Holder holder, int position) {
-            holder.imageView.setImageURI(Uri.parse(items.get(position)));
+            bindImage(holder.imageView, items.get(position));
         }
 
         @Override
@@ -68,6 +69,45 @@ public class FullscreenImageActivity extends AppCompatActivity {
                 super(itemView);
                 imageView = itemView;
             }
+        }
+    }
+
+    // 与手帐缩略图一致的失败兜底：加载失败显示占位图，点击占位图可重试；
+    // 空 URI 不解析，直接显示占位图，避免空指针。
+    private void bindImage(ImageView imageView, String uri) {
+        boolean loaded = false;
+        if (uri != null && !uri.isEmpty()) {
+            try {
+                imageView.setImageURI(Uri.parse(uri));
+                loaded = imageView.getDrawable() != null;
+            } catch (Exception ignored) {
+                loaded = false;
+            }
+        }
+        if (!loaded) {
+            imageView.setImageResource(android.R.drawable.ic_menu_report_image);
+            imageView.setOnClickListener(v -> retryImageLoad(imageView, uri));
+            return;
+        }
+        imageView.setOnClickListener(null);
+    }
+
+    private void retryImageLoad(ImageView imageView, String uri) {
+        if (uri == null || uri.isEmpty()) {
+            Toast.makeText(imageView.getContext(), R.string.journal_image_load_failed, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        try {
+            imageView.setImageURI(Uri.parse(uri));
+            if (imageView.getDrawable() == null) {
+                imageView.setImageResource(android.R.drawable.ic_menu_report_image);
+                Toast.makeText(imageView.getContext(), R.string.journal_image_load_failed, Toast.LENGTH_SHORT).show();
+            } else {
+                imageView.setOnClickListener(null);
+            }
+        } catch (Exception exception) {
+            imageView.setImageResource(android.R.drawable.ic_menu_report_image);
+            Toast.makeText(imageView.getContext(), R.string.journal_image_load_failed, Toast.LENGTH_SHORT).show();
         }
     }
 }
