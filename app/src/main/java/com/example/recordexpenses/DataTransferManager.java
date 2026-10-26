@@ -15,9 +15,7 @@ import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
-import java.text.ParseException;
 import java.text.SimpleDateFormat;
-import java.util.Date;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -32,11 +30,8 @@ public class DataTransferManager {
     private final Context context;
     private final ExpenseRepository expenseRepository;
     private final SimpleDateFormat dateFormat = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault());
-    private final SimpleDateFormat shortDateFormat = new SimpleDateFormat("yyyy-MM-dd", Locale.getDefault());
-    private final SimpleDateFormat chineseDateFormat = new SimpleDateFormat("yyyy年M月d日", Locale.getDefault());
-    private final SimpleDateFormat chineseDateTimeFormat = new SimpleDateFormat("yyyy年M月d日 HH:mm:ss", Locale.getDefault());
     private final List<String> lastImportErrors = new ArrayList<>();
-    private final List<FailedImportRow> failedImportRows = new ArrayList<>();
+    private final List<CsvRetryEngine.FailedRow> failedImportRows = new ArrayList<>();
 
     public static class RetryResult {
         public final int successCount;
@@ -79,32 +74,61 @@ public class DataTransferManager {
         return new ArrayList<>(lastImportErrors);
     }
 
+    public List<CsvRetryEngine.FailedRow> getFailedRows() {
+        return new ArrayList<>(failedImportRows);
+    }
+
     public RetryResult retryFailedRows() {
         if (failedImportRows.isEmpty()) {
-            return new RetryResult(0, new ArrayList<>());
+            return new RetryResult(0, new ArrayList<String>());
         }
-        int success = 0;
-        long activeLedgerId = expenseRepository.resolveActiveLedgerId();
-        List<FailedImportRow> rows = new ArrayList<>(failedImportRows);
+        CsvRetryEngine.RetryOutcome outcome = CsvRetryEngine.retryRows(
+                failedImportRows, createRowParser(), createRowSink());
         failedImportRows.clear();
-        List<String> retryErrors = new ArrayList<>();
-        for (FailedImportRow row : rows) {
-            ParseResult parseResult = parseExpense(row.rawLine);
-            if (!parseResult.success) {
-                failedImportRows.add(row);
-                retryErrors.add("原第" + row.lineNo + "行重试失败: " + parseResult.errorMessage);
-                continue;
-            }
-            parseResult.expense.setLedgerId(activeLedgerId);
-            DatabaseProvider.getDatabase(context).expenseDao().insertExpense(parseResult.expense);
-            success++;
-        }
-        return new RetryResult(success, retryErrors);
+        failedImportRows.addAll(outcome.remainingRows);
+        return new RetryResult(outcome.successCount, outcome.failedErrors);
+    }
+
+    // 单行修正重试：按原始行号定位失败行，用修正后的内容重新解析并写入。
+    // 修正后仍失败时保留修正后的内容，成功后该行从失败列表中移除。
+    public RetryResult retryCorrectedRow(int lineNo, String correctedLine) {
+        CsvRetryEngine.RetryOutcome outcome = CsvRetryEngine.retrySingleRow(
+                failedImportRows, lineNo, correctedLine, createRowParser(), createRowSink());
+        failedImportRows.clear();
+        failedImportRows.addAll(outcome.remainingRows);
+        return new RetryResult(outcome.successCount, outcome.failedErrors);
     }
 
     public RetryResult retryFromCorrectedFile(Uri uri) throws Exception {
         int successCount = importFromExcel(uri);
         return new RetryResult(successCount, getLastImportErrors());
+    }
+
+    private CsvRetryEngine.RowParser createRowParser() {
+        return new CsvRetryEngine.RowParser() {
+            @Override
+            public CsvExpenseParser.ParseOutcome parse(String rawLine) {
+                return CsvExpenseParser.parse(rawLine);
+            }
+        };
+    }
+
+    private CsvRetryEngine.RowSink createRowSink() {
+        final long activeLedgerId = expenseRepository.resolveActiveLedgerId();
+        return new CsvRetryEngine.RowSink() {
+            @Override
+            public void insert(CsvExpenseParser.ParsedRow row) throws Exception {
+                Expense expense = toExpense(row);
+                expense.setLedgerId(activeLedgerId);
+                DatabaseProvider.getDatabase(context).expenseDao().insertExpense(expense);
+            }
+        };
+    }
+
+    private Expense toExpense(CsvExpenseParser.ParsedRow row) {
+        int type = row.type == CsvExpenseParser.TYPE_INCOME
+                ? ExpenseRepository.TYPE_INCOME : ExpenseRepository.TYPE_EXPENSE;
+        return new Expense(row.category, row.amount, type, row.date, row.note);
     }
 
     // 为兼容现有调用，方法名保留，但实现改为 CSV。
@@ -134,77 +158,20 @@ public class DataTransferManager {
                     isFirstLine = false;
                     continue;
                 }
-                ParseResult parseResult = parseExpense(line);
+                CsvExpenseParser.ParseOutcome parseResult = CsvExpenseParser.parse(line);
                 if (!parseResult.success) {
                     String excerpt = line.length() > 60 ? line.substring(0, 60) + "..." : line;
                     lastImportErrors.add("第" + lineNo + "行导入失败（" + parseResult.errorMessage + "）: " + excerpt);
-                    failedImportRows.add(new FailedImportRow(lineNo, line));
+                    failedImportRows.add(new CsvRetryEngine.FailedRow(lineNo, line));
                     continue;
                 }
-                parseResult.expense.setLedgerId(activeLedgerId);
-                DatabaseProvider.getDatabase(context).expenseDao().insertExpense(parseResult.expense);
+                Expense expense = toExpense(parseResult.row);
+                expense.setLedgerId(activeLedgerId);
+                DatabaseProvider.getDatabase(context).expenseDao().insertExpense(expense);
                 importedCount++;
             }
         }
         return importedCount;
-    }
-
-    private ParseResult parseExpense(String csvLine) {
-        String[] values = splitCsv(csvLine);
-        if (values.length < 5) {
-            return ParseResult.fail("字段数量不足");
-        }
-        try {
-            CsvSchema schema = detectSchema(values);
-            Date date = parseDate(values[schema.dateIndex]);
-            if (date == null) {
-                return ParseResult.fail("日期解析失败");
-            }
-            String category = cleanCell(values[schema.categoryIndex]);
-            String typeText = normalizeTypeText(values[schema.typeIndex]);
-            int type;
-            if (TYPE_INCOME.equals(typeText)) {
-                type = ExpenseRepository.TYPE_INCOME;
-            } else if (TYPE_EXPENSE.equals(typeText)) {
-                type = ExpenseRepository.TYPE_EXPENSE;
-            } else {
-                return ParseResult.fail("类型仅支持“收入/支出”");
-            }
-            double amount = Double.parseDouble(cleanCell(values[schema.amountIndex]));
-            String note = schema.noteIndex >= 0 && schema.noteIndex < values.length ? cleanCell(values[schema.noteIndex]) : "";
-            if (category.isEmpty() || amount <= 0) {
-                return ParseResult.fail("分类为空或金额小于等于0");
-            }
-            return ParseResult.success(new Expense(category, amount, type, date, note));
-        } catch (Exception exception) {
-            return ParseResult.fail("字段格式不合法");
-        }
-    }
-
-    private String[] splitCsv(String line) {
-        List<String> values = new ArrayList<>();
-        StringBuilder current = new StringBuilder();
-        boolean inQuotes = false;
-        for (int i = 0; i < line.length(); i++) {
-            char c = line.charAt(i);
-            if (c == '"') {
-                if (inQuotes && i + 1 < line.length() && line.charAt(i + 1) == '"') {
-                    current.append('"');
-                    i++;
-                } else {
-                    inQuotes = !inQuotes;
-                }
-                continue;
-            }
-            if (c == ',' && !inQuotes) {
-                values.add(current.toString());
-                current.setLength(0);
-                continue;
-            }
-            current.append(c);
-        }
-        values.add(current.toString());
-        return values.toArray(new String[0]);
     }
 
     private String decodeCsv(InputStream inputStream) throws Exception {
@@ -237,110 +204,10 @@ public class DataTransferManager {
         return text;
     }
 
-    private Date parseDate(String raw) throws ParseException {
-        String value = cleanCell(raw);
-        if (value.isEmpty()) {
-            return new Date();
-        }
-        ParseException lastException = null;
-        for (SimpleDateFormat format : getSupportedDateFormats()) {
-            try {
-                format.setLenient(false);
-                return format.parse(value);
-            } catch (ParseException exception) {
-                lastException = exception;
-            }
-        }
-        if (lastException != null) {
-            throw lastException;
-        }
-        return null;
-    }
-
-    private List<SimpleDateFormat> getSupportedDateFormats() {
-        List<SimpleDateFormat> formats = new ArrayList<>();
-        formats.add(dateFormat);
-        formats.add(shortDateFormat);
-        formats.add(chineseDateTimeFormat);
-        formats.add(chineseDateFormat);
-        return formats;
-    }
-
-    private String cleanCell(String value) {
-        return value == null ? "" : stripBom(value).trim();
-    }
-
-    private String normalizeTypeText(String value) {
-        String normalized = cleanCell(value);
-        if ("支出".equals(normalized) || "收入".equals(normalized)) {
-            return normalized;
-        }
-        if (normalized.contains("支")) {
-            return TYPE_EXPENSE;
-        }
-        if (normalized.contains("收")) {
-            return TYPE_INCOME;
-        }
-        return normalized;
-    }
-
-    private CsvSchema detectSchema(String[] values) {
-        if (values.length >= 6) {
-            return new CsvSchema(0, 2, 1, 4, 5);
-        }
-        return new CsvSchema(0, 1, 2, 3, 4);
-    }
-
     private String escapeCsv(String value) {
         if (value == null) {
             return "";
         }
         return value.replace(",", "，").replace("\n", " ").trim();
-    }
-
-    private static class CsvSchema {
-        final int dateIndex;
-        final int categoryIndex;
-        final int typeIndex;
-        final int amountIndex;
-        final int noteIndex;
-
-        CsvSchema(int dateIndex, int categoryIndex, int typeIndex, int amountIndex, int noteIndex) {
-            this.dateIndex = dateIndex;
-            this.categoryIndex = categoryIndex;
-            this.typeIndex = typeIndex;
-            this.amountIndex = amountIndex;
-            this.noteIndex = noteIndex;
-        }
-    }
-
-    private static class FailedImportRow {
-        final int lineNo;
-        final String rawLine;
-
-        FailedImportRow(int lineNo, String rawLine) {
-            this.lineNo = lineNo;
-            this.rawLine = rawLine;
-        }
-    }
-
-    private static class ParseResult {
-        final boolean success;
-        final Expense expense;
-        final String errorMessage;
-
-        private ParseResult(boolean success, Expense expense, String errorMessage) {
-            this.success = success;
-            this.expense = expense;
-            this.errorMessage = errorMessage;
-        }
-
-        static ParseResult success(Expense expense) {
-            return new ParseResult(true, expense, "");
-        }
-
-        static ParseResult fail(String errorMessage) {
-            return new ParseResult(false, null, errorMessage);
-        }
     }
 }
