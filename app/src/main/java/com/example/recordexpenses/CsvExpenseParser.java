@@ -1,0 +1,202 @@
+package com.example.recordexpenses;
+
+import java.text.ParseException;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * CSV 记账行解析器：不依赖 Android 框架，可在本地单元测试中直接覆盖。
+ *
+ * 解析规则与 DataTransferManager 的历史行为保持一致：
+ * 5 列按 日期/分类/类型/金额/备注 映射，6 列及以上按第三方账单结构
+ * 日期/类型/分类/金额/备注 映射；支持 yyyy-MM-dd、yyyy-MM-dd HH:mm:ss
+ * 以及 yyyy年M月d日（含时分秒）四种日期格式；类型文本含“支”判支出、
+ * 含“收”判收入。
+ */
+public final class CsvExpenseParser {
+
+    /** 与 ExpenseRepository 的类型取值保持一致：0 支出，1 收入。 */
+    public static final int TYPE_EXPENSE = 0;
+    public static final int TYPE_INCOME = 1;
+
+    private static final String TYPE_EXPENSE_TEXT = "支出";
+    private static final String TYPE_INCOME_TEXT = "收入";
+
+    public static final class ParsedRow {
+        public final String category;
+        public final double amount;
+        public final int type;
+        public final Date date;
+        public final String note;
+
+        public ParsedRow(String category, double amount, int type, Date date, String note) {
+            this.category = category;
+            this.amount = amount;
+            this.type = type;
+            this.date = date;
+            this.note = note;
+        }
+    }
+
+    public static final class ParseOutcome {
+        public final boolean success;
+        public final ParsedRow row;
+        public final String errorMessage;
+
+        private ParseOutcome(boolean success, ParsedRow row, String errorMessage) {
+            this.success = success;
+            this.row = row;
+            this.errorMessage = errorMessage;
+        }
+
+        public static ParseOutcome success(ParsedRow row) {
+            return new ParseOutcome(true, row, "");
+        }
+
+        public static ParseOutcome fail(String errorMessage) {
+            return new ParseOutcome(false, null, errorMessage);
+        }
+    }
+
+    private CsvExpenseParser() {
+    }
+
+    public static ParseOutcome parse(String csvLine) {
+        String[] values = splitCsv(csvLine);
+        if (values.length < 5) {
+            return ParseOutcome.fail("字段数量不足");
+        }
+        try {
+            CsvSchema schema = detectSchema(values);
+            Date date = parseDate(values[schema.dateIndex]);
+            if (date == null) {
+                return ParseOutcome.fail("日期解析失败");
+            }
+            String category = cleanCell(values[schema.categoryIndex]);
+            String typeText = normalizeTypeText(values[schema.typeIndex]);
+            int type;
+            if (TYPE_INCOME_TEXT.equals(typeText)) {
+                type = TYPE_INCOME;
+            } else if (TYPE_EXPENSE_TEXT.equals(typeText)) {
+                type = TYPE_EXPENSE;
+            } else {
+                return ParseOutcome.fail("类型仅支持“收入/支出”");
+            }
+            double amount = Double.parseDouble(cleanCell(values[schema.amountIndex]));
+            String note = schema.noteIndex >= 0 && schema.noteIndex < values.length
+                    ? cleanCell(values[schema.noteIndex]) : "";
+            if (category.isEmpty() || amount <= 0) {
+                return ParseOutcome.fail("分类为空或金额小于等于0");
+            }
+            return ParseOutcome.success(new ParsedRow(category, amount, type, date, note));
+        } catch (Exception exception) {
+            return ParseOutcome.fail("字段格式不合法");
+        }
+    }
+
+    public static String[] splitCsv(String line) {
+        List<String> values = new ArrayList<>();
+        StringBuilder current = new StringBuilder();
+        boolean inQuotes = false;
+        for (int i = 0; i < line.length(); i++) {
+            char c = line.charAt(i);
+            if (c == '"') {
+                if (inQuotes && i + 1 < line.length() && line.charAt(i + 1) == '"') {
+                    current.append('"');
+                    i++;
+                } else {
+                    inQuotes = !inQuotes;
+                }
+                continue;
+            }
+            if (c == ',' && !inQuotes) {
+                values.add(current.toString());
+                current.setLength(0);
+                continue;
+            }
+            current.append(c);
+        }
+        values.add(current.toString());
+        return values.toArray(new String[0]);
+    }
+
+    private static Date parseDate(String raw) throws ParseException {
+        String value = cleanCell(raw);
+        if (value.isEmpty()) {
+            return new Date();
+        }
+        ParseException lastException = null;
+        for (SimpleDateFormat format : getSupportedDateFormats()) {
+            try {
+                format.setLenient(false);
+                return format.parse(value);
+            } catch (ParseException exception) {
+                lastException = exception;
+            }
+        }
+        if (lastException != null) {
+            throw lastException;
+        }
+        return null;
+    }
+
+    private static List<SimpleDateFormat> getSupportedDateFormats() {
+        List<SimpleDateFormat> formats = new ArrayList<>();
+        formats.add(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()));
+        formats.add(new SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()));
+        formats.add(new SimpleDateFormat("yyyy年M月d日 HH:mm:ss", Locale.getDefault()));
+        formats.add(new SimpleDateFormat("yyyy年M月d日", Locale.getDefault()));
+        return formats;
+    }
+
+    private static String cleanCell(String value) {
+        return value == null ? "" : stripBom(value).trim();
+    }
+
+    private static String stripBom(String text) {
+        if (text != null && !text.isEmpty() && text.charAt(0) == '\uFEFF') {
+            return text.substring(1);
+        }
+        return text;
+    }
+
+    private static String normalizeTypeText(String value) {
+        String normalized = cleanCell(value);
+        if (TYPE_EXPENSE_TEXT.equals(normalized) || TYPE_INCOME_TEXT.equals(normalized)) {
+            return normalized;
+        }
+        if (normalized.contains("支")) {
+            return TYPE_EXPENSE_TEXT;
+        }
+        if (normalized.contains("收")) {
+            return TYPE_INCOME_TEXT;
+        }
+        return normalized;
+    }
+
+    private static CsvSchema detectSchema(String[] values) {
+        if (values.length >= 6) {
+            return new CsvSchema(0, 2, 1, 4, 5);
+        }
+        return new CsvSchema(0, 1, 2, 3, 4);
+    }
+
+    private static final class CsvSchema {
+        final int dateIndex;
+        final int categoryIndex;
+        final int typeIndex;
+        final int amountIndex;
+        final int noteIndex;
+
+        CsvSchema(int dateIndex, int categoryIndex, int typeIndex, int amountIndex, int noteIndex) {
+            this.dateIndex = dateIndex;
+            this.categoryIndex = categoryIndex;
+            this.typeIndex = typeIndex;
+            this.amountIndex = amountIndex;
+            this.noteIndex = noteIndex;
+        }
+    }
+}
