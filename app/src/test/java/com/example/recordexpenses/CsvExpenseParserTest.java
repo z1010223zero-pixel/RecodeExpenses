@@ -1,0 +1,156 @@
+package com.example.recordexpenses;
+
+import org.junit.Assert;
+import org.junit.Test;
+
+import java.util.Calendar;
+import java.util.Date;
+
+public class CsvExpenseParserTest {
+
+    @Test
+    public void parseValidFiveColumnRow() {
+        CsvExpenseParser.ParseOutcome outcome =
+                CsvExpenseParser.parse("2026-04-01,餐饮,支出,18.5,午饭");
+        Assert.assertTrue(outcome.success);
+        Assert.assertEquals("餐饮", outcome.row.category);
+        Assert.assertEquals(18.5, outcome.row.amount, 0.001);
+        Assert.assertEquals(CsvExpenseParser.TYPE_EXPENSE, outcome.row.type);
+        Assert.assertEquals("午饭", outcome.row.note);
+        Calendar calendar = Calendar.getInstance();
+        calendar.setTime(outcome.row.date);
+        Assert.assertEquals(2026, calendar.get(Calendar.YEAR));
+        Assert.assertEquals(Calendar.APRIL, calendar.get(Calendar.MONTH));
+        Assert.assertEquals(1, calendar.get(Calendar.DAY_OF_MONTH));
+    }
+
+    @Test
+    public void parseSixColumnThirdPartyRow() {
+        CsvExpenseParser.ParseOutcome outcome =
+                CsvExpenseParser.parse("2026-04-01,支出,餐饮,支付宝,12.5,地铁");
+        Assert.assertTrue(outcome.success);
+        Assert.assertEquals("餐饮", outcome.row.category);
+        Assert.assertEquals(CsvExpenseParser.TYPE_EXPENSE, outcome.row.type);
+        Assert.assertEquals(12.5, outcome.row.amount, 0.001);
+        Assert.assertEquals("地铁", outcome.row.note);
+    }
+
+    @Test
+    public void parseQuotedCommaInNote() {
+        CsvExpenseParser.ParseOutcome outcome =
+                CsvExpenseParser.parse("2026-04-01,餐饮,支出,18.5,\"午饭,加鸡腿\"");
+        Assert.assertTrue(outcome.success);
+        Assert.assertEquals("午饭,加鸡腿", outcome.row.note);
+    }
+
+    @Test
+    public void parseEscapedQuotesInNote() {
+        String[] values = CsvExpenseParser.splitCsv("2026-04-01,餐饮,支出,18.5,\"他说\"\"好吃\"\"\"");
+        Assert.assertEquals(5, values.length);
+        Assert.assertEquals("他说\"好吃\"", values[4]);
+    }
+
+    @Test
+    public void parseChineseDateFormats() {
+        CsvExpenseParser.ParseOutcome dateOnly =
+                CsvExpenseParser.parse("2026年4月1日,餐饮,支出,18.5,午饭");
+        Assert.assertTrue(dateOnly.success);
+        CsvExpenseParser.ParseOutcome dateTime =
+                CsvExpenseParser.parse("2026年4月1日 12:30:00,餐饮,支出,18.5,午饭");
+        Assert.assertTrue(dateTime.success);
+        Calendar calendar = Calendar.getInstance();
+        calendar.setTime(dateTime.row.date);
+        Assert.assertEquals(12, calendar.get(Calendar.HOUR_OF_DAY));
+        Assert.assertEquals(30, calendar.get(Calendar.MINUTE));
+    }
+
+    @Test
+    public void parseDateTimeFormat() {
+        CsvExpenseParser.ParseOutcome outcome =
+                CsvExpenseParser.parse("2026-04-01 08:00:00,工资,收入,2500.0,发薪");
+        Assert.assertTrue(outcome.success);
+        Assert.assertEquals(CsvExpenseParser.TYPE_INCOME, outcome.row.type);
+        Assert.assertEquals(2500.0, outcome.row.amount, 0.001);
+    }
+
+    @Test
+    public void parseEmptyDateDefaultsToNow() {
+        CsvExpenseParser.ParseOutcome outcome =
+                CsvExpenseParser.parse(",餐饮,支出,18.5,午饭");
+        Assert.assertTrue(outcome.success);
+        Assert.assertNotNull(outcome.row.date);
+    }
+
+    @Test
+    public void parseInvalidDateFailsWithFormatError() {
+        CsvExpenseParser.ParseOutcome outcome =
+                CsvExpenseParser.parse("2026-13-40,餐饮,支出,18.5,午饭");
+        Assert.assertFalse(outcome.success);
+        Assert.assertEquals("字段格式不合法", outcome.errorMessage);
+    }
+
+    @Test
+    public void parseTooFewFieldsFails() {
+        CsvExpenseParser.ParseOutcome outcome =
+                CsvExpenseParser.parse("2026-04-01,餐饮,支出");
+        Assert.assertFalse(outcome.success);
+        Assert.assertEquals("字段数量不足", outcome.errorMessage);
+    }
+
+    @Test
+    public void parseUnsupportedTypeFails() {
+        CsvExpenseParser.ParseOutcome outcome =
+                CsvExpenseParser.parse("2026-04-01,餐饮,转账,18.5,午饭");
+        Assert.assertFalse(outcome.success);
+        Assert.assertEquals("类型仅支持“收入/支出”", outcome.errorMessage);
+    }
+
+    @Test
+    public void parseTypeKeywordFallback() {
+        CsvExpenseParser.ParseOutcome expense =
+                CsvExpenseParser.parse("2026-04-01,餐饮,支,18.5,午饭");
+        Assert.assertTrue(expense.success);
+        Assert.assertEquals(CsvExpenseParser.TYPE_EXPENSE, expense.row.type);
+        CsvExpenseParser.ParseOutcome income =
+                CsvExpenseParser.parse("2026-04-01,工资,收,2500.0,发薪");
+        Assert.assertTrue(income.success);
+        Assert.assertEquals(CsvExpenseParser.TYPE_INCOME, income.row.type);
+    }
+
+    @Test
+    public void parseInvalidAmountFailsWithFormatError() {
+        CsvExpenseParser.ParseOutcome outcome =
+                CsvExpenseParser.parse("2026-04-01,餐饮,支出,abc,午饭");
+        Assert.assertFalse(outcome.success);
+        Assert.assertEquals("字段格式不合法", outcome.errorMessage);
+    }
+
+    @Test
+    public void parseNonPositiveAmountFails() {
+        CsvExpenseParser.ParseOutcome zero =
+                CsvExpenseParser.parse("2026-04-01,餐饮,支出,0,午饭");
+        Assert.assertFalse(zero.success);
+        Assert.assertEquals("分类为空或金额小于等于0", zero.errorMessage);
+        CsvExpenseParser.ParseOutcome negative =
+                CsvExpenseParser.parse("2026-04-01,餐饮,支出,-5,午饭");
+        Assert.assertFalse(negative.success);
+        Assert.assertEquals("分类为空或金额小于等于0", negative.errorMessage);
+    }
+
+    @Test
+    public void parseEmptyCategoryFails() {
+        CsvExpenseParser.ParseOutcome outcome =
+                CsvExpenseParser.parse("2026-04-01,,支出,18.5,午饭");
+        Assert.assertFalse(outcome.success);
+        Assert.assertEquals("分类为空或金额小于等于0", outcome.errorMessage);
+    }
+
+    @Test
+    public void parseTrimsCellsAndBom() {
+        CsvExpenseParser.ParseOutcome outcome =
+                CsvExpenseParser.parse("\uFEFF2026-04-01 , 餐饮 , 支出 , 18.5 , 午饭 ");
+        Assert.assertTrue(outcome.success);
+        Assert.assertEquals("餐饮", outcome.row.category);
+        Assert.assertEquals("午饭", outcome.row.note);
+    }
+}
