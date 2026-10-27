@@ -16,6 +16,7 @@ public class ProfileStore {
     private static final String KEY_REMINDER_ENABLED = "reminder_enabled";
     private static final String KEY_REMINDER_TIME = "reminder_time";
     private static final String KEY_SECURITY_ENABLED = "security_enabled";
+    private static final String KEY_PIN_HASH = "pin_hash";
     private static final String KEY_ACTIVE_LEDGER_ID = "active_ledger_id";
     private static final String KEY_DETAILS_AMOUNT_HIDDEN = "details_amount_hidden";
 
@@ -93,6 +94,15 @@ public class ProfileStore {
 
     public void setSecurityEnabled(boolean enabled) {
         preferences.edit().putBoolean(KEY_SECURITY_ENABLED, enabled).apply();
+    }
+
+    /** 启动密码的 SHA-256 摘要；null 表示未设置。 */
+    public String getPinHash() {
+        return preferences.getString(KEY_PIN_HASH, null);
+    }
+
+    public void setPinHash(String pinHash) {
+        preferences.edit().putString(KEY_PIN_HASH, pinHash).apply();
     }
 
     /** 一次性事件标记（如当日异常消费已提醒过），key 会带日期等上下文由调用方拼装。 */

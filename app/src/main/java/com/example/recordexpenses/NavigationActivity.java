@@ -23,6 +23,15 @@ public class NavigationActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+
+        // 启动密码（设置页「启动密码」开关）：开启时先校验，验证通过才进主界面
+        ProfileStore profileStore = new ProfileStore(this);
+        if (profileStore.isSecurityEnabled() && profileStore.getPinHash() != null) {
+            startActivity(new Intent(this, LockActivity.class));
+            finish();
+            return;
+        }
+
         setContentView(R.layout.activity_main_with_nav);
 
         initViews();

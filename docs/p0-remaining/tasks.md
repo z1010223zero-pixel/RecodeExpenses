@@ -144,7 +144,7 @@
 - [x] JournalDao.searchByContent（LIKE，限 100 条）+ 搜索对话框：日记与灵感全量搜，点按结果进详情，保留上次结果入口
 
 ### P3-5 安全锁（switch_security 开关已存偏好，无实现）
-- [ ] PIN 设置/修改流程 + 锁屏校验页，NavigationActivity 启动与后台返回时校验
+- [x] PIN 设置（两遍输入）+ 关闭验证 + LockActivity 校验页；NavigationActivity 启动校验（后台返回校验列入 V1.5 候选）
 
 ### 验证约定
 - 每步：instabox builder 沙箱 `assembleDebug` + `testDebugUnitTest` 全绿 → commit → push

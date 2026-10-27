@@ -19,6 +19,7 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
 import androidx.lifecycle.ViewModelProvider;
 
+import com.example.recordexpenses.domain.PinLockPolicy;
 import com.example.recordexpenses.domain.ReminderTimePolicy;
 import com.example.recordexpenses.notify.DailyReminderWorker;
 import com.example.recordexpenses.notify.ReminderNotifier;
@@ -41,6 +42,7 @@ public class SettingsActivity extends AppCompatActivity {
     private ActivityResultLauncher<String> errorReportLauncher;
     private ActivityResultLauncher<String> notificationPermissionLauncher;
     private TextView tvReminderTime;
+    private boolean suppressSecurityToggle;
     private final List<String> pendingImportErrors = new ArrayList<>();
 
     @Override
@@ -83,7 +85,20 @@ public class SettingsActivity extends AppCompatActivity {
             applyReminderSchedule();
         });
 
-        switchSecurity.setOnCheckedChangeListener((buttonView, isChecked) -> profileStore.setSecurityEnabled(isChecked));
+        // 开启 → 弹两遍输入设置 PIN；关闭 → 验证现有 PIN 后关闭
+        switchSecurity.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            if (suppressSecurityToggle) {
+                return;
+            }
+            if (isChecked) {
+                suppressSecurityToggle = true;
+                switchSecurity.setChecked(false);
+                suppressSecurityToggle = false;
+                showSetPinDialog();
+            } else {
+                confirmDisableSecurity();
+            }
+        });
 
         tvReminderTime = findViewById(R.id.tv_reminder_time);
         refreshReminderTimeLabel();
@@ -152,8 +167,78 @@ public class SettingsActivity extends AppCompatActivity {
         }
     }
 
-    private void showAboutDialog() {
-        String version;
+    private void showSetPinDialog() {
+        android.widget.LinearLayout layout = new android.widget.LinearLayout(this);
+        layout.setOrientation(android.widget.LinearLayout.VERTICAL);
+        int padding = (int) (20 * getResources().getDisplayMetrics().density);
+        layout.setPadding(padding, padding, padding, padding);
+        android.widget.EditText etPin = newPinInput(R.string.lock_pin_hint);
+        android.widget.EditText etConfirm = newPinInput(R.string.lock_pin_confirm_hint);
+        layout.addView(etPin);
+        layout.addView(etConfirm);
+
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.lock_set_title)
+                .setView(layout)
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.confirm, (dialog, which) -> {
+                    String pin = etPin.getText().toString().trim();
+                    String confirm = etConfirm.getText().toString().trim();
+                    if (!PinLockPolicy.isValidPin(pin)) {
+                        Toast.makeText(this, R.string.lock_pin_format_error, Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    if (!pin.equals(confirm)) {
+                        Toast.makeText(this, R.string.lock_pin_mismatch, Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    profileStore.setPinHash(PinLockPolicy.hash(pin));
+                    applySecurityToggle(true);
+                    Toast.makeText(this, R.string.lock_pin_set_done, Toast.LENGTH_SHORT).show();
+                })
+                .show();
+    }
+
+    private void confirmDisableSecurity() {
+        android.widget.EditText etPin = newPinInput(R.string.lock_disable_hint);
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.lock_disable_title)
+                .setView(etPin)
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.confirm, (dialog, which) -> {
+                    String pin = etPin.getText().toString().trim();
+                    String pinHash = profileStore.getPinHash();
+                    if (!PinLockPolicy.verify(pin, pinHash == null ? "" : pinHash)) {
+                        Toast.makeText(this, R.string.lock_wrong_pin, Toast.LENGTH_SHORT).show();
+                        // 恢复开关显示（验证失败仍是开启态）
+                        applySecurityToggle(true);
+                        return;
+                    }
+                    profileStore.setSecurityEnabled(false);
+                    Toast.makeText(this, R.string.lock_disabled, Toast.LENGTH_SHORT).show();
+                })
+                .show();
+    }
+
+    private android.widget.EditText newPinInput(int hintResId) {
+        android.widget.EditText input = new android.widget.EditText(this);
+        input.setHint(hintResId);
+        input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER
+                | android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(6)});
+        input.setMaxLines(1);
+        return input;
+    }
+
+    private void applySecurityToggle(boolean enabled) {
+        suppressSecurityToggle = true;
+        Switch switchSecurity = findViewById(R.id.switch_security);
+        switchSecurity.setChecked(enabled);
+        suppressSecurityToggle = false;
+        profileStore.setSecurityEnabled(enabled);
+    }
+
+    private void showAboutDialog() {        String version;
         try {
             version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
         } catch (PackageManager.NameNotFoundException exception) {
