@@ -16,6 +16,9 @@ public interface JournalImageDao {
     @Query("SELECT * FROM journal_images WHERE journalId = :journalId ORDER BY sortOrder ASC, id ASC")
     List<JournalImage> getByJournalId(long journalId);
 
+    @Query("SELECT * FROM journal_images WHERE journalId IN (:journalIds) ORDER BY sortOrder ASC, id ASC")
+    List<JournalImage> getByJournalIds(List<Long> journalIds);
+
     @Query("SELECT COUNT(*) FROM journal_images WHERE journalId = :journalId")
     int countByJournalId(long journalId);
 

@@ -114,8 +114,8 @@
 - [ ] 账号页「导出资料」→ 导出 JSON；「退出登录」→ 确认后重置本地资料
 
 ### P2-7 技术遗留收口（T9 部分）
-- [ ] DetailsScreenController.refresh 请求去重
-- [ ] DiscoverViewModel.buildImageMap N+1 → 批量查询
+- [x] DetailsScreenController.refresh 请求去重（代际标记，旧响应丢弃）
+- [x] DiscoverViewModel.buildImageMap → JournalRepository.listImagesByJournalIds 单次 IN 查询
 - StateFlow 生命周期迁移维持 PRD §8 已确认决策（回调式），列入 V1.5 候选，不做
 
 ### 验证约定

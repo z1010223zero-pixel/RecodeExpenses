@@ -101,13 +101,13 @@ class DiscoverViewModel(
         first: List<Journal>,
         second: List<Journal>
     ): Map<Long, List<JournalImage>> {
-        val imageMap = HashMap<Long, List<JournalImage>>()
+        val ids = LinkedHashSet<Long>()
         for (journal in first) {
-            imageMap[journal.id] = repository.listImages(journal.id)
+            ids.add(journal.id)
         }
         for (journal in second) {
-            imageMap[journal.id] = repository.listImages(journal.id)
+            ids.add(journal.id)
         }
-        return imageMap
+        return repository.listImagesByJournalIds(ids.toList())
     }
 }

@@ -56,6 +56,7 @@ public class DetailsScreenController {
     private boolean topReached;
     private boolean switchNextMonthArmed;
     private boolean isSwitchingMonth;
+    private int refreshGeneration;
     private boolean hasUserTouchedList;
     private boolean isUserScrollingList;
     private boolean amountsHidden;
@@ -208,8 +209,13 @@ public class DetailsScreenController {
 
     public void refresh() {
         isSwitchingMonth = true;
+        // 代际标记去重：快速连续切月时旧响应直接丢弃，避免旧数据覆盖新月份
+        int generation = ++refreshGeneration;
         SimpleDateFormat dateFormat = new SimpleDateFormat("yyyy年\nMM月", Locale.getDefault());
         viewModel.loadMonth(selectedYear, selectedMonth, overview -> {
+            if (generation != refreshGeneration) {
+                return;
+            }
             tvDate.setText(dateFormat.format(overview.range.start));
             currentIncomeAmount = overview.income;
             currentExpenseAmount = overview.expense;
@@ -229,7 +235,9 @@ public class DetailsScreenController {
             isSwitchingMonth = false;
         }, error -> {
             Log.e(TAG, "refresh failed", error);
-            isSwitchingMonth = false;
+            if (generation == refreshGeneration) {
+                isSwitchingMonth = false;
+            }
         });
     }
 

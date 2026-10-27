@@ -48,8 +48,21 @@ public class MyFragment extends Fragment {
                 startActivity(new Intent(requireContext(), SettingsActivity.class)));
         view.findViewById(R.id.card_profile).setOnClickListener(v ->
                 startActivity(new Intent(requireContext(), AccountSettingsActivity.class)));
-        view.findViewById(R.id.row_about).setOnClickListener(v ->
-                android.widget.Toast.makeText(requireContext(), R.string.placeholder_action, android.widget.Toast.LENGTH_SHORT).show());
+        view.findViewById(R.id.row_about).setOnClickListener(v -> {
+            String version;
+            try {
+                version = requireContext().getPackageManager()
+                        .getPackageInfo(requireContext().getPackageName(), 0).versionName;
+            } catch (android.content.pm.PackageManager.NameNotFoundException exception) {
+                version = "unknown";
+            }
+            new androidx.appcompat.app.AlertDialog.Builder(requireContext())
+                    .setTitle(R.string.about_app)
+                    .setMessage(getString(R.string.about_message,
+                            getString(R.string.app_name), version))
+                    .setPositiveButton(R.string.confirm, null)
+                    .show();
+        });
         return view;
     }
 

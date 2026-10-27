@@ -126,6 +126,18 @@ public class JournalRepository {
         return journalImageDao.getByJournalId(journalId);
     }
 
+    /** 批量取多条手帐的图片，避免列表场景的逐条 N+1 查询。 */
+    public Map<Long, List<JournalImage>> listImagesByJournalIds(List<Long> journalIds) {
+        Map<Long, List<JournalImage>> grouped = new LinkedHashMap<>();
+        if (journalIds == null || journalIds.isEmpty()) {
+            return grouped;
+        }
+        for (JournalImage image : journalImageDao.getByJournalIds(journalIds)) {
+            grouped.computeIfAbsent(image.getJournalId(), key -> new ArrayList<>()).add(image);
+        }
+        return grouped;
+    }
+
     public Journal getByDate(String date) {
         return journalDao.getByDateAndKind(date, Journal.KIND_DIARY);
     }
