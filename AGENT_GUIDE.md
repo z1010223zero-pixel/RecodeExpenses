@@ -4,7 +4,7 @@
 
 ## 一句话概览
 
-这是一个单模块 Android 原生记账应用，当前按“先架构、后界面”的路线推进 V1。数据库已完成 v3 扩展，多账本、发现页手帐、CSV 导入导出与迁移测试骨架已经落地，但仓库拆分仍未完成，许多统计逻辑仍集中在 [ExpenseRepository.java](D:/test/agent/record-expenses/RecordExpenses/app/src/main/java/com/example/recordexpenses/ExpenseRepository.java)。
+这是一个单模块 Android 原生记账应用（Java 为主、新增 Kotlin 分层），当前按“先架构、后界面”的路线推进 V1。数据库已完成 v6 扩展，多账本、发现页手帐、CSV 导入导出与迁移测试已经落地，记账链路也已收口到 `ViewModel + UseCase`，但仓库拆分仍未完成，许多统计逻辑仍集中在 [ExpenseRepository.java](D:/test/agent/record-expenses/RecordExpenses/app/src/main/java/com/example/recordexpenses/ExpenseRepository.java)。
 
 ## 文档基线
 
@@ -17,9 +17,9 @@
 
 ## 当前阶段判断
 
-- 当前阶段：Sprint 4 进行中
-- 已完成：数据库 v3、多账本主链路、发现页手帐基础流、CSV 导入导出替换、迁移测试骨架、GitHub Actions 迁移工作流
-- 正在做：CSV 失败行重试导入、迁移样本补强、手帐图片失败兜底、日历周视图切换
+- 当前阶段：Sprint 4 收尾
+- 已完成：数据库 v6、多账本主链路、发现页手帐、CSV 导入导出与失败行重试、迁移测试、GitHub Actions 迁移工作流、记账链路 ViewModel/UseCase 改造
+- 正在做：账单编辑弹窗收尾（金额/类目/时间/备注）、导入预览与账本反馈、迁移样本补强、周视图跨月联动
 
 不要再把项目描述成“Excel 导入导出 + 发现页占位”。这两点都已经过时。
 
@@ -91,11 +91,13 @@
 
 - [SettingsActivity.java](D:/test/agent/record-expenses/RecordExpenses/app/src/main/java/com/example/recordexpenses/SettingsActivity.java)
 - [DataTransferManager.java](D:/test/agent/record-expenses/RecordExpenses/app/src/main/java/com/example/recordexpenses/DataTransferManager.java)
+- [CsvExpenseParser.java](D:/test/agent/record-expenses/RecordExpenses/app/src/main/java/com/example/recordexpenses/CsvExpenseParser.java)
+- [CsvRetryEngine.java](D:/test/agent/record-expenses/RecordExpenses/app/src/main/java/com/example/recordexpenses/CsvRetryEngine.java)
 
 注意：
 
 - 对外能力已经切到 CSV，不要再按 `.xls` 设计新功能
-- 当前重点是失败行修复后重试，不是重新设计整套导入格式
+- 解析与失败行重试已从 `DataTransferManager` 抽到 `CsvExpenseParser` / `CsvRetryEngine`，改导入逻辑优先动这两个类
 
 ## 数据模型与数据库
 
@@ -126,15 +128,21 @@ DAO：
 
 当前事实：
 
-- 数据库已经是 v3，不要按旧 schema 写迁移或测试
+- 数据库已经是 v6，不要按旧 schema 写迁移或测试
 - `Expense` 已承载兼容字段，修改构造方法或字段时要回看旧调用
-- `TransactionRepository`、`CategoryRepository`、`LedgerRepository`、`JournalRepository` 已存在，但业务仍未完全从 `ExpenseRepository` 分离
+- `TransactionRepository`、`CategoryRepository`、`LedgerRepository`、`JournalRepository` 已存在，但统计类业务仍未完全从 `ExpenseRepository` 分离
+- 新分层：`AppContainer` 提供依赖，`ui/*ViewModel` 承担异步与状态，`domain/RecordTransactionUseCase` 收口记账写入；新增界面代码优先走这条链路
 
 ## 测试与构建
 
 关键文件：
 
 - [DatabaseMigrationTest.java](D:/test/agent/record-expenses/RecordExpenses/app/src/androidTest/java/com/example/recordexpenses/database/DatabaseMigrationTest.java)
+- [FullscreenImageTest.java](D:/test/agent/record-expenses/RecordExpenses/app/src/androidTest/java/com/example/recordexpenses/FullscreenImageTest.java)
+- [CsvExpenseParserTest.java](D:/test/agent/record-expenses/RecordExpenses/app/src/test/java/com/example/recordexpenses/CsvExpenseParserTest.java)
+- [CsvRetryEngineTest.java](D:/test/agent/record-expenses/RecordExpenses/app/src/test/java/com/example/recordexpenses/CsvRetryEngineTest.java)
+- [Migration5To6Test.kt](D:/test/agent/record-expenses/RecordExpenses/app/src/test/java/com/example/recordexpenses/database/Migration5To6Test.kt)
+- [RecordTransactionUseCaseTest.kt](D:/test/agent/record-expenses/RecordExpenses/app/src/test/java/com/example/recordexpenses/domain/RecordTransactionUseCaseTest.kt)
 - [android-migration-test.yml](D:/test/agent/record-expenses/RecordExpenses/.github/workflows/android-migration-test.yml)
 - [build.gradle](D:/test/agent/record-expenses/RecordExpenses/build.gradle)
 - [app/build.gradle](D:/test/agent/record-expenses/RecordExpenses/app/build.gradle)
@@ -142,14 +150,16 @@ DAO：
 
 当前构建基线：
 
-- AGP：8.5.2
-- Gradle Wrapper：8.7
+- AGP：8.13.2
+- Gradle Wrapper：8.13
 - JDK：17
+- Kotlin：2.2.21（`org.jetbrains.kotlin.android`）
 
 已知限制：
 
 - 本地缺少 `ANDROID_HOME` 或 `local.properties` 时，构建会直接阻塞
-- 迁移测试已接入 CI，但覆盖面仍偏骨架级
+- 迁移测试不再使用 `MigrationTestHelper`（仓库没有 v1~v5 的导出 schema），改为手工构造旧库后由 Room 打开触发迁移
+- `Migration5To6Test` 依赖构建时生成的 `app/schemas/6.json`，需先跑一次编译再跑单测
 
 ## 优先查看路径
 

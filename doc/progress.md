@@ -1,7 +1,17 @@
 # RecodeExpenses 进展文档
 
-更新时间：2026-04-12
-当前分支：`work`
+更新时间：2026-10-28
+当前分支：`main`
+
+## 2026-10-28 远端分支合并
+- 合并 4 个功能分支到 `main`：
+  - `feature/csv-retry`：解析与失败行重试抽成 `CsvExpenseParser` / `CsvRetryEngine`，`DataTransferManager` 瘦身并补 JVM 单测。
+  - `feature/journal-image-placeholder`：全屏图片加载失败占位 + 点击重试，补 instrumented 测试。
+  - `feature/migration-tests`：迁移测试补到 1→5 / 3→5 / 4→5 全路径；`DatabaseProvider` 旧库回退默认值改为 `'manual'` / `'confirmed'`。
+  - `refactor/p0-record-pipeline`：引入 Kotlin 分层（`AppContainer`、`RecordTransactionUseCase`、`ui/*ViewModel`），记账链路改走 UseCase，Room 升到 v6 并补索引。
+- 首页明细的账单编辑弹窗已适配重构后的 `DetailsViewModel`（取类目、更新、删除均走 ViewModel）。
+- 迁移测试改为「手工构造旧库 + Room 打开触发迁移」，不再依赖仓库中不存在的 v1~v5 导出 schema。
+- 文档中的构建基线更新为 AGP 8.13.2 / Gradle 8.13 / JDK 17 / Kotlin 2.2.21。
 
 ## 当前开发进展总结（2026-04-08）
 - 数据库已完成 v3 迁移落地，账本/手帐/提醒/回收站等核心表结构已就位，并保留旧调用兼容能力。
@@ -109,3 +119,4 @@
 - 2026-04-09：完成发现页聊天流、日历展开/周视图切换、手帐图片失败重试兜底。
 - 2026-04-10：完成真机保存崩溃修复、第三方 CSV 导入兼容、明细长按操作、按月滑动切换与首页 FAB 空白修复。
 - 2026-04-12：完成发现页头图改造、内联发送、图片缩略预览、灵感/日记分流与 `journals.kind` 迁移。
+- 2026-10-28：合并 4 个远端分支（CSV 重试抽离、全屏图片兜底、迁移测试补强、记账链路分层），数据库升至 v6，明细编辑弹窗适配 ViewModel。

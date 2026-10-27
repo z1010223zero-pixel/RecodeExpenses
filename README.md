@@ -31,30 +31,30 @@
 
 基于 [doc/progress.md](D:/test/agent/record-expenses/RecordExpenses/doc/progress.md) ，当前已落地的能力包括：
 
-- Room 数据库已升级到 v3，新增 `ledgers`、`journals`、`journal_images`、`reminders`、`deleted_transactions`
+- Room 数据库已升级到 v6，新增 `ledgers`、`journals`、`journal_images`、`reminders`、`deleted_transactions`，并在 v6 为账本/手帐查询补建索引
 - `expenses` 已扩展账本、来源、状态、创建/更新时间等字段，并保留旧调用兼容能力
 - 账本链路已打通：活动账本持久化、记账写入账本 ID、明细与统计按账本口径计算
-- 发现页手帐已支持文本 + 图片记录、日期筛选、缩略图与全屏查看
+- 发现页手帐已支持文本 + 图片记录、日期筛选、缩略图与全屏查看（含加载失败占位与重试）
 - 分类管理页与账本管理页已接入
-- 导入导出已从 Excel 路线迁移到 CSV，并支持错误报告导出
-- 迁移测试骨架与 GitHub Actions 工作流已接入
+- 导入导出已从 Excel 路线迁移到 CSV，支持错误报告导出与失败行修复后重试
+- 记账链路已收口到 `ViewModel + UseCase`，并通过 `AppContainer` 统一提供依赖
 
 当前仍在推进：
 
-- CSV 失败行修复后重试导入
-- 更完整的数据库迁移样本与断言
-- 手帐图片加载失败占位与重试
-- 月历周视图切换模式
+- 账单编辑弹窗收尾（金额/类目/时间/备注）
+- 导入预览与导入后账本/时间范围反馈
+- 迁移测试覆盖更多真实旧库样本
+- 周视图与跨月日期筛选联动
 
 ## 技术栈
 
-- 语言：Java 8
+- 语言：Java 17 + Kotlin
 - UI：Android Views + XML
-- 架构：`Activity/Fragment + Controller + Repository + Room`
+- 架构：`Activity/Fragment + Controller/ViewModel + UseCase + Repository + Room`
 - 数据库：Room / SQLite
 - 图表：MPAndroidChart
 - 导入导出：CSV 为主，当前代码中仍保留 `jxl` 依赖待后续清理
-- 构建：Gradle 8.7 + Android Gradle Plugin 8.5.2
+- 构建：Gradle 8.13 + Android Gradle Plugin 8.13.2
 - 最低系统版本：Android 7.0（`minSdk 24`）
 - 目标版本：Android 14（`targetSdk 34`）
 
