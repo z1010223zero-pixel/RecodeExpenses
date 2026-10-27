@@ -56,9 +56,10 @@ public class ExpenseAdapter extends BaseAdapter {
                 buckets.put(key, bucket);
             }
             bucket.items.add(expense);
+            // 转账（type=2）不计入收支统计（PRD §5.1.4）
             if (expense.getType() == 0) {
                 bucket.expenseTotal += expense.getAmount();
-            } else {
+            } else if (expense.getType() == 1) {
                 bucket.incomeTotal += expense.getAmount();
             }
         }
@@ -175,7 +176,10 @@ public class ExpenseAdapter extends BaseAdapter {
         holder.tvSubtitle.setText(subtitle);
         holder.tvSubtitle.setVisibility(TextUtils.isEmpty(subtitle) ? View.GONE : View.VISIBLE);
 
-        if (expense.getType() == 0) {
+        if (expense.getType() == 2) {
+            holder.tvAmount.setTextColor(context.getResources().getColor(R.color.textSecondary));
+            holder.tvAmount.setText(String.format(Locale.getDefault(), "⇄%s", formatAmount(expense.getAmount())));
+        } else if (expense.getType() == 0) {
             holder.tvAmount.setTextColor(context.getResources().getColor(R.color.textExpense));
             holder.tvAmount.setText(String.format(Locale.getDefault(), "-%s", formatAmount(expense.getAmount())));
         } else {

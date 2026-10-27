@@ -27,7 +27,7 @@ import com.example.recordexpenses.model.Reminder;
         JournalImage.class,
         Reminder.class,
         DeletedTransaction.class
-}, version = 6, exportSchema = true)
+}, version = 7, exportSchema = true)
 @TypeConverters(Converters.class)
 public abstract class AppDatabase extends RoomDatabase {
     public abstract ExpenseDao expenseDao();

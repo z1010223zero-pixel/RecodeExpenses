@@ -18,7 +18,7 @@ public class Expense {
     private long ledgerId;
     private String category;
     private double amount;
-    private int type; // 0: 支出, 1: 收入
+    private int type; // 0: 支出, 1: 收入, 2: 转账
     private Date date;
     private String note;
     private String accountName;
@@ -26,6 +26,7 @@ public class Expense {
     private String status;
     private String createdAt;
     private String updatedAt;
+    private Long toLedgerId; // 仅转账（type=2）：转入账本；v7 新增可空列
 
     @Ignore
     public Expense(String category, double amount, int type, Date date, String note) {
@@ -53,6 +54,14 @@ public class Expense {
 
     public long getId() {
         return id;
+    }
+
+    public Long getToLedgerId() {
+        return toLedgerId;
+    }
+
+    public void setToLedgerId(Long toLedgerId) {
+        this.toLedgerId = toLedgerId;
     }
 
     public void setId(long id) {

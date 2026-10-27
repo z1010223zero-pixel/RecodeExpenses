@@ -1,6 +1,12 @@
 <resources>
     <string name="app_name">记账助手</string>
     <string name="income">收入</string>
+    <string name="transfer">转账</string>
+    <string name="transfer_target_hint">点按选择转入账本</string>
+    <string name="transfer_target_selected">转入：%1$s</string>
+    <string name="transfer_pick_target">选择转入账本</string>
+    <string name="transfer_no_target">没有其他账本可转入，请先新建账本</string>
+    <string name="transfer_pick_required">请先选择转入账本</string>
     <string name="expense">支出</string>
     <string name="details">明细</string>
     <string name="charts">图表</string>

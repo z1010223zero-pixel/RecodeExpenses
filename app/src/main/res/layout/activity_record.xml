@@ -37,6 +37,16 @@
                 android:textSize="18sp" />
 
             <TextView
+                android:id="@+id/tv_transfer"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:text="@string/transfer"
+                android:textColor="@color/textSecondary"
+                android:textSize="18sp" />
+
+            <TextView
                 android:id="@+id/tv_cancel"
                 android:layout_width="wrap_content"
                 android:layout_height="match_parent"

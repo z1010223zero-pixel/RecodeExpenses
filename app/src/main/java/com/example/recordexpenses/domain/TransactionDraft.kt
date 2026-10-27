@@ -10,11 +10,16 @@ enum class DraftSource(val wireValue: String) {
 
 enum class TransactionType(val dbValue: Int) {
     EXPENSE(0),
-    INCOME(1);
+    INCOME(1),
+    TRANSFER(2);
 
     companion object {
         @JvmStatic
-        fun fromDbValue(value: Int): TransactionType = if (value == 1) INCOME else EXPENSE
+        fun fromDbValue(value: Int): TransactionType = when (value) {
+            1 -> INCOME
+            2 -> TRANSFER
+            else -> EXPENSE
+        }
     }
 }
 

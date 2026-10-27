@@ -31,8 +31,9 @@ import java.util.Locale;
 public class RecordActivity extends AppCompatActivity implements CategoryAdapter.OnCategoryClickListener {
 
     private static final String TAG = "RecordActivity";
+    private static final int TYPE_TRANSFER = 2;
 
-    private TextView tvExpense, tvIncome, tvCancel;
+    private TextView tvExpense, tvIncome, tvTransfer, tvCancel;
     private TextView tvAmountDisplay;
     private TextView tvSelectedCategory;
     private TextView tvNote;
@@ -40,8 +41,10 @@ public class RecordActivity extends AppCompatActivity implements CategoryAdapter
     private GridView gvCategories;
     private CategoryAdapter adapter;
     private List<Category> categories;
+    private List<com.example.recordexpenses.model.Ledger> transferTargets;
+    private com.example.recordexpenses.model.Ledger selectedTargetLedger;
     private RecordViewModel viewModel;
-    private int currentType = 0; // 0: 支出, 1: 收入
+    private int currentType = 0; // 0: 支出, 1: 收入, 2: 转账
     private Category selectedCategory;
     private String amountText = "0";
     private String noteText = "";
@@ -65,6 +68,7 @@ public class RecordActivity extends AppCompatActivity implements CategoryAdapter
     private void initViews() {
         tvExpense = findViewById(R.id.tv_expense);
         tvIncome = findViewById(R.id.tv_income);
+        tvTransfer = findViewById(R.id.tv_transfer);
         tvCancel = findViewById(R.id.tv_cancel);
         tvAmountDisplay = findViewById(R.id.tv_amount_display);
         tvSelectedCategory = findViewById(R.id.tv_selected_category);
@@ -84,30 +88,71 @@ public class RecordActivity extends AppCompatActivity implements CategoryAdapter
     private void setupListeners() {
         tvExpense.setOnClickListener(v -> switchType(0));
         tvIncome.setOnClickListener(v -> switchType(1));
+        tvTransfer.setOnClickListener(v -> switchType(TYPE_TRANSFER));
         tvCancel.setOnClickListener(v -> finishWithResult());
         findViewById(R.id.tv_panel_back).setOnClickListener(v -> hideAmountPanel());
         tvNote.setOnClickListener(v -> showNoteDialog());
+        tvSelectedCategory.setOnClickListener(v -> {
+            if (currentType == TYPE_TRANSFER) {
+                showTransferTargetPicker();
+            }
+        });
         bindKeypad();
     }
 
     private void switchType(int type) {
         currentType = type;
         selectedCategory = null;
+        selectedTargetLedger = null;
         amountText = "0";
         noteText = "";
-        if (type == 0) {
-            tvExpense.setBackgroundResource(R.drawable.tab_selected);
-            tvExpense.setTextColor(ContextCompat.getColor(this, R.color.textPrimary));
-            tvIncome.setBackgroundResource(0);
-            tvIncome.setTextColor(ContextCompat.getColor(this, R.color.textSecondary));
+        setTabSelected(tvExpense, type == 0);
+        setTabSelected(tvIncome, type == 1);
+        setTabSelected(tvTransfer, type == TYPE_TRANSFER);
+        if (type == TYPE_TRANSFER) {
+            gvCategories.setVisibility(android.view.View.GONE);
+            loadTransferTargets();
+            tvSelectedCategory.setText(R.string.transfer_target_hint);
+            showAmountPanel();
         } else {
-            tvIncome.setBackgroundResource(R.drawable.tab_selected);
-            tvIncome.setTextColor(ContextCompat.getColor(this, R.color.textPrimary));
-            tvExpense.setBackgroundResource(0);
-            tvExpense.setTextColor(ContextCompat.getColor(this, R.color.textSecondary));
+            gvCategories.setVisibility(android.view.View.VISIBLE);
+            loadCategories();
+            hideAmountPanel();
         }
-        loadCategories();
-        hideAmountPanel();
+    }
+
+    private void setTabSelected(TextView tab, boolean selected) {
+        tab.setBackgroundResource(selected ? R.drawable.tab_selected : 0);
+        tab.setTextColor(ContextCompat.getColor(this,
+                selected ? R.color.textPrimary : R.color.textSecondary));
+    }
+
+    private void loadTransferTargets() {
+        viewModel.loadTransferTargets(targets -> {
+            transferTargets = targets;
+        }, error -> {
+            Log.e(TAG, "loadTransferTargets failed", error);
+            Toast.makeText(this, "账本加载失败，请重试", Toast.LENGTH_SHORT).show();
+        });
+    }
+
+    private void showTransferTargetPicker() {
+        if (transferTargets == null || transferTargets.isEmpty()) {
+            Toast.makeText(this, R.string.transfer_no_target, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String[] names = new String[transferTargets.size()];
+        for (int i = 0; i < transferTargets.size(); i++) {
+            names[i] = transferTargets.get(i).getName();
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.transfer_pick_target)
+                .setItems(names, (dialog, which) -> {
+                    selectedTargetLedger = transferTargets.get(which);
+                    tvSelectedCategory.setText(getString(R.string.transfer_target_selected,
+                            selectedTargetLedger.getName()));
+                })
+                .show();
     }
 
     private void loadCategories() {
@@ -256,6 +301,10 @@ public class RecordActivity extends AppCompatActivity implements CategoryAdapter
     }
 
     private void saveCurrentExpense() {
+        if (currentType == TYPE_TRANSFER) {
+            saveCurrentTransfer();
+            return;
+        }
         if (selectedCategory == null) {
             Toast.makeText(this, "请选择类目", Toast.LENGTH_SHORT).show();
             return;
@@ -295,6 +344,42 @@ public class RecordActivity extends AppCompatActivity implements CategoryAdapter
                 error -> {
                     Log.e(TAG, "saveExpense failed", error);
                     Toast.makeText(this, "保存失败，请重试", Toast.LENGTH_SHORT).show();
+                });
+    }
+
+    /** 转账保存（PRD §5.1.4）：不计入收支统计，撤销链路与普通记账一致。 */
+    private void saveCurrentTransfer() {
+        if (selectedTargetLedger == null) {
+            Toast.makeText(this, R.string.transfer_pick_required, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        double amount;
+        try {
+            amount = Double.parseDouble(amountText);
+        } catch (NumberFormatException exception) {
+            Toast.makeText(this, "金额格式不正确", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (amount <= 0) {
+            Toast.makeText(this, "金额必须大于 0", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        viewModel.saveTransfer(selectedTargetLedger.getId(), amount, noteText,
+                result -> {
+                    if (result instanceof SaveResult.Success) {
+                        lastSavedExpense = ((SaveResult.Success) result).getExpense();
+                        savedCount++;
+                        resetEntryForNext();
+                        showUndoSnackbar(getString(R.string.transfer));
+                        return;
+                    }
+                    if (result instanceof SaveResult.Invalid) {
+                        Toast.makeText(this, ((SaveResult.Invalid) result).getMessage(), Toast.LENGTH_SHORT).show();
+                    }
+                },
+                error -> {
+                    Log.e(TAG, "saveTransfer failed", error);
+                    Toast.makeText(this, "转账失败，请重试", Toast.LENGTH_SHORT).show();
                 });
     }
 

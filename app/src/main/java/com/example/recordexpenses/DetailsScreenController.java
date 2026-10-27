@@ -273,6 +273,11 @@ public class DetailsScreenController {
     }
 
     private void showEditExpenseDialog(Expense expense) {
+        // 转账记录无分类语义，编辑入口降级为快速金额编辑
+        if (expense.getType() == 2) {
+            showQuickAmountEditDialog(expense);
+            return;
+        }
         viewModel.loadCategories(expense.getType(),
                 categories -> showExpenseEditor(expense, categories, true),
                 error -> onLoadCategoriesFailed(error));

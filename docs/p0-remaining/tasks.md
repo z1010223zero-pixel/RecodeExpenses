@@ -136,9 +136,9 @@
 - [x] 回收站 Activity：列表 + 点按恢复或彻底删除；设置页数据管理卡片新增入口
 
 ### P3-3 转账（PRD §2.1 目标「收入/支出/转账」，§5.1.4 不计入收支统计）
-- [ ] schema v7：expenses.toLedgerId 可空列 + 5→6→7 迁移与一致性测试
-- [ ] 记账页转账模式：转出账本（当前）→ 转入账本选择；TransactionType.TRANSFER
-- [ ] 统计排除：月度/图表汇总天然按 type 过滤，验证结余不受影响
+- [x] schema v7：expenses.toLedgerId 可空列 + 6→7 迁移（MIGRATION_6_7）+ Migration6To7Test 3 个用例，7.json 入库
+- [x] 记账页转账模式：三态 tab、点选转入账本、金额键盘复用；TransactionType.TRANSFER
+- [x] 统计排除：明细日桶与金额渲染对 type=2 特判（⇄ 中性色），汇总查询按 type 过滤天然排除；编辑弹窗对转账降级为快速金额编辑
 
 ### P3-4 发现页手帐搜索（现有 btn_search 占位）
 - [ ] JournalDao 关键字查询（content LIKE），搜索对话框按 tab 过滤展示

@@ -182,11 +182,32 @@ public class DatabaseProvider {
         return MIGRATION_5_6_STATEMENTS.clone();
     }
 
+    static final String[] MIGRATION_6_7_STATEMENTS = {
+            "ALTER TABLE expenses ADD COLUMN toLedgerId INTEGER"
+    };
+
+    private static final Migration MIGRATION_6_7 = new Migration(6, 7) {
+        @Override
+        public void migrate(SupportSQLiteDatabase db) {
+            for (String statement : MIGRATION_6_7_STATEMENTS) {
+                db.execSQL(statement);
+            }
+        }
+    };
+
+    public static Migration migration6To7() {
+        return MIGRATION_6_7;
+    }
+
+    public static String[] migration6To7Statements() {
+        return MIGRATION_6_7_STATEMENTS.clone();
+    }
+
     public static synchronized AppDatabase getDatabase(Context context) {
         if (database == null) {
             database = Room.databaseBuilder(context.getApplicationContext(),
                             AppDatabase.class, "expenses_database")
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                     .build();
             seedDefaultsIfNeeded(database);
             purgeExpiredRecycleBin(database);

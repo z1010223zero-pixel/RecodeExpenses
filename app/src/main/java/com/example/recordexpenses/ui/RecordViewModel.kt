@@ -48,6 +48,46 @@ class RecordViewModel(
         launchIo(onError, { repository.deleteExpense(expense) }) { onDone.run() }
     }
 
+    /** 转账可选的转入账本：当前活动账本之外的全部账本。 */
+    fun loadTransferTargets(onLoaded: Consumer<List<com.example.recordexpenses.model.Ledger>>,
+                            onError: Consumer<Throwable>) {
+        launchIo(onError, {
+            val current = repository.resolveActiveLedgerId()
+            repository.getAllLedgers().filter { it.getId() != current }
+        }) { onLoaded.accept(it) }
+    }
+
+    /**
+     * 转账（PRD §2.1/§5.1.4）：type=2 单笔落库，从当前账本转入目标账本，
+     * 不计入任何收入/支出统计（现有汇总查询按 type 过滤天然排除）。
+     */
+    fun saveTransfer(
+        toLedgerId: Long,
+        amount: Double,
+        note: String,
+        onResult: Consumer<SaveResult>,
+        onError: Consumer<Throwable>
+    ) {
+        launchIo(onError, {
+            val fromLedgerId = repository.resolveActiveLedgerId()
+            when {
+                amount <= 0 -> SaveResult.Invalid("请补充：金额")
+                toLedgerId == fromLedgerId -> SaveResult.Invalid("转入账本不能与当前账本相同")
+                else -> {
+                    val now = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US)
+                        .format(java.util.Date())
+                    val expense = com.example.recordexpenses.model.Expense(
+                        fromLedgerId, "转账", amount, TYPE_TRANSFER, Date(), note,
+                        "", "manual", "confirmed", now, now
+                    )
+                    expense.setToLedgerId(toLedgerId)
+                    repository.insertExpense(expense)
+                    SaveResult.Success(expense)
+                }
+            }
+        }) { onResult.accept(it) }
+    }
+
     fun save(
         type: Int,
         amount: Double,
@@ -98,5 +138,6 @@ class RecordViewModel(
 
     private companion object {
         const val RECENT_CATEGORY_LIMIT = 8
+        const val TYPE_TRANSFER = 2
     }
 }
