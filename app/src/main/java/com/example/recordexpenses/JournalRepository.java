@@ -138,6 +138,15 @@ public class JournalRepository {
         return grouped;
     }
 
+    /** 按内容关键字搜索手帐（日记 + 灵感），最多返回 100 条。 */
+    public List<Journal> searchJournals(String keyword) {
+        String trimmed = keyword == null ? "" : keyword.trim();
+        if (trimmed.isEmpty()) {
+            return new ArrayList<>();
+        }
+        return journalDao.searchByContent(trimmed);
+    }
+
     public Journal getByDate(String date) {
         return journalDao.getByDateAndKind(date, Journal.KIND_DIARY);
     }

@@ -75,6 +75,8 @@ public class DiscoverFragment extends Fragment {
     private View selectedImagesScroller;
     private ListView listView;
     private DiscoverTab currentTab = DiscoverTab.ALL;
+    private List<Journal> lastSearchResults;
+    private String lastSearchKeyword;
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -115,8 +117,7 @@ public class DiscoverFragment extends Fragment {
             }
             return false;
         });
-        view.findViewById(R.id.btn_search).setOnClickListener(v ->
-                Toast.makeText(requireContext(), R.string.discover_search_placeholder, Toast.LENGTH_SHORT).show());
+        view.findViewById(R.id.btn_search).setOnClickListener(v -> showSearchDialog());
         view.findViewById(R.id.btn_settings).setOnClickListener(v ->
                 startActivity(new Intent(requireContext(), SettingsActivity.class)));
         tabAll.setOnClickListener(v -> switchTab(DiscoverTab.ALL));
@@ -498,8 +499,65 @@ public class DiscoverFragment extends Fragment {
         });
     }
 
-    private void switchTab(DiscoverTab tab) {
-        currentTab = tab;
+    /** 手帐搜索（PRD §5.5）：按内容关键字查日记与灵感，弹窗列表展示，点按进详情。 */
+    private void showSearchDialog() {
+        android.widget.EditText input = new android.widget.EditText(requireContext());
+        input.setHint(R.string.discover_search_hint);
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT);
+        input.setMaxLines(1);
+
+        AlertDialog.Builder builder = new AlertDialog.Builder(requireContext())
+                .setTitle(R.string.discover_search_title)
+                .setView(input)
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.confirm, (dialog, which) -> {
+                    String keyword = input.getText().toString().trim();
+                    if (keyword.isEmpty()) {
+                        return;
+                    }
+                    performSearch(keyword);
+                });
+
+        if (lastSearchResults != null && !lastSearchResults.isEmpty()) {
+            builder.setNeutralButton(R.string.discover_search_show_last, (dialog, which) ->
+                    presentSearchResults(lastSearchKeyword, lastSearchResults));
+        }
+        builder.show();
+    }
+
+    private void performSearch(String keyword) {
+        viewModel.searchJournals(keyword, bundle -> {
+            if (!isAdded()) {
+                return;
+            }
+            List<Journal> hits = bundle.getInspirations();
+            lastSearchKeyword = keyword;
+            lastSearchResults = hits;
+            presentSearchResults(keyword, hits);
+        }, error -> onLoadFailed(error));
+    }
+
+    private void presentSearchResults(String keyword, List<Journal> hits) {
+        List<String> labels = new ArrayList<>();
+        for (Journal journal : hits) {
+            String content = safeText(journal.getContent());
+            String excerpt = content.length() > 40 ? content.substring(0, 40) + "..." : content;
+            labels.add(safeText(journal.getJournalDate()) + " · " + excerpt);
+        }
+        if (labels.isEmpty()) {
+            Toast.makeText(requireContext(),
+                    getString(R.string.discover_search_no_result, keyword), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        new AlertDialog.Builder(requireContext())
+                .setTitle(getString(R.string.discover_search_result_title, keyword, hits.size()))
+                .setItems(labels.toArray(new String[0]), (dialog, which) ->
+                        showDetail(hits.get(which)))
+                .setPositiveButton(R.string.confirm, null)
+                .show();
+    }
+
+    private void switchTab(DiscoverTab tab) {        currentTab = tab;
         updateTabUi();
         updateComposerUi();
         loadCurrentTabData();

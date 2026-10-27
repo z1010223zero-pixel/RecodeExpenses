@@ -209,6 +209,11 @@
     <string name="discover_tab_diary">日记</string>
     <string name="discover_input_hint">想记点什么...</string>
     <string name="discover_search_placeholder">搜索能力后续补齐，这里先保留入口</string>
+    <string name="discover_search_title">搜索手帐</string>
+    <string name="discover_search_hint">输入内容关键字</string>
+    <string name="discover_search_show_last">查看上次结果</string>
+    <string name="discover_search_no_result">没有找到包含「%1$s」的手帐</string>
+    <string name="discover_search_result_title">「%1$s」的搜索结果（%2$d 条）</string>
     <string name="discover_meta_images">%1$d 张图</string>
     <string name="discover_meta_text_only">纯文字</string>
     <string name="discover_meta_separator"> · </string>

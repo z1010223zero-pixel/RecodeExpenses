@@ -25,4 +25,7 @@ public interface JournalDao {
 
     @Query("SELECT * FROM journals WHERE kind = :kind ORDER BY updatedAt ASC")
     List<Journal> listByKind(String kind);
+
+    @Query("SELECT * FROM journals WHERE content LIKE '%' || :keyword || '%' ORDER BY updatedAt DESC LIMIT 100")
+    List<Journal> searchByContent(String keyword);
 }

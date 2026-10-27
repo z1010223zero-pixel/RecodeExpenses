@@ -141,7 +141,7 @@
 - [x] 统计排除：明细日桶与金额渲染对 type=2 特判（⇄ 中性色），汇总查询按 type 过滤天然排除；编辑弹窗对转账降级为快速金额编辑
 
 ### P3-4 发现页手帐搜索（现有 btn_search 占位）
-- [ ] JournalDao 关键字查询（content LIKE），搜索对话框按 tab 过滤展示
+- [x] JournalDao.searchByContent（LIKE，限 100 条）+ 搜索对话框：日记与灵感全量搜，点按结果进详情，保留上次结果入口
 
 ### P3-5 安全锁（switch_security 开关已存偏好，无实现）
 - [ ] PIN 设置/修改流程 + 锁屏校验页，NavigationActivity 启动与后台返回时校验

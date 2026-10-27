@@ -79,8 +79,15 @@ class DiscoverViewModel(
         launchIo(onError, { repository.listImages(journalId) }) { onLoaded.accept(it) }
     }
 
-    fun loadDailySummary(journalDate: String, onResult: Consumer<DailySummary>, onError: Consumer<Throwable>) {
+    /** 手帐内容关键字搜索（日记 + 灵感），结果附带图片映射。 */
+    fun searchJournals(keyword: String, onResult: Consumer<DiscoverBundle>, onError: Consumer<Throwable>) {
         launchIo(onError, {
+            val hits = repository.searchJournals(keyword)
+            DiscoverBundle(emptyList(), hits, buildImageMap(emptyList(), hits))
+        }) { onResult.accept(it) }
+    }
+
+    fun loadDailySummary(journalDate: String, onResult: Consumer<DailySummary>, onError: Consumer<Throwable>) {        launchIo(onError, {
             val dayFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US)
             val parsed = dayFormat.parse(journalDate) ?: throw IllegalArgumentException("bad journalDate")
             val dayStart = Calendar.getInstance().apply {
