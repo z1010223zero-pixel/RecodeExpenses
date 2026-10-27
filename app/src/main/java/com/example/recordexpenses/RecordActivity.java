@@ -3,6 +3,7 @@ package com.example.recordexpenses;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
+import androidx.lifecycle.ViewModelProvider;
 
 import android.content.Intent;
 import android.os.Bundle;
@@ -12,10 +13,10 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import com.example.recordexpenses.adapter.CategoryAdapter;
+import com.example.recordexpenses.domain.SaveResult;
 import com.example.recordexpenses.model.Category;
-import com.example.recordexpenses.model.Expense;
+import com.example.recordexpenses.ui.RecordViewModel;
 
-import java.util.Date;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
@@ -32,7 +33,7 @@ public class RecordActivity extends AppCompatActivity implements CategoryAdapter
     private GridView gvCategories;
     private CategoryAdapter adapter;
     private List<Category> categories;
-    private ExpenseRepository repository;
+    private RecordViewModel viewModel;
     private int currentType = 0; // 0: 支出, 1: 收入
     private Category selectedCategory;
     private String amountText = "0";
@@ -43,7 +44,9 @@ public class RecordActivity extends AppCompatActivity implements CategoryAdapter
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_record);
-        repository = new ExpenseRepository(this);
+        AppContainer container = ((RecordExpensesApp) getApplication()).getContainer();
+        viewModel = new ViewModelProvider(this, container.getViewModelFactory())
+                .get(RecordViewModel.class);
 
         initViews();
         initCategories();
@@ -99,14 +102,11 @@ public class RecordActivity extends AppCompatActivity implements CategoryAdapter
     }
 
     private void loadCategories() {
-        new Thread(() -> {
-            List<Category> loadedCategories = repository.getCategoriesByType(currentType);
-            runOnUiThread(() -> {
-                categories = loadedCategories;
-                adapter = new CategoryAdapter(this, categories, this);
-                gvCategories.setAdapter(adapter);
-            });
-        }).start();
+        viewModel.loadCategories(currentType, loadedCategories -> {
+            categories = loadedCategories;
+            adapter = new CategoryAdapter(this, categories, this);
+            gvCategories.setAdapter(adapter);
+        });
     }
 
     @Override
@@ -264,30 +264,22 @@ public class RecordActivity extends AppCompatActivity implements CategoryAdapter
     }
 
     private void saveExpense(Category category, double amount) {
-        new Thread(() -> {
-            try {
-                Expense expense = new Expense(category.getName(), amount, currentType, new Date(), noteText);
-                expense.setLedgerId(repository.resolveActiveLedgerId());
-                Log.d(TAG, "saveExpense prepared: category=" + category.getName()
-                        + ", amount=" + amount
-                        + ", type=" + currentType
-                        + ", ledgerId=" + expense.getLedgerId()
-                        + ", date=" + expense.getDate().getTime()
-                        + ", note=" + noteText);
-
-                repository.insertExpense(expense);
-                Log.d(TAG, "saveExpense inserted: ledgerId=" + expense.getLedgerId()
-                        + ", date=" + expense.getDate().getTime());
-                runOnUiThread(() -> {
-                    Toast.makeText(this, String.format(Locale.getDefault(), "%s %.2f 已保存", category.getName(), amount), Toast.LENGTH_SHORT).show();
-                    setResult(RESULT_OK, new Intent().putExtra("record_saved", true));
-                    finish();
+        viewModel.save(currentType, amount, category.getName(), noteText,
+                result -> {
+                    if (result instanceof SaveResult.Success) {
+                        Toast.makeText(this, String.format(Locale.getDefault(), "%s %.2f 已保存",
+                                category.getName(), amount), Toast.LENGTH_SHORT).show();
+                        setResult(RESULT_OK, new Intent().putExtra("record_saved", true));
+                        finish();
+                        return;
+                    }
+                    String message = ((SaveResult.Invalid) result).getMessage();
+                    Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
+                },
+                error -> {
+                    Log.e(TAG, "saveExpense failed", error);
+                    Toast.makeText(this, "保存失败，请重试", Toast.LENGTH_SHORT).show();
                 });
-            } catch (Exception exception) {
-                Log.e(TAG, "saveExpense failed", exception);
-                runOnUiThread(() -> Toast.makeText(this, "保存失败，请重试", Toast.LENGTH_SHORT).show());
-            }
-        }).start();
     }
 
     private int dpToPx(int dp) {

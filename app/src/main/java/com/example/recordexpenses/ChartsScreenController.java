@@ -6,8 +6,10 @@ import android.widget.TextView;
 
 import androidx.core.content.ContextCompat;
 import androidx.fragment.app.FragmentActivity;
+import androidx.lifecycle.ViewModelProvider;
 
 import com.example.recordexpenses.adapter.RankingAdapter;
+import com.example.recordexpenses.ui.ChartsViewModel;
 import com.github.mikephil.charting.charts.LineChart;
 import com.github.mikephil.charting.components.Legend;
 import com.github.mikephil.charting.components.XAxis;
@@ -24,7 +26,7 @@ import java.util.Locale;
 public class ChartsScreenController {
 
     private final FragmentActivity activity;
-    private final ExpenseRepository repository;
+    private final ChartsViewModel viewModel;
     private final List<RankingAdapter.RankingItem> rankingItems = new ArrayList<>();
     private final RankingAdapter adapter;
     private final TextView tvExpense;
@@ -41,7 +43,9 @@ public class ChartsScreenController {
 
     public ChartsScreenController(FragmentActivity activity, View rootView) {
         this.activity = activity;
-        repository = new ExpenseRepository(activity);
+        AppContainer container = ((RecordExpensesApp) activity.getApplication()).getContainer();
+        viewModel = new ViewModelProvider(activity, container.getViewModelFactory())
+                .get(ChartsViewModel.class);
         tvExpense = rootView.findViewById(R.id.tv_expense);
         tvIncome = rootView.findViewById(R.id.tv_income);
         tvWeek = rootView.findViewById(R.id.tv_week);
@@ -60,10 +64,7 @@ public class ChartsScreenController {
     }
 
     public void refresh() {
-        new Thread(() -> {
-            ExpenseRepository.ChartData data = repository.getChartData(currentType, currentPeriod);
-            activity.runOnUiThread(() -> render(data));
-        }).start();
+        viewModel.loadChart(currentType, currentPeriod, this::render);
     }
 
     private void setupListeners() {

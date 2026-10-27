@@ -2,9 +2,13 @@ package com.example.recordexpenses.model;
 
 import androidx.annotation.NonNull;
 import androidx.room.Entity;
+import androidx.room.Index;
 import androidx.room.PrimaryKey;
 
-@Entity(tableName = "journals")
+@Entity(tableName = "journals", indices = {
+        @Index(value = {"journalDate", "kind"}),
+        @Index(value = {"kind", "updatedAt"})
+})
 public class Journal {
     public static final String KIND_DIARY = "diary";
     public static final String KIND_INSPIRATION = "inspiration";

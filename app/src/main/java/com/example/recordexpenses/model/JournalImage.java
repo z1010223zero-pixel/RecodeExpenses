@@ -1,9 +1,12 @@
 package com.example.recordexpenses.model;
 
 import androidx.room.Entity;
+import androidx.room.Index;
 import androidx.room.PrimaryKey;
 
-@Entity(tableName = "journal_images")
+@Entity(tableName = "journal_images", indices = {
+        @Index(value = {"journalId"})
+})
 public class JournalImage {
     @PrimaryKey(autoGenerate = true)
     private long id;

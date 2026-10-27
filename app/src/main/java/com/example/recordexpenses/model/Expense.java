@@ -2,11 +2,15 @@ package com.example.recordexpenses.model;
 
 import androidx.room.Entity;
 import androidx.room.Ignore;
+import androidx.room.Index;
 import androidx.room.PrimaryKey;
 
 import java.util.Date;
 
-@Entity(tableName = "expenses")
+@Entity(tableName = "expenses", indices = {
+        @Index(value = {"ledgerId", "date"}),
+        @Index(value = {"ledgerId", "type", "date"})
+})
 public class Expense {
     @PrimaryKey(autoGenerate = true)
     private long id;

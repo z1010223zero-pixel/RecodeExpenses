@@ -18,10 +18,12 @@ import android.widget.Toast;
 
 import androidx.appcompat.app.AlertDialog;
 import androidx.fragment.app.FragmentActivity;
+import androidx.lifecycle.ViewModelProvider;
 
 import com.example.recordexpenses.adapter.ExpenseAdapter;
 import com.example.recordexpenses.model.Category;
 import com.example.recordexpenses.model.Expense;
+import com.example.recordexpenses.ui.DetailsViewModel;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -34,7 +36,7 @@ public class DetailsScreenController {
     private static final String TAG = "DetailsScreen";
 
     private final FragmentActivity activity;
-    private final ExpenseRepository repository;
+    private final DetailsViewModel viewModel;
     private final ProfileStore profileStore;
     private final List<Expense> expenses = new ArrayList<>();
     private final ExpenseAdapter adapter;
@@ -62,7 +64,9 @@ public class DetailsScreenController {
 
     public DetailsScreenController(FragmentActivity activity, View rootView) {
         this.activity = activity;
-        repository = new ExpenseRepository(activity);
+        AppContainer container = ((RecordExpensesApp) activity.getApplication()).getContainer();
+        viewModel = new ViewModelProvider(activity, container.getViewModelFactory())
+                .get(DetailsViewModel.class);
         profileStore = new ProfileStore(activity);
         tvDate = rootView.findViewById(R.id.tv_date);
         tvIncomeAmount = rootView.findViewById(R.id.tv_income_amount);
@@ -194,36 +198,29 @@ public class DetailsScreenController {
 
     public void refresh() {
         isSwitchingMonth = true;
-        new Thread(() -> {
-            ExpenseRepository.MonthOverview overview = repository.getMonthOverview(selectedYear, selectedMonth);
-            SimpleDateFormat dateFormat = new SimpleDateFormat("yyyy年\nMM月", Locale.getDefault());
-            Log.d(TAG, "refresh: selectedYear=" + selectedYear
-                    + ", selectedMonth=" + selectedMonth
-                    + ", count=" + overview.expenses.size()
-                    + ", income=" + overview.income
-                    + ", expense=" + overview.expense
-                    + ", start=" + overview.range.start.getTime()
-                    + ", end=" + overview.range.end.getTime());
-            activity.runOnUiThread(() -> {
-                tvDate.setText(dateFormat.format(overview.range.start));
-                currentIncomeAmount = overview.income;
-                currentExpenseAmount = overview.expense;
-                renderAmounts(currentIncomeAmount, currentExpenseAmount);
-                expenses.clear();
-                expenses.addAll(overview.expenses);
-                adapter.setExpenses(expenses);
-                lvExpenses.setSelection(0);
-                bottomReached = false;
-                switchPreviousMonthArmed = false;
-                topReached = false;
-                switchNextMonthArmed = false;
-                hasUserTouchedList = false;
-                isUserScrollingList = false;
-                bottomArmY = 0F;
-                topArmY = 0F;
-                isSwitchingMonth = false;
-            });
-        }).start();
+        SimpleDateFormat dateFormat = new SimpleDateFormat("yyyy年\nMM月", Locale.getDefault());
+        viewModel.loadMonth(selectedYear, selectedMonth, overview -> {
+            tvDate.setText(dateFormat.format(overview.range.start));
+            currentIncomeAmount = overview.income;
+            currentExpenseAmount = overview.expense;
+            renderAmounts(currentIncomeAmount, currentExpenseAmount);
+            expenses.clear();
+            expenses.addAll(overview.expenses);
+            adapter.setExpenses(expenses);
+            lvExpenses.setSelection(0);
+            bottomReached = false;
+            switchPreviousMonthArmed = false;
+            topReached = false;
+            switchNextMonthArmed = false;
+            hasUserTouchedList = false;
+            isUserScrollingList = false;
+            bottomArmY = 0F;
+            topArmY = 0F;
+            isSwitchingMonth = false;
+        }, error -> {
+            Log.e(TAG, "refresh failed", error);
+            isSwitchingMonth = false;
+        });
     }
 
     private String formatAmount(double amount) {
@@ -258,10 +255,8 @@ public class DetailsScreenController {
     }
 
     private void showEditExpenseDialog(Expense expense) {
-        new Thread(() -> {
-            List<Category> categories = repository.getCategoriesByType(expense.getType());
-            activity.runOnUiThread(() -> showEditDialogOnUi(expense, categories));
-        }).start();
+        viewModel.loadCategories(expense.getType(),
+                categories -> showEditDialogOnUi(expense, categories));
     }
 
     private void showEditDialogOnUi(Expense expense, List<Category> categories) {
@@ -325,16 +320,13 @@ public class DetailsScreenController {
     }
 
     private void saveEditedExpense(Expense expense, String categoryName, double amount) {
-        new Thread(() -> {
-            Expense updatedExpense = copyExpense(expense);
-            updatedExpense.setCategory(categoryName);
-            updatedExpense.setAmount(amount);
-            repository.updateExpense(updatedExpense);
-            activity.runOnUiThread(() -> {
-                Toast.makeText(activity, "账单已更新", Toast.LENGTH_SHORT).show();
-                refresh();
-            });
-        }).start();
+        Expense updatedExpense = copyExpense(expense);
+        updatedExpense.setCategory(categoryName);
+        updatedExpense.setAmount(amount);
+        viewModel.updateExpense(updatedExpense, () -> {
+            Toast.makeText(activity, "账单已更新", Toast.LENGTH_SHORT).show();
+            refresh();
+        });
     }
 
     private void confirmDeleteExpense(Expense expense) {
@@ -376,13 +368,10 @@ public class DetailsScreenController {
     }
 
     private void deleteExpense(Expense expense) {
-        new Thread(() -> {
-            repository.deleteExpense(expense);
-            activity.runOnUiThread(() -> {
-                Toast.makeText(activity, "账单已删除", Toast.LENGTH_SHORT).show();
-                refresh();
-            });
-        }).start();
+        viewModel.deleteExpense(expense, () -> {
+            Toast.makeText(activity, "账单已删除", Toast.LENGTH_SHORT).show();
+            refresh();
+        });
     }
 
     private Expense copyExpense(Expense source) {
