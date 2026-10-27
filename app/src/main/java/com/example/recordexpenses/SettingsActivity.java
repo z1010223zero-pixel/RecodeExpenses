@@ -178,12 +178,39 @@ public class SettingsActivity extends AppCompatActivity {
             return;
         }
         getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        viewModel.analyzeImport(uri, preview -> {
+            if (preview.validCount == 0) {
+                Toast.makeText(this, R.string.import_preview_no_valid_rows, Toast.LENGTH_SHORT).show();
+                return;
+            }
+            showImportPreviewDialog(uri, preview);
+        }, error -> Toast.makeText(this, getString(R.string.import_failed) + ": " + error.getMessage(), Toast.LENGTH_LONG).show());
+    }
+
+    private void showImportPreviewDialog(Uri uri, CsvExpenseParser.ImportStats preview) {
+        SimpleDateFormat rangeFormat = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
+        StringBuilder message = new StringBuilder(getString(R.string.import_preview_summary,
+                preview.totalLines, preview.validCount, preview.failedCount));
+        if (preview.minDate != null && preview.maxDate != null) {
+            message.append("\n").append(getString(R.string.import_preview_range,
+                    rangeFormat.format(preview.minDate), rangeFormat.format(preview.maxDate)));
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.import_preview_title)
+                .setMessage(message)
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.import_preview_confirm, (dialog, which) -> doImport(uri))
+                .show();
+    }
+
+    private void doImport(Uri uri) {
         viewModel.importFromExcel(uri, outcome -> {
             List<String> errors = outcome.getErrors();
             pendingImportErrors.clear();
             pendingImportErrors.addAll(errors);
 
-            String message = getString(R.string.import_success, outcome.getSuccessCount());
+            String message = getString(R.string.import_success_with_ledger,
+                    outcome.getSuccessCount(), outcome.getLedgerName());
             if (errors.isEmpty()) {
                 Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
                 return;

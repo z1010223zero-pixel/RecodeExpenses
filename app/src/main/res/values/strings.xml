@@ -95,6 +95,12 @@
     <string name="save_success">保存成功</string>
     <string name="export_success">导出成功</string>
     <string name="import_success">导入成功，共 %1$d 条</string>
+    <string name="import_success_with_ledger">导入成功，共 %1$d 条 → 账本「%2$s」</string>
+    <string name="import_preview_title">导入预览</string>
+    <string name="import_preview_summary">共 %1$d 行数据：可导入 %2$d 行，%3$d 行无法识别</string>
+    <string name="import_preview_range">日期范围：%1$s 至 %2$s</string>
+    <string name="import_preview_confirm">开始导入</string>
+    <string name="import_preview_no_valid_rows">没有可导入的数据行，请检查文件格式</string>
     <string name="export_failed">导出失败</string>
     <string name="import_failed">导入失败</string>
     <string name="logout">退出登录</string>

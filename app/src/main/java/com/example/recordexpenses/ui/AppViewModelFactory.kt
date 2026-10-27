@@ -21,7 +21,8 @@ class AppViewModelFactory(private val container: AppContainer) : ViewModelProvid
                 DiscoverViewModel(container.journalRepository)
 
             modelClass.isAssignableFrom(SettingsViewModel::class.java) ->
-                SettingsViewModel(container.appContext, container.dataTransferManager)
+                SettingsViewModel(container.appContext, container.dataTransferManager,
+                        container.expenseRepository)
 
             modelClass.isAssignableFrom(BillViewModel::class.java) ->
                 BillViewModel(container.expenseRepository)

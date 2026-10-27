@@ -61,6 +61,47 @@ public final class CsvExpenseParser {
         }
     }
 
+    /** 导入预览统计：数据行的总数 / 可导入数 / 失败数与日期范围（不含表头行）。 */
+    public static final class ImportStats {
+        public final int totalLines;
+        public final int validCount;
+        public final int failedCount;
+        public final Date minDate;
+        public final Date maxDate;
+
+        public ImportStats(int totalLines, int validCount, int failedCount, Date minDate, Date maxDate) {
+            this.totalLines = totalLines;
+            this.validCount = validCount;
+            this.failedCount = failedCount;
+            this.minDate = minDate;
+            this.maxDate = maxDate;
+        }
+    }
+
+    /** 对数据行（已去表头）做只读解析统计，供导入前预览。 */
+    public static ImportStats analyzeLines(List<String> dataLines) {
+        int valid = 0;
+        int failed = 0;
+        Date min = null;
+        Date max = null;
+        for (String line : dataLines) {
+            ParseOutcome outcome = parse(line);
+            if (!outcome.success) {
+                failed++;
+                continue;
+            }
+            valid++;
+            Date date = outcome.row.date;
+            if (min == null || date.before(min)) {
+                min = date;
+            }
+            if (max == null || date.after(max)) {
+                max = date;
+            }
+        }
+        return new ImportStats(dataLines.size(), valid, failed, min, max);
+    }
+
     private CsvExpenseParser() {
     }
 

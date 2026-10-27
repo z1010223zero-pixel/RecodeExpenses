@@ -155,4 +155,32 @@ public class CsvExpenseParserTest {
         Assert.assertEquals("餐饮", outcome.row.category);
         Assert.assertEquals("午饭", outcome.row.note);
     }
+
+    @Test
+    public void analyzeLinesSummarizesValidAndFailedRows() {
+        CsvExpenseParser.ImportStats stats = CsvExpenseParser.analyzeLines(java.util.Arrays.asList(
+                "2026-04-01,餐饮,支出,18.5,午饭",
+                "2026-04-05,工资,收入,2500.0,发薪",
+                "bad-line",
+                "2026-04-10,购物,支出,99.0,"
+        ));
+        Assert.assertEquals(4, stats.totalLines);
+        Assert.assertEquals(3, stats.validCount);
+        Assert.assertEquals(1, stats.failedCount);
+        Assert.assertEquals("2026-04-01", formatDate(stats.minDate));
+        Assert.assertEquals("2026-04-10", formatDate(stats.maxDate));
+    }
+
+    @Test
+    public void analyzeLinesHandlesEmptyInput() {
+        CsvExpenseParser.ImportStats stats = CsvExpenseParser.analyzeLines(java.util.Collections.emptyList());
+        Assert.assertEquals(0, stats.totalLines);
+        Assert.assertEquals(0, stats.validCount);
+        Assert.assertNull(stats.minDate);
+        Assert.assertNull(stats.maxDate);
+    }
+
+    private String formatDate(java.util.Date date) {
+        return new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(date);
+    }
 }

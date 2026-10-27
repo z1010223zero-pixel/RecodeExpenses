@@ -132,6 +132,34 @@ public class DataTransferManager {
     }
 
     // 为兼容现有调用，方法名保留，但实现改为 CSV。
+
+    /** 导入预览：只读解析，不写库；统计行数与日期范围供用户确认。 */
+    public CsvExpenseParser.ImportStats analyzeImport(Uri uri) throws Exception {
+        InputStream inputStream = context.getContentResolver().openInputStream(uri);
+        if (inputStream == null) {
+            throw new IllegalStateException("Input stream unavailable");
+        }
+        String content;
+        try (InputStream stream = inputStream) {
+            content = decodeCsv(stream);
+        }
+        List<String> dataLines = new ArrayList<>();
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(
+                new java.io.ByteArrayInputStream(content.getBytes(StandardCharsets.UTF_8)),
+                StandardCharsets.UTF_8))) {
+            String line;
+            boolean isFirstLine = true;
+            while ((line = reader.readLine()) != null) {
+                if (isFirstLine) {
+                    isFirstLine = false;
+                    continue;
+                }
+                dataLines.add(line);
+            }
+        }
+        return CsvExpenseParser.analyzeLines(dataLines);
+    }
+
     public int importFromExcel(Uri uri) throws Exception {
         InputStream inputStream = context.getContentResolver().openInputStream(uri);
         if (inputStream == null) {
