@@ -1,14 +1,10 @@
 package com.example.recordexpenses.ui
 
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.viewModelScope
 import com.example.recordexpenses.JournalRepository
 import com.example.recordexpenses.model.Journal
 import com.example.recordexpenses.model.JournalImage
 import java.util.function.Consumer
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 class DiscoverBundle(
     val diary: List<Journal>,
@@ -22,53 +18,55 @@ class DiscoverViewModel(private val repository: JournalRepository) : ViewModel()
         year: Int,
         month: Int,
         withInspiration: Boolean,
-        onLoaded: Consumer<DiscoverBundle>
+        onLoaded: Consumer<DiscoverBundle>,
+        onError: Consumer<Throwable>
     ) {
-        viewModelScope.launch {
-            val bundle = withContext(Dispatchers.IO) {
-                val diary = repository.listMonth(year, month, Journal.KIND_DIARY)
-                val inspirations = if (withInspiration) {
-                    repository.listInspirationMessages()
-                } else {
-                    emptyList()
-                }
-                DiscoverBundle(diary, inspirations, buildImageMap(diary, inspirations))
+        launchIo(onError, {
+            val diary = repository.listMonth(year, month, Journal.KIND_DIARY)
+            val inspirations = if (withInspiration) {
+                repository.listInspirationMessages()
+            } else {
+                emptyList()
             }
-            onLoaded.accept(bundle)
-        }
+            DiscoverBundle(diary, inspirations, buildImageMap(diary, inspirations))
+        }) { onLoaded.accept(it) }
     }
 
-    fun loadInspiration(onLoaded: Consumer<DiscoverBundle>) {
-        viewModelScope.launch {
-            val bundle = withContext(Dispatchers.IO) {
-                val inspirations = repository.listInspirationMessages()
-                DiscoverBundle(emptyList(), inspirations, buildImageMap(emptyList(), inspirations))
-            }
-            onLoaded.accept(bundle)
-        }
+    fun loadInspiration(onLoaded: Consumer<DiscoverBundle>, onError: Consumer<Throwable>) {
+        launchIo(onError, {
+            val inspirations = repository.listInspirationMessages()
+            DiscoverBundle(emptyList(), inspirations, buildImageMap(emptyList(), inspirations))
+        }) { onLoaded.accept(it) }
     }
 
-    fun saveDiary(content: String, imageUris: List<String>, onDone: Runnable) {
-        viewModelScope.launch {
-            val uris = imageUris.toList()
-            withContext(Dispatchers.IO) { repository.saveDiaryEntryToday("", content, uris) }
-            onDone.run()
-        }
+    fun saveDiary(
+        content: String,
+        imageUris: List<String>,
+        onDone: Runnable,
+        onError: Consumer<Throwable>
+    ) {
+        launchIo(onError, {
+            repository.saveDiaryEntryToday("", content, imageUris.toList())
+        }) { onDone.run() }
     }
 
-    fun saveInspiration(content: String, imageUris: List<String>, onDone: Runnable) {
-        viewModelScope.launch {
-            val uris = imageUris.toList()
-            withContext(Dispatchers.IO) { repository.saveInspirationMessage(content, uris) }
-            onDone.run()
-        }
+    fun saveInspiration(
+        content: String,
+        imageUris: List<String>,
+        onDone: Runnable,
+        onError: Consumer<Throwable>
+    ) {
+        launchIo(onError, {
+            repository.saveInspirationMessage(content, imageUris.toList())
+        }) { onDone.run() }
     }
 
-    fun loadImages(journalId: Long, onLoaded: Consumer<List<JournalImage>>) {
-        viewModelScope.launch {
-            val images = withContext(Dispatchers.IO) { repository.listImages(journalId) }
-            onLoaded.accept(images)
-        }
+    fun loadImages(
+        journalId: Long,
+        onLoaded: Consumer<List<JournalImage>>,
+        onError: Consumer<Throwable>
+    ) {
+        launchIo(onError, { repository.listImages(journalId) }) { onLoaded.accept(it) }
     }
 
     private fun buildImageMap(

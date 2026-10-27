@@ -78,7 +78,9 @@ public class CsvExpenseParserTest {
         CsvExpenseParser.ParseOutcome outcome =
                 CsvExpenseParser.parse(",餐饮,支出,18.5,午饭");
         Assert.assertTrue(outcome.success);
-        Assert.assertNotNull(outcome.row.date);
+        // 空日期回退为导入时刻，只允许测试执行本身的耗时偏差。
+        long skewMs = Math.abs(System.currentTimeMillis() - outcome.row.date.getTime());
+        Assert.assertTrue("空日期应回退为当前时间，实际偏移 " + skewMs + "ms", skewMs < 60_000);
     }
 
     @Test

@@ -1,8 +1,10 @@
 package com.example.recordexpenses;
 
+import android.util.Log;
 import android.view.View;
 import android.widget.ListView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import androidx.core.content.ContextCompat;
 import androidx.fragment.app.FragmentActivity;
@@ -64,7 +66,10 @@ public class ChartsScreenController {
     }
 
     public void refresh() {
-        viewModel.loadChart(currentType, currentPeriod, this::render);
+        viewModel.loadChart(currentType, currentPeriod, this::render, error -> {
+            Log.e("ChartsScreen", "refresh failed", error);
+            Toast.makeText(activity, "图表加载失败，请重试", Toast.LENGTH_SHORT).show();
+        });
     }
 
     private void setupListeners() {

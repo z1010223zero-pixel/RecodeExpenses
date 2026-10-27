@@ -47,3 +47,23 @@
 
 - [x] 输出改动清单、单测/构建结果、未覆盖项（P1 裸线程清单、instrumented 迁移测试未执行）
 - [x] 等待用户确认后再决定是否提交
+
+## T8 代码审查修复（2026-10-28）
+
+- [x] 新增 `ui/ViewModelIo.kt` `launchIo`：ViewModel IO 统一收口，异常转 onError、`CancellationException` 原样上抛
+- [x] 4 个 ViewModel 全部方法走 `launchIo`，写操作与加载补齐 `onError` 回调（此前 `updateExpense`/`deleteExpense`/`loadCategories`/`loadChart`/`DiscoverViewModel` 全部方法无异常处理，IO 异常会崩溃）
+- [x] 调用方接入：`RecordActivity`（分类加载失败 Toast、`SaveResult` 分支改 `instanceof`）、`DetailsScreenController`（编辑/删除/更新失败 Toast）、`ChartsScreenController`（图表加载失败）、`DiscoverFragment`（加载/保存/图片失败 Toast，保存失败恢复发送态）
+- [x] `RecordTransactionUseCase` 去掉三处 `!!`（局部变量联合判空）；时间戳格式化改 `Locale.US`
+- [x] `CsvExpenseParser` 日期格式改 `Locale.US`；空日期回退当前时间的行为补注释
+- [x] 删除金额退格里的 `"-".equals` 死代码（`RecordActivity`/`DetailsScreenController` 两处）
+- [x] 删除 `DetailsViewModel.loadMonth` IO 线程里的 debug 日志
+- [x] `Expense` 全参构造补参数顺序 javadoc
+- [x] `CsvExpenseParserTest.parseEmptyDateDefaultsToNow` 断言增强：锚定回退时刻与当前时间偏差 <60s
+
+## T9 审查遗留（P1 候选）
+
+- [ ] ViewModel 回调绑定发起时的界面实例：旋转/销毁后回调仍触发（现仅 `DiscoverFragment` 有 `isAdded()` 防护）。根治需迁 `StateFlow` + `repeatOnLifecycle`
+- [ ] `DetailsScreenController.refresh` 无请求去重：快速连续切月可能旧响应覆盖新响应
+- [ ] `DiscoverViewModel.buildImageMap` 为逐条 N+1 查询，消息量大时需要批量查询
+- [ ] 明细页"单击账单直接弹快速金额编辑"为新增交互，需产品确认是否保留
+- [ ] `app/schemas/` 的 Room 导出 JSON 尚未入库（依赖编译时再生成），入库后 v6 基线可追溯

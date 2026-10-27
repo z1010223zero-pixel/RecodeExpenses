@@ -266,12 +266,19 @@ public class DetailsScreenController {
 
     private void showEditExpenseDialog(Expense expense) {
         viewModel.loadCategories(expense.getType(),
-                categories -> showExpenseEditor(expense, categories, true));
+                categories -> showExpenseEditor(expense, categories, true),
+                error -> onLoadCategoriesFailed(error));
     }
 
     private void showQuickAmountEditDialog(Expense expense) {
         viewModel.loadCategories(expense.getType(),
-                categories -> showExpenseEditor(expense, categories, false));
+                categories -> showExpenseEditor(expense, categories, false),
+                error -> onLoadCategoriesFailed(error));
+    }
+
+    private void onLoadCategoriesFailed(Throwable error) {
+        Log.e(TAG, "loadCategories failed", error);
+        Toast.makeText(activity, "分类加载失败，请重试", Toast.LENGTH_SHORT).show();
     }
 
     private void showExpenseEditor(Expense expense, List<Category> categories, boolean fullEdit) {
@@ -397,7 +404,7 @@ public class DetailsScreenController {
             return "0";
         }
         String amountText = current.substring(0, current.length() - 1);
-        if ("-".equals(amountText) || amountText.endsWith(".")) {
+        if (amountText.endsWith(".")) {
             amountText = amountText.substring(0, amountText.length() - 1);
         }
         return amountText.isEmpty() ? "0" : amountText;
@@ -483,6 +490,9 @@ public class DetailsScreenController {
         viewModel.updateExpense(updatedExpense, () -> {
             Toast.makeText(activity, "账单已更新", Toast.LENGTH_SHORT).show();
             refresh();
+        }, error -> {
+            Log.e(TAG, "updateExpense failed", error);
+            Toast.makeText(activity, "账单更新失败，请重试", Toast.LENGTH_SHORT).show();
         });
     }
 
@@ -554,6 +564,9 @@ public class DetailsScreenController {
         viewModel.deleteExpense(expense, () -> {
             Toast.makeText(activity, "账单已删除", Toast.LENGTH_SHORT).show();
             refresh();
+        }, error -> {
+            Log.e(TAG, "deleteExpense failed", error);
+            Toast.makeText(activity, "账单删除失败，请重试", Toast.LENGTH_SHORT).show();
         });
     }
 

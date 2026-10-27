@@ -18,17 +18,23 @@ class RecordTransactionUseCase(
 
     fun execute(draft: TransactionDraft, ledgerId: Long): SaveResult {
         val missing = draft.missingFields()
-        if (missing.isNotEmpty()) {
+        val amount = draft.amount
+        val category = draft.category?.trim()
+        val occurredAt = draft.occurredAt
+        if (missing.isNotEmpty()
+            || amount == null || amount <= 0
+            || category.isNullOrBlank() || occurredAt == null
+        ) {
             return SaveResult.Invalid("请补充：" + missing.joinToString("、"))
         }
 
         val timestamp = formatTimestamp(now())
         val expense = Expense(
             ledgerId,
-            draft.category!!.trim(),
-            draft.amount!!,
+            category,
+            amount,
             draft.type.dbValue,
-            draft.occurredAt!!,
+            occurredAt,
             draft.note.trim(),
             "",
             draft.source.wireValue,
@@ -40,8 +46,9 @@ class RecordTransactionUseCase(
         return SaveResult.Success(expense)
     }
 
+    // 存库的机器格式，固定 Locale 避免非拉丁数字 locale 写出解析不回的时间串。
     private fun formatTimestamp(date: Date): String =
-        SimpleDateFormat(TIMESTAMP_PATTERN, Locale.getDefault()).format(date)
+        SimpleDateFormat(TIMESTAMP_PATTERN, Locale.US).format(date)
 
     private companion object {
         const val STATUS_CONFIRMED = "confirmed"

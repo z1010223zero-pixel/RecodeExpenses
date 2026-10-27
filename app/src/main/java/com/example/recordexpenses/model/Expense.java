@@ -32,6 +32,10 @@ public class Expense {
         this(1L, category, amount, type, date, note, "", "manual", "confirmed", null, null);
     }
 
+    /**
+     * 全参构造。位置参数顺序：ledgerId, category, amount, type, date, note,
+     * accountName, source, status, createdAt, updatedAt。
+     */
     public Expense(long ledgerId, String category, double amount, int type, Date date, String note,
                    String accountName, String source, String status, String createdAt, String updatedAt) {
         this.ledgerId = ledgerId;

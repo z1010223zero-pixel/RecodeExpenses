@@ -126,6 +126,7 @@ public final class CsvExpenseParser {
     private static Date parseDate(String raw) throws ParseException {
         String value = cleanCell(raw);
         if (value.isEmpty()) {
+            // 空日期沿用导入的历史行为：以导入时刻作为记账时间，避免整行失败。
             return new Date();
         }
         ParseException lastException = null;
@@ -143,12 +144,13 @@ public final class CsvExpenseParser {
         return null;
     }
 
+    // 日期是机器格式，固定 Locale 避免非拉丁数字 locale 解析失败。
     private static List<SimpleDateFormat> getSupportedDateFormats() {
         List<SimpleDateFormat> formats = new ArrayList<>();
-        formats.add(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()));
-        formats.add(new SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()));
-        formats.add(new SimpleDateFormat("yyyy年M月d日 HH:mm:ss", Locale.getDefault()));
-        formats.add(new SimpleDateFormat("yyyy年M月d日", Locale.getDefault()));
+        formats.add(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US));
+        formats.add(new SimpleDateFormat("yyyy-MM-dd", Locale.US));
+        formats.add(new SimpleDateFormat("yyyy年M月d日 HH:mm:ss", Locale.US));
+        formats.add(new SimpleDateFormat("yyyy年M月d日", Locale.US));
         return formats;
     }
 

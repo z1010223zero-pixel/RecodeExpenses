@@ -106,6 +106,9 @@ public class RecordActivity extends AppCompatActivity implements CategoryAdapter
             categories = loadedCategories;
             adapter = new CategoryAdapter(this, categories, this);
             gvCategories.setAdapter(adapter);
+        }, error -> {
+            Log.e(TAG, "loadCategories failed", error);
+            Toast.makeText(this, "分类加载失败，请重试", Toast.LENGTH_SHORT).show();
         });
     }
 
@@ -170,7 +173,7 @@ public class RecordActivity extends AppCompatActivity implements CategoryAdapter
             amountText = "0";
         } else {
             amountText = amountText.substring(0, amountText.length() - 1);
-            if ("-".equals(amountText) || amountText.endsWith(".")) {
+            if (amountText.endsWith(".")) {
                 amountText = amountText.substring(0, amountText.length() - 1);
             }
             if (amountText.isEmpty()) {
@@ -273,8 +276,10 @@ public class RecordActivity extends AppCompatActivity implements CategoryAdapter
                         finish();
                         return;
                     }
-                    String message = ((SaveResult.Invalid) result).getMessage();
-                    Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
+                    if (result instanceof SaveResult.Invalid) {
+                        String message = ((SaveResult.Invalid) result).getMessage();
+                        Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
+                    }
                 },
                 error -> {
                     Log.e(TAG, "saveExpense failed", error);

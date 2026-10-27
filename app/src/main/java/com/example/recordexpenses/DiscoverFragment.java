@@ -4,6 +4,7 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
 import android.text.TextUtils;
+import android.util.Log;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -39,6 +40,8 @@ import java.util.Map;
 import java.util.TreeMap;
 
 public class DiscoverFragment extends Fragment {
+
+    private static final String TAG = "DiscoverFragment";
 
     private enum DiscoverTab {
         ALL,
@@ -197,7 +200,7 @@ public class DiscoverFragment extends Fragment {
             renderDayStrip();
             updateHeaderSubtitle();
             updateComposerUi();
-        });
+        }, error -> onLoadFailed(error));
     }
 
     private void loadDiaryJournals() {
@@ -224,7 +227,7 @@ public class DiscoverFragment extends Fragment {
             renderDayStrip();
             updateHeaderSubtitle();
             updateComposerUi();
-        });
+        }, error -> onLoadFailed(error));
     }
 
     private void loadInspirationMessages() {
@@ -241,7 +244,14 @@ public class DiscoverFragment extends Fragment {
             updateHeaderSubtitle();
             updateComposerUi();
             scrollListToBottom();
-        });
+        }, error -> onLoadFailed(error));
+    }
+
+    private void onLoadFailed(Throwable error) {
+        Log.e(TAG, "loadDiscover failed", error);
+        if (isAdded()) {
+            Toast.makeText(requireContext(), "加载失败，请重试", Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void refreshJournalList() {
@@ -355,7 +365,7 @@ public class DiscoverFragment extends Fragment {
                 return;
             }
             finishSendAndReload(false);
-        });
+        }, error -> onJournalSaveFailed(error, "saveDiary"));
     }
 
     private void saveInspiration(String content) {
@@ -371,7 +381,15 @@ public class DiscoverFragment extends Fragment {
                 return;
             }
             finishSendAndReload(true);
-        });
+        }, error -> onJournalSaveFailed(error, "saveInspiration"));
+    }
+
+    private void onJournalSaveFailed(Throwable error, String action) {
+        Log.e(TAG, action + " failed", error);
+        if (isAdded()) {
+            setSendingState(false);
+            Toast.makeText(requireContext(), "保存失败，请重试", Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void finishSendAndReload(boolean scrollBottom) {
@@ -434,6 +452,11 @@ public class DiscoverFragment extends Fragment {
                 gvImages.setVisibility(View.GONE);
             }
             tvContent.setText(details);
+        }, error -> {
+            Log.e(TAG, "loadImages failed", error);
+            if (isAdded()) {
+                Toast.makeText(requireContext(), "图片加载失败", Toast.LENGTH_SHORT).show();
+            }
         });
     }
 
