@@ -1,15 +1,23 @@
 package com.example.recordexpenses;
 
+import android.net.Uri;
 import android.os.Bundle;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.lifecycle.ViewModelProvider;
+
+import com.example.recordexpenses.ui.AccountViewModel;
 
 public class AccountSettingsActivity extends AppCompatActivity {
 
     private ProfileStore profileStore;
+    private AccountViewModel viewModel;
+    private ActivityResultLauncher<String> exportProfileLauncher;
     private TextView tvAccountIdValue;
     private TextView tvNicknameValue;
     private TextView tvGenderValue;
@@ -22,6 +30,11 @@ public class AccountSettingsActivity extends AppCompatActivity {
         setContentView(R.layout.activity_account_settings);
 
         profileStore = new ProfileStore(this);
+        AppContainer container = ((RecordExpensesApp) getApplication()).getContainer();
+        viewModel = new ViewModelProvider(this, container.getViewModelFactory())
+                .get(AccountViewModel.class);
+        exportProfileLauncher = registerForActivityResult(
+                new ActivityResultContracts.CreateDocument("application/json"), this::handleExportProfile);
         initViews();
         bindActions();
     }
@@ -49,10 +62,34 @@ public class AccountSettingsActivity extends AppCompatActivity {
                 showEditDialog(R.string.phone, tvPhoneValue.getText().toString(), profileStore::updatePhone));
         findViewById(R.id.row_wechat).setOnClickListener(v ->
                 showEditDialog(R.string.wechat, tvWechatValue.getText().toString(), profileStore::updateWechat));
-        findViewById(R.id.row_export_profile).setOnClickListener(v ->
-                Toast.makeText(this, R.string.placeholder_action, Toast.LENGTH_SHORT).show());
-        findViewById(R.id.btn_logout).setOnClickListener(v ->
-                Toast.makeText(this, R.string.placeholder_action, Toast.LENGTH_SHORT).show());
+        findViewById(R.id.row_export_profile).setOnClickListener(v -> {
+            String filename = "profile-" + profileStore.getProfile().accountId + ".json";
+            exportProfileLauncher.launch(filename);
+        });
+        findViewById(R.id.btn_logout).setOnClickListener(v -> confirmLogout());
+    }
+
+    private void handleExportProfile(Uri uri) {
+        if (uri == null) {
+            return;
+        }
+        viewModel.exportProfile(uri,
+                () -> Toast.makeText(this, R.string.export_success, Toast.LENGTH_SHORT).show(),
+                error -> Toast.makeText(this,
+                        getString(R.string.export_failed) + ": " + error.getMessage(),
+                        Toast.LENGTH_LONG).show());
+    }
+
+    private void confirmLogout() {
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.logout)
+                .setMessage(R.string.logout_confirm_message)
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.logout, (dialog, which) -> viewModel.logout(() -> {
+                    bindProfile();
+                    Toast.makeText(this, R.string.logout_done, Toast.LENGTH_SHORT).show();
+                }, error -> Toast.makeText(this, "操作失败，请重试", Toast.LENGTH_SHORT).show()))
+                .show();
     }
 
     private void bindProfile() {

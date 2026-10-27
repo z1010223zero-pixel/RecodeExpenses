@@ -104,6 +104,16 @@ public class ProfileStore {
         preferences.edit().putBoolean("flag_" + key, true).apply();
     }
 
+    /** 退出登录时重置个人资料字段；账号 ID 与账单/账本数据保留。 */
+    public void resetProfile() {
+        preferences.edit()
+                .putString(KEY_NICKNAME, context.getString(R.string.default_nickname))
+                .putString(KEY_GENDER, context.getString(R.string.not_set))
+                .putString(KEY_PHONE, context.getString(R.string.not_set))
+                .putString(KEY_WECHAT, context.getString(R.string.not_set))
+                .apply();
+    }
+
     private void ensureDefaults() {
         if (!preferences.contains(KEY_ACCOUNT_ID)) {
             preferences.edit()
