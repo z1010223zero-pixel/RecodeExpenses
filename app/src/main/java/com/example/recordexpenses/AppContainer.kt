@@ -28,5 +28,7 @@ class AppContainer(context: Context) {
 
     val dataTransferManager: DataTransferManager by lazy { DataTransferManager(appContext) }
 
+    val reminderRepository: ReminderRepository by lazy { ReminderRepository(appContext) }
+
     val viewModelFactory: ViewModelProvider.Factory by lazy { AppViewModelFactory(this) }
 }

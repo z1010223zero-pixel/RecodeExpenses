@@ -35,6 +35,9 @@ class AppViewModelFactory(private val container: AppContainer) : ViewModelProvid
             modelClass.isAssignableFrom(CategoryManagementViewModel::class.java) ->
                 CategoryManagementViewModel(container.expenseRepository)
 
+            modelClass.isAssignableFrom(CycleReminderViewModel::class.java) ->
+                CycleReminderViewModel(container.reminderRepository)
+
             else -> throw IllegalArgumentException("Unknown ViewModel class: " + modelClass.name)
         }
         @Suppress("UNCHECKED_CAST")

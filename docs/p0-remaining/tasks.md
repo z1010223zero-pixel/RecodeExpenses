@@ -93,8 +93,8 @@
 - [x] 设置页：开关接调度 + 新增「提醒时间」行（TimePicker，存 ProfileStore）
 
 ### P2-2 周期提醒（PRD §5.7.2，reminders 表/DAO 已备未用）
-- [ ] ReminderDao 补全（listAll/update/delete/toggle）；ReminderRepository + AppContainer 注册
-- [ ] 周期提醒管理页（列表/新增/删除/启停：名称 + 每月几号或每 N 天 + 备注），每日 Worker 扫描到期项通知
+- [x] ReminderDao 补全（listAll/update/delete/toggle）；ReminderRepository + AppContainer 注册
+- [x] 周期提醒管理页（列表/新增/删除/启停：名称 + 每月几号或每 N 天 + 备注），每日 Worker 扫描到期项通知
 
 ### P2-3 异常消费提醒（PRD §5.4）
 - [ ] AnomalyPolicy 纯函数（当日类目消费 > 近 30 天日均 × 1.8）+ JVM 单测

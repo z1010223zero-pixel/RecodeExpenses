@@ -102,6 +102,8 @@ public class SettingsActivity extends AppCompatActivity {
                 startActivity(new Intent(this, CategoryManagementActivity.class)));
         findViewById(R.id.row_ledger_manage).setOnClickListener(v ->
                 startActivity(new Intent(this, LedgerManagementActivity.class)));
+        findViewById(R.id.row_cycle_reminders).setOnClickListener(v ->
+                startActivity(new Intent(this, CycleReminderActivity.class)));
         findViewById(R.id.row_about_app).setOnClickListener(v ->
                 showAboutDialog());
     }
