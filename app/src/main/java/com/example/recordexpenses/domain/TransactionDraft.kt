@@ -1,0 +1,59 @@
+package com.example.recordexpenses.domain
+
+import java.util.Date
+
+enum class DraftSource(val wireValue: String) {
+    MANUAL("manual"),
+    AI_TEXT("ai_text"),
+    VOICE("voice")
+}
+
+enum class TransactionType(val dbValue: Int) {
+    EXPENSE(0),
+    INCOME(1);
+
+    companion object {
+        @JvmStatic
+        fun fromDbValue(value: Int): TransactionType = if (value == 1) INCOME else EXPENSE
+    }
+}
+
+/**
+ * 所有记账入口（手动 / AI / 语音）的统一草稿。
+ * 解析阶段允许字段为空，写入前由 RecordTransactionUseCase 统一校验。
+ */
+data class TransactionDraft(
+    val source: DraftSource,
+    val type: TransactionType,
+    val amount: Double? = null,
+    val category: String? = null,
+    val occurredAt: Date? = null,
+    val note: String = "",
+    val rawInput: String = "",
+    val confidence: Double? = null
+) {
+
+    fun missingFields(): List<String> = buildList {
+        if (amount == null || amount <= 0) add("金额")
+        if (category.isNullOrBlank()) add("分类")
+        if (occurredAt == null) add("时间")
+    }
+
+    companion object {
+        @JvmStatic
+        fun manual(
+            type: Int,
+            amount: Double,
+            category: String,
+            occurredAt: Date,
+            note: String?
+        ): TransactionDraft = TransactionDraft(
+            source = DraftSource.MANUAL,
+            type = TransactionType.fromDbValue(type),
+            amount = amount,
+            category = category,
+            occurredAt = occurredAt,
+            note = note.orEmpty()
+        )
+    }
+}

@@ -22,15 +22,15 @@ import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AlertDialog;
 import androidx.core.content.ContextCompat;
 import androidx.fragment.app.Fragment;
+import androidx.lifecycle.ViewModelProvider;
 
 import com.example.recordexpenses.model.Journal;
 import com.example.recordexpenses.model.JournalImage;
+import com.example.recordexpenses.ui.DiscoverViewModel;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Calendar;
-import java.util.Collections;
-import java.util.Comparator;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
@@ -46,7 +46,7 @@ public class DiscoverFragment extends Fragment {
         DIARY
     }
 
-    private JournalRepository journalRepository;
+    private DiscoverViewModel viewModel;
     private final List<Journal> diaryJournals = new ArrayList<>();
     private final List<Journal> inspirationMessages = new ArrayList<>();
     private final List<Journal> displayedJournals = new ArrayList<>();
@@ -81,7 +81,9 @@ public class DiscoverFragment extends Fragment {
     @Override
     public View onCreateView(LayoutInflater inflater, ViewGroup container, Bundle savedInstanceState) {
         View view = inflater.inflate(R.layout.fragment_discover, container, false);
-        journalRepository = new JournalRepository(requireContext());
+        AppContainer appContainer = ((RecordExpensesApp) requireActivity().getApplication()).getContainer();
+        viewModel = new ViewModelProvider(this, appContainer.getViewModelFactory())
+                .get(DiscoverViewModel.class);
 
         listView = view.findViewById(R.id.lv_journals);
         tvMonthTitle = view.findViewById(R.id.tv_month_title);
@@ -175,30 +177,27 @@ public class DiscoverFragment extends Fragment {
         int monthZero = month.get(Calendar.MONTH);
         String title = new SimpleDateFormat("yyyy/MM", Locale.getDefault()).format(month.getTime());
 
-        new Thread(() -> {
-            List<Journal> diaryLoaded = journalRepository.listMonth(year, monthZero, Journal.KIND_DIARY);
-            List<Journal> inspirationLoaded = journalRepository.listInspirationMessages();
-            Map<Long, List<JournalImage>> imageMap = buildImageMap(diaryLoaded, inspirationLoaded);
-            List<DayStripItem> stripItems = buildDayStripItems(diaryLoaded, imageMap);
-            requireActivity().runOnUiThread(() -> {
-                tvMonthTitle.setText(title);
-                diaryJournals.clear();
-                diaryJournals.addAll(diaryLoaded);
-                inspirationMessages.clear();
-                inspirationMessages.addAll(inspirationLoaded);
-                journalImagesById.clear();
-                journalImagesById.putAll(imageMap);
-                dayStripItems.clear();
-                dayStripItems.addAll(stripItems);
-                if (!containsSelectedDay(dayStripItems, selectedDayFilter)) {
-                    selectedDayFilter = null;
-                }
-                refreshJournalList();
-                renderDayStrip();
-                updateHeaderSubtitle();
-                updateComposerUi();
-            });
-        }).start();
+        viewModel.loadMonth(year, monthZero, true, bundle -> {
+            if (!isAdded()) {
+                return;
+            }
+            tvMonthTitle.setText(title);
+            diaryJournals.clear();
+            diaryJournals.addAll(bundle.getDiary());
+            inspirationMessages.clear();
+            inspirationMessages.addAll(bundle.getInspirations());
+            journalImagesById.clear();
+            journalImagesById.putAll(bundle.getImages());
+            dayStripItems.clear();
+            dayStripItems.addAll(buildDayStripItems(bundle.getDiary(), bundle.getImages()));
+            if (!containsSelectedDay(dayStripItems, selectedDayFilter)) {
+                selectedDayFilter = null;
+            }
+            refreshJournalList();
+            renderDayStrip();
+            updateHeaderSubtitle();
+            updateComposerUi();
+        });
     }
 
     private void loadDiaryJournals() {
@@ -207,56 +206,42 @@ public class DiscoverFragment extends Fragment {
         int monthZero = month.get(Calendar.MONTH);
         String title = new SimpleDateFormat("yyyy/MM", Locale.getDefault()).format(month.getTime());
 
-        new Thread(() -> {
-            List<Journal> loaded = journalRepository.listMonth(year, monthZero, Journal.KIND_DIARY);
-            Map<Long, List<JournalImage>> imageMap = buildImageMap(loaded, Collections.emptyList());
-            List<DayStripItem> stripItems = buildDayStripItems(loaded, imageMap);
-            requireActivity().runOnUiThread(() -> {
-                tvMonthTitle.setText(title);
-                diaryJournals.clear();
-                diaryJournals.addAll(loaded);
-                journalImagesById.clear();
-                journalImagesById.putAll(imageMap);
-                dayStripItems.clear();
-                dayStripItems.addAll(stripItems);
-                if (!containsSelectedDay(dayStripItems, selectedDayFilter)) {
-                    selectedDayFilter = null;
-                }
-                refreshJournalList();
-                renderDayStrip();
-                updateHeaderSubtitle();
-                updateComposerUi();
-            });
-        }).start();
+        viewModel.loadMonth(year, monthZero, false, bundle -> {
+            if (!isAdded()) {
+                return;
+            }
+            tvMonthTitle.setText(title);
+            diaryJournals.clear();
+            diaryJournals.addAll(bundle.getDiary());
+            journalImagesById.clear();
+            journalImagesById.putAll(bundle.getImages());
+            dayStripItems.clear();
+            dayStripItems.addAll(buildDayStripItems(bundle.getDiary(), bundle.getImages()));
+            if (!containsSelectedDay(dayStripItems, selectedDayFilter)) {
+                selectedDayFilter = null;
+            }
+            refreshJournalList();
+            renderDayStrip();
+            updateHeaderSubtitle();
+            updateComposerUi();
+        });
     }
 
     private void loadInspirationMessages() {
-        new Thread(() -> {
-            List<Journal> loaded = journalRepository.listInspirationMessages();
-            Map<Long, List<JournalImage>> imageMap = buildImageMap(Collections.emptyList(), loaded);
-            requireActivity().runOnUiThread(() -> {
-                inspirationMessages.clear();
-                inspirationMessages.addAll(loaded);
-                journalImagesById.clear();
-                journalImagesById.putAll(imageMap);
-                refreshJournalList();
-                renderDayStrip();
-                updateHeaderSubtitle();
-                updateComposerUi();
-                scrollListToBottom();
-            });
-        }).start();
-    }
-
-    private Map<Long, List<JournalImage>> buildImageMap(List<Journal> first, List<Journal> second) {
-        Map<Long, List<JournalImage>> imageMap = new HashMap<>();
-        for (Journal journal : first) {
-            imageMap.put(journal.getId(), journalRepository.listImages(journal.getId()));
-        }
-        for (Journal journal : second) {
-            imageMap.put(journal.getId(), journalRepository.listImages(journal.getId()));
-        }
-        return imageMap;
+        viewModel.loadInspiration(bundle -> {
+            if (!isAdded()) {
+                return;
+            }
+            inspirationMessages.clear();
+            inspirationMessages.addAll(bundle.getInspirations());
+            journalImagesById.clear();
+            journalImagesById.putAll(bundle.getImages());
+            refreshJournalList();
+            renderDayStrip();
+            updateHeaderSubtitle();
+            updateComposerUi();
+            scrollListToBottom();
+        });
     }
 
     private void refreshJournalList() {
@@ -365,12 +350,12 @@ public class DiscoverFragment extends Fragment {
 
         setSendingState(true);
 
-        new Thread(() -> {
-            journalRepository.saveDiaryEntryToday("", content, selectedImageUris);
-            requireActivity().runOnUiThread(() -> {
-                finishSendAndReload(false);
-            });
-        }).start();
+        viewModel.saveDiary(content, selectedImageUris, () -> {
+            if (!isAdded()) {
+                return;
+            }
+            finishSendAndReload(false);
+        });
     }
 
     private void saveInspiration(String content) {
@@ -381,10 +366,12 @@ public class DiscoverFragment extends Fragment {
 
         setSendingState(true);
 
-        new Thread(() -> {
-            journalRepository.saveInspirationMessage(content, selectedImageUris);
-            requireActivity().runOnUiThread(() -> finishSendAndReload(true));
-        }).start();
+        viewModel.saveInspiration(content, selectedImageUris, () -> {
+            if (!isAdded()) {
+                return;
+            }
+            finishSendAndReload(true);
+        });
     }
 
     private void finishSendAndReload(boolean scrollBottom) {
@@ -433,27 +420,21 @@ public class DiscoverFragment extends Fragment {
                 .setPositiveButton(R.string.confirm, null)
                 .show();
 
-        new Thread(() -> {
-            List<JournalImage> images = journalRepository.listImages(journal.getId());
+        viewModel.loadImages(journal.getId(), images -> {
             if (!isAdded()) {
                 return;
             }
-            requireActivity().runOnUiThread(() -> {
-                if (!isAdded()) {
-                    return;
-                }
-                StringBuilder details = new StringBuilder(baseDetails);
-                if (!images.isEmpty()) {
-                    details.append("\n\n").append(getString(R.string.journal_image_count, images.size()));
-                    gvImages.setAdapter(new ThumbAdapter(images));
-                    gvImages.setVisibility(View.VISIBLE);
-                } else {
-                    gvImages.setAdapter(null);
-                    gvImages.setVisibility(View.GONE);
-                }
-                tvContent.setText(details);
-            });
-        }).start();
+            StringBuilder details = new StringBuilder(baseDetails);
+            if (!images.isEmpty()) {
+                details.append("\n\n").append(getString(R.string.journal_image_count, images.size()));
+                gvImages.setAdapter(new ThumbAdapter(images));
+                gvImages.setVisibility(View.VISIBLE);
+            } else {
+                gvImages.setAdapter(null);
+                gvImages.setVisibility(View.GONE);
+            }
+            tvContent.setText(details);
+        });
     }
 
     private void switchTab(DiscoverTab tab) {

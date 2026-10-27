@@ -136,6 +136,23 @@ public class DatabaseProvider {
         }
     };
 
+    static final String[] MIGRATION_5_6_STATEMENTS = {
+            "CREATE INDEX IF NOT EXISTS index_expenses_ledgerId_date ON expenses(ledgerId, date)",
+            "CREATE INDEX IF NOT EXISTS index_expenses_ledgerId_type_date ON expenses(ledgerId, type, date)",
+            "CREATE INDEX IF NOT EXISTS index_journals_journalDate_kind ON journals(journalDate, kind)",
+            "CREATE INDEX IF NOT EXISTS index_journals_kind_updatedAt ON journals(kind, updatedAt)",
+            "CREATE INDEX IF NOT EXISTS index_journal_images_journalId ON journal_images(journalId)"
+    };
+
+    private static final Migration MIGRATION_5_6 = new Migration(5, 6) {
+        @Override
+        public void migrate(SupportSQLiteDatabase db) {
+            for (String statement : MIGRATION_5_6_STATEMENTS) {
+                db.execSQL(statement);
+            }
+        }
+    };
+
 
     public static Migration migration1To2() {
         return MIGRATION_1_2;
@@ -153,11 +170,19 @@ public class DatabaseProvider {
         return MIGRATION_4_5;
     }
 
+    public static Migration migration5To6() {
+        return MIGRATION_5_6;
+    }
+
+    public static String[] migration5To6Statements() {
+        return MIGRATION_5_6_STATEMENTS.clone();
+    }
+
     public static synchronized AppDatabase getDatabase(Context context) {
         if (database == null) {
             database = Room.databaseBuilder(context.getApplicationContext(),
                             AppDatabase.class, "expenses_database")
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .build();
             seedDefaultsIfNeeded(database);
         }
