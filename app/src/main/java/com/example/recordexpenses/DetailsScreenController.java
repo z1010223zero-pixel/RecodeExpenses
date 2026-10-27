@@ -1,18 +1,19 @@
 package com.example.recordexpenses;
 
+import android.app.DatePickerDialog;
+import android.app.TimePickerDialog;
 import android.content.Intent;
-import android.text.InputType;
 import android.util.Log;
+import android.view.LayoutInflater;
 import android.view.MotionEvent;
 import android.view.ViewConfiguration;
 import android.view.View;
 import android.widget.AbsListView;
-import android.widget.ArrayAdapter;
 import android.widget.EditText;
+import android.widget.GridView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
-import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -20,6 +21,7 @@ import androidx.appcompat.app.AlertDialog;
 import androidx.fragment.app.FragmentActivity;
 import androidx.lifecycle.ViewModelProvider;
 
+import com.example.recordexpenses.adapter.CategoryAdapter;
 import com.example.recordexpenses.adapter.ExpenseAdapter;
 import com.example.recordexpenses.model.Category;
 import com.example.recordexpenses.model.Expense;
@@ -28,6 +30,7 @@ import com.example.recordexpenses.ui.DetailsViewModel;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Calendar;
+import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 
@@ -153,6 +156,13 @@ public class DetailsScreenController {
             showExpenseActions(expense);
             return true;
         });
+        lvExpenses.setOnItemClickListener((parent, view, position, id) -> {
+            Expense expense = adapter.getExpenseAt(position);
+            if (expense == null) {
+                return;
+            }
+            showQuickAmountEditDialog(expense);
+        });
 
         LinearLayout actionBill = rootView.findViewById(R.id.action_bill);
         LinearLayout actionChart = rootView.findViewById(R.id.action_chart);
@@ -256,77 +266,250 @@ public class DetailsScreenController {
 
     private void showEditExpenseDialog(Expense expense) {
         viewModel.loadCategories(expense.getType(),
-                categories -> showEditDialogOnUi(expense, categories));
+                categories -> showExpenseEditor(expense, categories, true));
     }
 
-    private void showEditDialogOnUi(Expense expense, List<Category> categories) {
+    private void showQuickAmountEditDialog(Expense expense) {
+        viewModel.loadCategories(expense.getType(),
+                categories -> showExpenseEditor(expense, categories, false));
+    }
+
+    private void showExpenseEditor(Expense expense, List<Category> categories, boolean fullEdit) {
         if (categories.isEmpty()) {
             Toast.makeText(activity, "当前类型没有可用分类", Toast.LENGTH_SHORT).show();
             return;
         }
 
-        LinearLayout layout = new LinearLayout(activity);
-        layout.setOrientation(LinearLayout.VERTICAL);
-        int padding = dpToPx(20);
-        layout.setPadding(padding, padding, padding, padding);
+        View contentView = LayoutInflater.from(activity).inflate(R.layout.dialog_expense_editor, null, false);
+        AlertDialog dialog = new AlertDialog.Builder(activity)
+                .setView(contentView)
+                .create();
 
-        Spinner spinner = new Spinner(activity);
-        List<String> categoryNames = new ArrayList<>();
-        int selectedIndex = 0;
-        for (int i = 0; i < categories.size(); i++) {
-            categoryNames.add(categories.get(i).getName());
-            if (categories.get(i).getName().equals(expense.getCategory())) {
-                selectedIndex = i;
+        EditorState state = new EditorState(expense);
+        TextView tvCancel = contentView.findViewById(R.id.tv_editor_cancel);
+        TextView tvCategory = contentView.findViewById(R.id.tv_editor_category);
+        TextView tvAmount = contentView.findViewById(R.id.tv_editor_amount);
+        TextView tvTime = contentView.findViewById(R.id.tv_editor_time);
+        TextView tvNote = contentView.findViewById(R.id.tv_editor_note);
+        View metaLayout = contentView.findViewById(R.id.layout_editor_meta);
+        GridView gvCategories = contentView.findViewById(R.id.gv_editor_categories);
+
+        final CategoryAdapter[] categoryAdapterHolder = new CategoryAdapter[1];
+        CategoryAdapter categoryAdapter = new CategoryAdapter(activity, categories, category -> {
+            state.categoryName = category.getName();
+            tvCategory.setText(state.categoryName);
+            tvCategory.setContentDescription(state.categoryName);
+            categoryAdapterHolder[0].setSelectedCategoryName(state.categoryName);
+        });
+        categoryAdapterHolder[0] = categoryAdapter;
+        categoryAdapter.setSelectedCategoryName(state.categoryName);
+        gvCategories.setAdapter(categoryAdapter);
+        gvCategories.setVisibility(fullEdit ? View.VISIBLE : View.GONE);
+        metaLayout.setVisibility(fullEdit ? View.VISIBLE : View.GONE);
+        tvCategory.setText(fullEdit ? state.categoryName : "修改金额");
+
+        bindEditorKeypad(contentView, state, tvAmount);
+        updateEditorMeta(state, tvTime, tvNote);
+
+        if (fullEdit) {
+            tvTime.setOnClickListener(v -> pickExpenseDateTime(state, tvTime));
+            tvNote.setOnClickListener(v -> editExpenseNote(state, tvNote));
+        }
+
+        tvCancel.setOnClickListener(v -> dialog.dismiss());
+        contentView.findViewById(R.id.key_done).setOnClickListener(v -> {
+            Double amount = parseAmount(state.amountText);
+            if (amount == null) {
+                Toast.makeText(activity, "金额格式不正确", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            if (amount <= 0D) {
+                Toast.makeText(activity, "金额必须大于 0", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            dialog.dismiss();
+            saveEditedExpense(expense, state.categoryName, amount, state.date, state.note);
+        });
+
+        dialog.show();
+    }
+
+    private void bindEditorKeypad(View rootView, EditorState state, TextView tvAmount) {
+        updateEditorAmountDisplay(state, tvAmount);
+        bindEditorAppendKey(rootView, R.id.key_0, "0", state, tvAmount);
+        bindEditorAppendKey(rootView, R.id.key_1, "1", state, tvAmount);
+        bindEditorAppendKey(rootView, R.id.key_2, "2", state, tvAmount);
+        bindEditorAppendKey(rootView, R.id.key_3, "3", state, tvAmount);
+        bindEditorAppendKey(rootView, R.id.key_4, "4", state, tvAmount);
+        bindEditorAppendKey(rootView, R.id.key_5, "5", state, tvAmount);
+        bindEditorAppendKey(rootView, R.id.key_6, "6", state, tvAmount);
+        bindEditorAppendKey(rootView, R.id.key_7, "7", state, tvAmount);
+        bindEditorAppendKey(rootView, R.id.key_8, "8", state, tvAmount);
+        bindEditorAppendKey(rootView, R.id.key_9, "9", state, tvAmount);
+        bindEditorAppendKey(rootView, R.id.key_00, "00", state, tvAmount);
+        bindEditorAppendKey(rootView, R.id.key_dot, ".", state, tvAmount);
+        rootView.findViewById(R.id.key_clear).setOnClickListener(v -> {
+            state.amountText = "0";
+            updateEditorAmountDisplay(state, tvAmount);
+        });
+        rootView.findViewById(R.id.key_delete).setOnClickListener(v -> {
+            state.amountText = deleteAmountCharacter(state.amountText);
+            updateEditorAmountDisplay(state, tvAmount);
+        });
+    }
+
+    private void bindEditorAppendKey(View rootView, int viewId, String value, EditorState state, TextView tvAmount) {
+        rootView.findViewById(viewId).setOnClickListener(v -> {
+            state.amountText = appendAmountValue(state.amountText, value);
+            updateEditorAmountDisplay(state, tvAmount);
+        });
+    }
+
+    private void updateEditorAmountDisplay(EditorState state, TextView tvAmount) {
+        tvAmount.setText(formatAmountTextForDisplay(state.amountText));
+    }
+
+    private String appendAmountValue(String current, String value) {
+        String amountText = current;
+        if (".".equals(value)) {
+            if (amountText.contains(".")) {
+                return amountText;
+            }
+            amountText += ".";
+            return amountText;
+        }
+
+        if ("0".equals(amountText)) {
+            amountText = "00".equals(value) ? "0" : value;
+        } else {
+            amountText += value;
+        }
+
+        int dotIndex = amountText.indexOf('.');
+        if (dotIndex >= 0 && amountText.length() - dotIndex > 3) {
+            amountText = amountText.substring(0, dotIndex + 3);
+        }
+        return amountText;
+    }
+
+    private String deleteAmountCharacter(String current) {
+        if (current.length() <= 1) {
+            return "0";
+        }
+        String amountText = current.substring(0, current.length() - 1);
+        if ("-".equals(amountText) || amountText.endsWith(".")) {
+            amountText = amountText.substring(0, amountText.length() - 1);
+        }
+        return amountText.isEmpty() ? "0" : amountText;
+    }
+
+    private String formatAmountTextForDisplay(String amountText) {
+        String displayValue = amountText;
+        if (displayValue.endsWith(".")) {
+            displayValue += "00";
+        } else if (!displayValue.contains(".")) {
+            displayValue += ".00";
+        } else {
+            int decimals = displayValue.length() - displayValue.indexOf('.') - 1;
+            if (decimals == 0) {
+                displayValue += "00";
+            } else if (decimals == 1) {
+                displayValue += "0";
             }
         }
-        ArrayAdapter<String> spinnerAdapter = new ArrayAdapter<>(activity, android.R.layout.simple_spinner_item, categoryNames);
-        spinnerAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        spinner.setAdapter(spinnerAdapter);
-        spinner.setSelection(selectedIndex);
+        return displayValue;
+    }
 
-        EditText amountInput = new EditText(activity);
-        amountInput.setHint("金额");
-        amountInput.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
-        amountInput.setText(String.format(Locale.getDefault(), "%.2f", expense.getAmount()));
-        amountInput.setSelection(amountInput.getText().length());
+    private Double parseAmount(String amountText) {
+        try {
+            return Double.parseDouble(formatAmountTextForDisplay(amountText));
+        } catch (NumberFormatException exception) {
+            return null;
+        }
+    }
 
-        layout.addView(spinner);
-        layout.addView(amountInput);
+    private void updateEditorMeta(EditorState state, TextView tvTime, TextView tvNote) {
+        SimpleDateFormat dateTimeFormat = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault());
+        tvTime.setText(dateTimeFormat.format(state.date));
+        String noteText = state.note == null || state.note.trim().isEmpty()
+                ? activity.getString(R.string.add_note_hint)
+                : "备注：" + state.note.trim();
+        tvNote.setText(noteText);
+    }
+
+    private void editExpenseNote(EditorState state, TextView tvNote) {
+        EditText editText = new EditText(activity);
+        editText.setHint(R.string.note_hint);
+        editText.setText(state.note);
+        editText.setSelection(editText.getText().length());
 
         new AlertDialog.Builder(activity)
-                .setTitle("编辑账单")
-                .setView(layout)
+                .setTitle(R.string.note_title)
+                .setView(editText)
                 .setNegativeButton(R.string.cancel, null)
                 .setPositiveButton(R.string.confirm, (dialog, which) -> {
-                    String amountText = amountInput.getText().toString().trim();
-                    if (amountText.isEmpty()) {
-                        Toast.makeText(activity, "金额不能为空", Toast.LENGTH_SHORT).show();
-                        return;
-                    }
-                    double amount;
-                    try {
-                        amount = Double.parseDouble(amountText);
-                    } catch (NumberFormatException exception) {
-                        Toast.makeText(activity, "金额格式不正确", Toast.LENGTH_SHORT).show();
-                        return;
-                    }
-                    if (amount <= 0) {
-                        Toast.makeText(activity, "金额必须大于 0", Toast.LENGTH_SHORT).show();
-                        return;
-                    }
-                    saveEditedExpense(expense, categoryNames.get(spinner.getSelectedItemPosition()), amount);
+                    state.note = editText.getText().toString().trim();
+                    updateEditorMeta(state, (TextView) tvNote.getRootView().findViewById(R.id.tv_editor_time), tvNote);
                 })
                 .show();
     }
 
-    private void saveEditedExpense(Expense expense, String categoryName, double amount) {
+    private void pickExpenseDateTime(EditorState state, TextView tvTime) {
+        Calendar calendar = Calendar.getInstance();
+        calendar.setTime(state.date);
+        new DatePickerDialog(activity, (view, year, month, dayOfMonth) -> {
+            Calendar picked = Calendar.getInstance();
+            picked.setTime(state.date);
+            new TimePickerDialog(activity, (timeView, hourOfDay, minute) -> {
+                picked.set(Calendar.YEAR, year);
+                picked.set(Calendar.MONTH, month);
+                picked.set(Calendar.DAY_OF_MONTH, dayOfMonth);
+                picked.set(Calendar.HOUR_OF_DAY, hourOfDay);
+                picked.set(Calendar.MINUTE, minute);
+                picked.set(Calendar.SECOND, 0);
+                picked.set(Calendar.MILLISECOND, 0);
+                state.date = picked.getTime();
+                updateEditorMeta(state, tvTime, (TextView) tvTime.getRootView().findViewById(R.id.tv_editor_note));
+            }, picked.get(Calendar.HOUR_OF_DAY), picked.get(Calendar.MINUTE), true).show();
+        }, calendar.get(Calendar.YEAR), calendar.get(Calendar.MONTH), calendar.get(Calendar.DAY_OF_MONTH)).show();
+    }
+
+    private void saveEditedExpense(Expense expense, String categoryName, double amount, Date date, String note) {
         Expense updatedExpense = copyExpense(expense);
         updatedExpense.setCategory(categoryName);
         updatedExpense.setAmount(amount);
+        updatedExpense.setDate(date);
+        updatedExpense.setNote(note);
         viewModel.updateExpense(updatedExpense, () -> {
             Toast.makeText(activity, "账单已更新", Toast.LENGTH_SHORT).show();
             refresh();
         });
+    }
+
+    private static class EditorState {
+        String categoryName;
+        String amountText;
+        Date date;
+        String note;
+
+        EditorState(Expense expense) {
+            categoryName = expense.getCategory();
+            amountText = normalizeAmountText(expense.getAmount());
+            date = expense.getDate() == null ? new Date() : new Date(expense.getDate().getTime());
+            note = expense.getNote() == null ? "" : expense.getNote();
+        }
+
+        private static String normalizeAmountText(double amount) {
+            String value = String.format(Locale.US, "%.2f", amount);
+            while (value.contains(".") && (value.endsWith("0") || value.endsWith("."))) {
+                value = value.substring(0, value.length() - 1);
+                if (value.endsWith(".")) {
+                    value = value.substring(0, value.length() - 1);
+                    break;
+                }
+            }
+            return value.isEmpty() ? "0" : value;
+        }
     }
 
     private void confirmDeleteExpense(Expense expense) {
@@ -390,10 +573,6 @@ public class DetailsScreenController {
         );
         copy.setId(source.getId());
         return copy;
-    }
-
-    private int dpToPx(int dp) {
-        return Math.round(dp * activity.getResources().getDisplayMetrics().density);
     }
 
     private void showPreviousMonth() {
