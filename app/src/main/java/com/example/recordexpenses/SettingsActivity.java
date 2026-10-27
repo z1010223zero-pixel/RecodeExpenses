@@ -98,6 +98,8 @@ public class SettingsActivity extends AppCompatActivity {
                 "text/comma-separated-values",
                 "*/*"
         }));
+        findViewById(R.id.row_recycle_bin).setOnClickListener(v ->
+                startActivity(new Intent(this, RecycleBinActivity.class)));
         findViewById(R.id.row_category_manage).setOnClickListener(v ->
                 startActivity(new Intent(this, CategoryManagementActivity.class)));
         findViewById(R.id.row_ledger_manage).setOnClickListener(v ->

@@ -132,8 +132,8 @@
 - [x] 最近使用分类前置（§5.1.2.2）：MAX(date) 分组查询 + 稳定排序，其余保持原序
 
 ### P3-2 回收站（PRD §5.1.3.3，数据层已备未用）
-- [ ] DeletedTransactionDao 补全：listAll/restore（快照重建+删记录）/purge/清理 7 天过期
-- [ ] 回收站 Activity：列表 + 单条恢复 + 彻底删除；数据库初始化时清理过期项
+- [x] DeletedTransactionDao 补全 + restore（快照重建保留原 id）/purge/purgeExpired；DatabaseProvider 首用时清理过期
+- [x] 回收站 Activity：列表 + 点按恢复或彻底删除；设置页数据管理卡片新增入口
 
 ### P3-3 转账（PRD §2.1 目标「收入/支出/转账」，§5.1.4 不计入收支统计）
 - [ ] schema v7：expenses.toLedgerId 可空列 + 5→6→7 迁移与一致性测试

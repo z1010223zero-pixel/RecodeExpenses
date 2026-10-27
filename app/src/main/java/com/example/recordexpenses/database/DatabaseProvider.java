@@ -189,8 +189,22 @@ public class DatabaseProvider {
                     .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .build();
             seedDefaultsIfNeeded(database);
+            purgeExpiredRecycleBin(database);
         }
         return database;
+    }
+
+    /** 数据库首用时清理回收站过期快照（复用种子线程，避免裸线程）。 */
+    private static void purgeExpiredRecycleBin(AppDatabase database) {
+        SEED_EXECUTOR.execute(() -> {
+            try {
+                String now = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.getDefault())
+                        .format(new Date());
+                database.deletedTransactionDao().deleteExpired(now);
+            } catch (Exception ignored) {
+                // 清理失败不影响主流程
+            }
+        });
     }
 
     private static void addColumnIfMissing(SupportSQLiteDatabase db, String tableName, String columnName,

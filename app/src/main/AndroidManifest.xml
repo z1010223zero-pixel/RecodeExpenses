@@ -33,6 +33,7 @@
         <activity android:name=".SettingsActivity" />
         <activity android:name=".LedgerManagementActivity" />
         <activity android:name=".CycleReminderActivity" />
+        <activity android:name=".RecycleBinActivity" />
         <activity android:name=".FullscreenImageActivity" />
     </application>
 

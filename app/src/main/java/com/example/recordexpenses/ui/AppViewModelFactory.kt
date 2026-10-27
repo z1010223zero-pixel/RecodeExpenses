@@ -42,6 +42,9 @@ class AppViewModelFactory(private val container: AppContainer) : ViewModelProvid
             modelClass.isAssignableFrom(AccountViewModel::class.java) ->
                 AccountViewModel(container.appContext, container.profileStore)
 
+            modelClass.isAssignableFrom(RecycleBinViewModel::class.java) ->
+                RecycleBinViewModel(container.expenseRepository)
+
             else -> throw IllegalArgumentException("Unknown ViewModel class: " + modelClass.name)
         }
         @Suppress("UNCHECKED_CAST")

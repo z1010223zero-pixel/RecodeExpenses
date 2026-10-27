@@ -3,6 +3,8 @@ package com.example.recordexpenses;
 import android.content.Context;
 import android.util.Log;
 
+import org.json.JSONObject;
+
 import com.example.recordexpenses.dao.CategoryStat;
 import com.example.recordexpenses.dao.CategoryDao;
 import com.example.recordexpenses.dao.DeletedTransactionDao;
@@ -634,5 +636,62 @@ public class ExpenseRepository {
             names.add(use.category);
         }
         return names;
+    }
+
+    public List<DeletedTransaction> listRecycleBin() {
+        return deletedTransactionDao.listAll();
+    }
+
+    /** 从回收站恢复账单：按快照重建（保留原 id），成功后移除回收站记录。 */
+    public void restoreExpense(long recycleBinId) throws Exception {
+        DeletedTransaction record = findRecord(recycleBinId);
+        if (record == null) {
+            throw new IllegalStateException("记录不存在或已被清理");
+        }
+        Expense restored = parseSnapshot(record.getSnapshotJson());
+        database.runInTransaction(() -> {
+            expenseDao.insertExpense(restored);
+            deletedTransactionDao.deleteById(recycleBinId);
+        });
+    }
+
+    /** 彻底删除回收站记录（不恢复）。 */
+    public void purgeExpense(long recycleBinId) {
+        deletedTransactionDao.deleteById(recycleBinId);
+    }
+
+    /** 清理超过 7 天保留期的过期快照（数据库初始化时的例行清理）。 */
+    public void purgeExpired() {
+        String now = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(new Date());
+        deletedTransactionDao.deleteExpired(now);
+    }
+
+    private DeletedTransaction findRecord(long recycleBinId) {
+        for (DeletedTransaction record : deletedTransactionDao.listAll()) {
+            if (record.getId() == recycleBinId) {
+                return record;
+            }
+        }
+        return null;
+    }
+
+    /** 解析删除快照；未快照的字段（source/status 等）按建账单默认值还原。 */
+    private Expense parseSnapshot(String snapshotJson) throws Exception {
+        JSONObject json = new JSONObject(snapshotJson);
+        Expense expense = new Expense(
+                json.optLong("ledgerId", 1L),
+                json.optString("category", ""),
+                json.optDouble("amount", 0),
+                json.optInt("type", TYPE_EXPENSE),
+                json.isNull("date") ? new Date() : new Date(json.getLong("date")),
+                json.optString("note", ""),
+                "",
+                "manual",
+                "confirmed",
+                null,
+                null
+        );
+        expense.setId(json.optLong("id", 0L));
+        return expense;
     }
 }
