@@ -88,9 +88,9 @@
 > 语音记账 / AI 自动入账 PRD 明确不做（V2 预留），`DraftSource.VOICE/AI_TEXT` 保持架构预留。
 
 ### P2-1 每日记账提醒（PRD §5.7.1，当前仅存开关）
-- [ ] 通知基建：渠道 `reminders`、通知构建（点通知直达 RecordActivity）、API 33+ POST_NOTIFICATIONS 处理
-- [ ] WorkManager 每日调度（`androidx.work`，时间变更 REPLACE），时间计算抽纯函数 JVM 单测
-- [ ] 设置页：开关接调度 + 新增「提醒时间」行（TimePicker，存 ProfileStore）
+- [x] 通知基建：渠道 `reminders`、通知构建（点通知直达 RecordActivity）、API 33+ POST_NOTIFICATIONS 处理
+- [x] WorkManager 每日调度（`androidx.work`，时间变更 REPLACE），时间计算抽纯函数 JVM 单测
+- [x] 设置页：开关接调度 + 新增「提醒时间」行（TimePicker，存 ProfileStore）
 
 ### P2-2 周期提醒（PRD §5.7.2，reminders 表/DAO 已备未用）
 - [ ] ReminderDao 补全（listAll/update/delete/toggle）；ReminderRepository + AppContainer 注册

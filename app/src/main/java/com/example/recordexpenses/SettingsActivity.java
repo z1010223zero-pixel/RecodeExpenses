@@ -1,21 +1,32 @@
 package com.example.recordexpenses;
 
+import android.Manifest;
+import android.app.TimePickerDialog;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.widget.Switch;
+import android.widget.TextView;
+import android.widget.TimePicker;
 import android.widget.Toast;
 
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.content.ContextCompat;
 import androidx.lifecycle.ViewModelProvider;
 
+import com.example.recordexpenses.domain.ReminderTimePolicy;
+import com.example.recordexpenses.notify.DailyReminderWorker;
+import com.example.recordexpenses.notify.ReminderNotifier;
 import com.example.recordexpenses.ui.SettingsViewModel;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
@@ -28,6 +39,8 @@ public class SettingsActivity extends AppCompatActivity {
     private ActivityResultLauncher<String[]> importLauncher;
     private ActivityResultLauncher<String[]> retryFileLauncher;
     private ActivityResultLauncher<String> errorReportLauncher;
+    private ActivityResultLauncher<String> notificationPermissionLauncher;
+    private TextView tvReminderTime;
     private final List<String> pendingImportErrors = new ArrayList<>();
 
     @Override
@@ -39,6 +52,7 @@ public class SettingsActivity extends AppCompatActivity {
         AppContainer container = ((RecordExpensesApp) getApplication()).getContainer();
         viewModel = new ViewModelProvider(this, container.getViewModelFactory())
                 .get(SettingsViewModel.class);
+        ReminderNotifier.ensureChannel(this);
         initLaunchers();
         initView();
     }
@@ -48,6 +62,12 @@ public class SettingsActivity extends AppCompatActivity {
         importLauncher = registerForActivityResult(new ActivityResultContracts.OpenDocument(), this::handleImport);
         retryFileLauncher = registerForActivityResult(new ActivityResultContracts.OpenDocument(), this::handleRetryFileImport);
         errorReportLauncher = registerForActivityResult(new ActivityResultContracts.CreateDocument("text/plain"), this::handleExportErrorReport);
+        notificationPermissionLauncher = registerForActivityResult(
+                new ActivityResultContracts.RequestPermission(), granted ->
+                        Toast.makeText(this, granted
+                                        ? R.string.reminder_permission_granted
+                                        : R.string.reminder_permission_denied,
+                                Toast.LENGTH_SHORT).show());
     }
 
     private void initView() {
@@ -58,8 +78,16 @@ public class SettingsActivity extends AppCompatActivity {
         switchReminder.setChecked(profileStore.isReminderEnabled());
         switchSecurity.setChecked(profileStore.isSecurityEnabled());
 
-        switchReminder.setOnCheckedChangeListener((buttonView, isChecked) -> profileStore.setReminderEnabled(isChecked));
+        switchReminder.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            profileStore.setReminderEnabled(isChecked);
+            applyReminderSchedule();
+        });
+
         switchSecurity.setOnCheckedChangeListener((buttonView, isChecked) -> profileStore.setSecurityEnabled(isChecked));
+
+        tvReminderTime = findViewById(R.id.tv_reminder_time);
+        refreshReminderTimeLabel();
+        findViewById(R.id.row_reminder_time).setOnClickListener(v -> showReminderTimePicker());
 
         findViewById(R.id.row_export_excel).setOnClickListener(v -> {
             String filename = "record-expenses-" + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.getDefault()).format(new Date()) + ".csv";
@@ -75,7 +103,63 @@ public class SettingsActivity extends AppCompatActivity {
         findViewById(R.id.row_ledger_manage).setOnClickListener(v ->
                 startActivity(new Intent(this, LedgerManagementActivity.class)));
         findViewById(R.id.row_about_app).setOnClickListener(v ->
-                Toast.makeText(this, R.string.placeholder_action, Toast.LENGTH_SHORT).show());
+                showAboutDialog());
+    }
+
+    private void showReminderTimePicker() {
+        String current = effectiveReminderTime();
+        int initialHour = ReminderTimePolicy.parseTimeOfDay(current).getFirst();
+        int initialMinute = ReminderTimePolicy.parseTimeOfDay(current).getSecond();
+        new TimePickerDialog(this, (view, hourOfDay, minute) -> {
+            String timeOfDay = String.format(Locale.US, "%02d:%02d", hourOfDay, minute);
+            profileStore.setReminderTime(timeOfDay);
+            refreshReminderTimeLabel();
+            applyReminderSchedule();
+        }, initialHour, initialMinute, true).show();
+    }
+
+    private String effectiveReminderTime() {
+        String stored = profileStore.getReminderTime();
+        return ReminderTimePolicy.isValidTimeOfDay(stored) ? stored : ReminderTimePolicy.DEFAULT_TIME_OF_DAY;
+    }
+
+    private void refreshReminderTimeLabel() {
+        tvReminderTime.setText(effectiveReminderTime());
+    }
+
+    private void applyReminderSchedule() {
+        if (profileStore.isReminderEnabled()) {
+            requestNotificationPermissionIfNeeded();
+            DailyReminderWorker.schedule(this, effectiveReminderTime());
+            Toast.makeText(this, R.string.reminder_enabled_toast, Toast.LENGTH_SHORT).show();
+        } else {
+            DailyReminderWorker.cancel(this);
+            Toast.makeText(this, R.string.reminder_disabled_toast, Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            return;
+        }
+        String permission = Manifest.permission.POST_NOTIFICATIONS;
+        if (ContextCompat.checkSelfPermission(this, permission) != PackageManager.PERMISSION_GRANTED) {
+            notificationPermissionLauncher.launch(permission);
+        }
+    }
+
+    private void showAboutDialog() {
+        String version;
+        try {
+            version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (PackageManager.NameNotFoundException exception) {
+            version = "unknown";
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.about_app)
+                .setMessage(getString(R.string.about_message, getString(R.string.app_name), version))
+                .setPositiveButton(R.string.confirm, null)
+                .show();
     }
 
     private void handleExport(Uri uri) {

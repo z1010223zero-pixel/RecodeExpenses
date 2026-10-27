@@ -14,6 +14,7 @@ public class ProfileStore {
     private static final String KEY_PHONE = "phone";
     private static final String KEY_WECHAT = "wechat";
     private static final String KEY_REMINDER_ENABLED = "reminder_enabled";
+    private static final String KEY_REMINDER_TIME = "reminder_time";
     private static final String KEY_SECURITY_ENABLED = "security_enabled";
     private static final String KEY_ACTIVE_LEDGER_ID = "active_ledger_id";
     private static final String KEY_DETAILS_AMOUNT_HIDDEN = "details_amount_hidden";
@@ -59,6 +60,15 @@ public class ProfileStore {
 
     public void setReminderEnabled(boolean enabled) {
         preferences.edit().putBoolean(KEY_REMINDER_ENABLED, enabled).apply();
+    }
+
+    /** 每日提醒时刻，"HH:mm"；未设置或非法时由调用方回退默认值。 */
+    public String getReminderTime() {
+        return preferences.getString(KEY_REMINDER_TIME, null);
+    }
+
+    public void setReminderTime(String timeOfDay) {
+        preferences.edit().putString(KEY_REMINDER_TIME, timeOfDay).apply();
     }
 
     public boolean isSecurityEnabled() {
