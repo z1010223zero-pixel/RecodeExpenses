@@ -612,4 +612,9 @@ public class ExpenseRepository {
             this.totalAmount = totalAmount;
         }
     }
+
+    /** 指定账本、类型与类目在日期区间内的支出/收入合计（异常消费检测用）。 */
+    public double sumCategoryAmountInRange(long ledgerId, int type, String category, Date start, Date end) {
+        return expenseDao.sumAmountByLedgerTypeAndCategory(ledgerId, type, category, start, end);
+    }
 }

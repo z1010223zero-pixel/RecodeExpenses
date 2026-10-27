@@ -45,6 +45,9 @@ public interface ExpenseDao {
     @Query("SELECT SUM(amount) FROM expenses WHERE ledgerId = :ledgerId AND type = :type AND date BETWEEN :startDate AND :endDate")
     Double getTotalAmountByLedgerAndType(long ledgerId, int type, Date startDate, Date endDate);
 
+    @Query("SELECT COALESCE(SUM(amount), 0) FROM expenses WHERE ledgerId = :ledgerId AND type = :type AND category = :category AND date BETWEEN :startDate AND :endDate")
+    double sumAmountByLedgerTypeAndCategory(long ledgerId, int type, String category, Date startDate, Date endDate);
+
     @Query("SELECT category, SUM(amount) as total FROM expenses WHERE type = :type AND date BETWEEN :startDate AND :endDate GROUP BY category ORDER BY total DESC")
     List<CategoryStat> getCategoryStatsByType(int type, Date startDate, Date endDate);
 

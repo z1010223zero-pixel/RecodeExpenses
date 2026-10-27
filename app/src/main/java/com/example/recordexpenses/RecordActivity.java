@@ -5,6 +5,7 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
 import androidx.lifecycle.ViewModelProvider;
 
+import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
 import android.util.Log;
@@ -13,11 +14,15 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import com.example.recordexpenses.adapter.CategoryAdapter;
+import com.example.recordexpenses.domain.AnomalyPolicy;
 import com.example.recordexpenses.domain.SaveResult;
 import com.example.recordexpenses.model.Category;
+import com.example.recordexpenses.notify.ReminderNotifier;
 import com.example.recordexpenses.ui.RecordViewModel;
 
+import java.text.SimpleDateFormat;
 import java.util.Collections;
+import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 
@@ -274,6 +279,7 @@ public class RecordActivity extends AppCompatActivity implements CategoryAdapter
                                 category.getName(), amount), Toast.LENGTH_SHORT).show();
                         setResult(RESULT_OK, new Intent().putExtra("record_saved", true));
                         finish();
+                        checkAnomalyQuietly(category.getName());
                         return;
                     }
                     if (result instanceof SaveResult.Invalid) {
@@ -285,6 +291,25 @@ public class RecordActivity extends AppCompatActivity implements CategoryAdapter
                     Log.e(TAG, "saveExpense failed", error);
                     Toast.makeText(this, "保存失败，请重试", Toast.LENGTH_SHORT).show();
                 });
+    }
+
+    /** 记账成功后的异常消费检测：静默失败、同日同类只提醒一次（PRD §5.4）。 */
+    private void checkAnomalyQuietly(String categoryName) {
+        viewModel.checkAnomaly(categoryName, outcome -> {
+            if (!outcome.getAnomaly()) {
+                return;
+            }
+            Context appContext = getApplicationContext();
+            ProfileStore store = new ProfileStore(appContext);
+            String today = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
+            String flag = "anomaly_" + categoryName + "_" + today;
+            if (store.hasFlag(flag)) {
+                return;
+            }
+            store.setFlag(flag);
+            ReminderNotifier.showAnomalyReminder(appContext, categoryName,
+                    outcome.getTodayTotal(), outcome.getPriorDailyAvg(), AnomalyPolicy.DEFAULT_THRESHOLD);
+        });
     }
 
     private int dpToPx(int dp) {

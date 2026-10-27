@@ -95,6 +95,15 @@ public class ProfileStore {
         preferences.edit().putBoolean(KEY_SECURITY_ENABLED, enabled).apply();
     }
 
+    /** 一次性事件标记（如当日异常消费已提醒过），key 会带日期等上下文由调用方拼装。 */
+    public boolean hasFlag(String key) {
+        return preferences.getBoolean("flag_" + key, false);
+    }
+
+    public void setFlag(String key) {
+        preferences.edit().putBoolean("flag_" + key, true).apply();
+    }
+
     private void ensureDefaults() {
         if (!preferences.contains(KEY_ACCOUNT_ID)) {
             preferences.edit()
