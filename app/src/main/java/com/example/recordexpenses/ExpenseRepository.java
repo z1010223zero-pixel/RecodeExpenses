@@ -617,4 +617,12 @@ public class ExpenseRepository {
     public double sumCategoryAmountInRange(long ledgerId, int type, String category, Date start, Date end) {
         return expenseDao.sumAmountByLedgerTypeAndCategory(ledgerId, type, category, start, end);
     }
+
+    /** 单日收支合计（手帐详情的当日收支摘要用），[0]=收入，[1]=支出。 */
+    public double[] getDailyIncomeExpense(long ledgerId, Date dayStart, Date dayEnd) {
+        return new double[]{
+                valueOrZero(expenseDao.getTotalAmountByLedgerAndType(ledgerId, TYPE_INCOME, dayStart, dayEnd)),
+                valueOrZero(expenseDao.getTotalAmountByLedgerAndType(ledgerId, TYPE_EXPENSE, dayStart, dayEnd))
+        };
+    }
 }

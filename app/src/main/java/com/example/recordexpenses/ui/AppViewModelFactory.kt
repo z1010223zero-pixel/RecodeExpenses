@@ -18,7 +18,7 @@ class AppViewModelFactory(private val container: AppContainer) : ViewModelProvid
                 ChartsViewModel(container.expenseRepository)
 
             modelClass.isAssignableFrom(DiscoverViewModel::class.java) ->
-                DiscoverViewModel(container.journalRepository)
+                DiscoverViewModel(container.journalRepository, container.expenseRepository)
 
             modelClass.isAssignableFrom(SettingsViewModel::class.java) ->
                 SettingsViewModel(container.appContext, container.dataTransferManager,

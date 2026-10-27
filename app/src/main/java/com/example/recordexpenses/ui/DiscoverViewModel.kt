@@ -1,9 +1,13 @@
 package com.example.recordexpenses.ui
 
 import androidx.lifecycle.ViewModel
+import com.example.recordexpenses.ExpenseRepository
 import com.example.recordexpenses.JournalRepository
 import com.example.recordexpenses.model.Journal
 import com.example.recordexpenses.model.JournalImage
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
 import java.util.function.Consumer
 
 class DiscoverBundle(
@@ -12,7 +16,13 @@ class DiscoverBundle(
     val images: Map<Long, List<JournalImage>>
 )
 
-class DiscoverViewModel(private val repository: JournalRepository) : ViewModel() {
+/** 手帐详情弹窗的当日收支摘要（PRD §5.5.5.3）。 */
+class DailySummary(val income: Double, val expense: Double)
+
+class DiscoverViewModel(
+    private val repository: JournalRepository,
+    private val expenseRepository: ExpenseRepository
+) : ViewModel() {
 
     fun loadMonth(
         year: Int,
@@ -67,6 +77,24 @@ class DiscoverViewModel(private val repository: JournalRepository) : ViewModel()
         onError: Consumer<Throwable>
     ) {
         launchIo(onError, { repository.listImages(journalId) }) { onLoaded.accept(it) }
+    }
+
+    fun loadDailySummary(journalDate: String, onResult: Consumer<DailySummary>, onError: Consumer<Throwable>) {
+        launchIo(onError, {
+            val dayFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+            val parsed = dayFormat.parse(journalDate) ?: throw IllegalArgumentException("bad journalDate")
+            val dayStart = Calendar.getInstance().apply {
+                time = parsed
+                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+            val dayEnd = (dayStart.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 1) }
+            val ledgerId = expenseRepository.resolveActiveLedgerId()
+            val totals = expenseRepository.getDailyIncomeExpense(ledgerId, dayStart.time, dayEnd.time)
+            DailySummary(totals[0], totals[1])
+        }) { onResult.accept(it) }
     }
 
     private fun buildImageMap(

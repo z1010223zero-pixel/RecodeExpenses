@@ -53,6 +53,7 @@ public class DiscoverFragment extends Fragment {
     private final List<Journal> diaryJournals = new ArrayList<>();
     private final List<Journal> inspirationMessages = new ArrayList<>();
     private final List<Journal> displayedJournals = new ArrayList<>();
+    private final List<Object> renderItems = new ArrayList<>();
     private final Map<Long, List<JournalImage>> journalImagesById = new HashMap<>();
     private final List<DayStripItem> dayStripItems = new ArrayList<>();
     private JournalMessageAdapter journalAdapter;
@@ -141,10 +142,13 @@ public class DiscoverFragment extends Fragment {
         updateTabUi();
         updateComposerUi();
         listView.setOnItemClickListener((parent, v, position, id) -> {
-            if (position < 0 || position >= displayedJournals.size()) {
+            if (position < 0 || position >= renderItems.size()) {
                 return;
             }
-            showDetail(displayedJournals.get(position));
+            Object item = renderItems.get(position);
+            if (item instanceof Journal) {
+                showDetail((Journal) item);
+            }
         });
         return view;
     }
@@ -274,7 +278,24 @@ public class DiscoverFragment extends Fragment {
             displayedJournals.sort((left, right) -> safeText(right.getUpdatedAt()).compareTo(safeText(left.getUpdatedAt())));
         }
         updateEmptyText();
+        rebuildRenderItems();
         journalAdapter.notifyDataSetChanged();
+    }
+
+    /** 聊天流的时间分组（PRD §5.5.3.4）：为连续灵感消息按日期插入分隔条；日记卡片自带日期标不加。 */
+    private void rebuildRenderItems() {
+        renderItems.clear();
+        String lastInspirationDate = null;
+        for (Journal journal : displayedJournals) {
+            if (Journal.KIND_INSPIRATION.equals(journal.getKind())) {
+                String date = safeText(journal.getJournalDate());
+                if (!date.equals(lastInspirationDate)) {
+                    renderItems.add(new DateSeparator(date));
+                    lastInspirationDate = date;
+                }
+            }
+            renderItems.add(journal);
+        }
     }
 
     private List<DayStripItem> buildDayStripItems(List<Journal> loaded, Map<Long, List<JournalImage>> imageMap) {
@@ -425,12 +446,29 @@ public class DiscoverFragment extends Fragment {
         String dateText = new SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(new Date());
         String title = journal.getJournalDate() == null ? dateText : journal.getJournalDate();
         View detailView = LayoutInflater.from(requireContext()).inflate(R.layout.dialog_journal_detail, null, false);
+        TextView tvSummary = detailView.findViewById(R.id.tv_detail_expense_summary);
         TextView tvContent = detailView.findViewById(R.id.tv_detail_content);
         GridView gvImages = detailView.findViewById(R.id.gv_detail_images);
         gvImages.setVisibility(View.GONE);
 
         String baseDetails = safeText(journal.getContent());
         tvContent.setText(baseDetails);
+
+        // 当日收支摘要（PRD §5.5.5.3）：日期缺失或查询失败时保持隐藏
+        String journalDate = safeText(journal.getJournalDate());
+        if (journalDate.isEmpty()) {
+            tvSummary.setVisibility(View.GONE);
+        } else {
+            viewModel.loadDailySummary(journalDate, summary -> {
+                if (!isAdded()) {
+                    return;
+                }
+                tvSummary.setText(getString(R.string.journal_detail_summary_today,
+                        String.format(Locale.getDefault(), "%.2f", summary.getExpense()),
+                        String.format(Locale.getDefault(), "%.2f", summary.getIncome())));
+                tvSummary.setVisibility(View.VISIBLE);
+            }, error -> Log.e(TAG, "loadDailySummary failed", error));
+        }
 
         new AlertDialog.Builder(requireContext())
                 .setTitle(title + " " + safeText(journal.getMood()))
@@ -663,40 +701,63 @@ public class DiscoverFragment extends Fragment {
         }
     }
 
+    private static class DateSeparator {
+        final String label;
+
+        DateSeparator(String label) {
+            this.label = label;
+        }
+    }
+
     private class JournalMessageAdapter extends BaseAdapter {
         private static final int VIEW_TYPE_DIARY = 0;
         private static final int VIEW_TYPE_INSPIRATION = 1;
+        private static final int VIEW_TYPE_DATE_SEPARATOR = 2;
 
         @Override
         public int getCount() {
-            return displayedJournals.size();
+            return renderItems.size();
         }
 
         @Override
         public Object getItem(int position) {
-            return displayedJournals.get(position);
+            return renderItems.get(position);
         }
 
         @Override
         public long getItemId(int position) {
-            return displayedJournals.get(position).getId();
+            return position;
         }
 
         @Override
         public int getViewTypeCount() {
-            return 2;
+            return 3;
         }
 
         @Override
         public int getItemViewType(int position) {
-            Journal journal = displayedJournals.get(position);
+            Object item = renderItems.get(position);
+            if (item instanceof DateSeparator) {
+                return VIEW_TYPE_DATE_SEPARATOR;
+            }
+            Journal journal = (Journal) item;
             return Journal.KIND_INSPIRATION.equals(journal.getKind()) ? VIEW_TYPE_INSPIRATION : VIEW_TYPE_DIARY;
         }
 
         @Override
         public View getView(int position, View convertView, ViewGroup parent) {
+            Object item = renderItems.get(position);
+            if (item instanceof DateSeparator) {
+                TextView separator = convertView == null
+                        ? (TextView) LayoutInflater.from(requireContext())
+                                .inflate(R.layout.item_date_separator, parent, false)
+                        : (TextView) convertView;
+                separator.setText(((DateSeparator) item).label);
+                return separator;
+            }
+
             View view = convertView;
-            Journal journal = displayedJournals.get(position);
+            Journal journal = (Journal) item;
             int viewType = getItemViewType(position);
             if (view == null) {
                 int layoutRes = viewType == VIEW_TYPE_INSPIRATION

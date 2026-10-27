@@ -177,6 +177,7 @@
     <string name="calendar_mode_week">周视图</string>
     <string name="calendar_mode_month">月视图</string>
     <string name="journal_image_load_failed">图片加载失败，点击重试</string>
+    <string name="journal_detail_summary_today">当日支出 %1$s · 收入 %2$s</string>
     <string name="discover_header_title">你的每一天，都值得被认真收藏</string>
     <string name="discover_header_subtitle">把碎片日常整理成一条可以回看的时间线。</string>
     <string name="discover_avatar_text">记</string>
