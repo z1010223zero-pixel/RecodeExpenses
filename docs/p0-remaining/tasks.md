@@ -121,3 +121,30 @@
 ### 验证约定
 - 每步：instabox builder 沙箱 `assembleDebug` + `testDebugUnitTest` 全绿 → commit → push
 - 通知/提醒运行时行为无法在沙箱模拟，靠纯逻辑单测 + 构建验证，真机行为待用户验证
+
+## P3 功能推进大纲（2026-10-28 起，按功能节奏逐步执行、每步提交推送）
+
+> 依据 PRD §5.1/§5.5/§5.6 与 UI 现状盘点，V1 文案承诺但未落地的交互缺口。
+
+### P3-1 记账体验（PRD §5.1.2/§5.1.3）
+- [ ] 保存后即时撤销：Snackbar 撤销入口，撤销走回收站（复用 deleteExpense 快照链路）
+- [ ] 保存并继续：保存成功不再立即 finish，清空金额/备注保留分类，连续记账
+- [ ] 最近使用分类前置（§5.1.2.2）：DAO 查最近使用类目序，分类列表按此重排
+
+### P3-2 回收站（PRD §5.1.3.3，数据层已备未用）
+- [ ] DeletedTransactionDao 补全：listAll/restore（快照重建+删记录）/purge/清理 7 天过期
+- [ ] 回收站 Activity：列表 + 单条恢复 + 彻底删除；数据库初始化时清理过期项
+
+### P3-3 转账（PRD §2.1 目标「收入/支出/转账」，§5.1.4 不计入收支统计）
+- [ ] schema v7：expenses.toLedgerId 可空列 + 5→6→7 迁移与一致性测试
+- [ ] 记账页转账模式：转出账本（当前）→ 转入账本选择；TransactionType.TRANSFER
+- [ ] 统计排除：月度/图表汇总天然按 type 过滤，验证结余不受影响
+
+### P3-4 发现页手帐搜索（现有 btn_search 占位）
+- [ ] JournalDao 关键字查询（content LIKE），搜索对话框按 tab 过滤展示
+
+### P3-5 安全锁（switch_security 开关已存偏好，无实现）
+- [ ] PIN 设置/修改流程 + 锁屏校验页，NavigationActivity 启动与后台返回时校验
+
+### 验证约定
+- 每步：instabox builder 沙箱 `assembleDebug` + `testDebugUnitTest` 全绿 → commit → push
