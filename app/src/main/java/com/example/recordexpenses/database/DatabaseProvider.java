@@ -196,8 +196,10 @@ public class DatabaseProvider {
         Set<String> columns = getColumnNames(db, "expenses");
         String ledgerIdExpr = columns.contains("ledgerId") ? "COALESCE(ledgerId, 1)" : "1";
         String accountNameExpr = columns.contains("accountName") ? "accountName" : "NULL";
-        String sourceExpr = columns.contains("source") ? "source" : "NULL";
-        String statusExpr = columns.contains("status") ? "status" : "NULL";
+        // 旧行没有来源/状态列时，沿用实体对新行的默认值（与现有迁移测试断言一致），
+        // 而不是置 NULL；已存在的列值原样保留。
+        String sourceExpr = columns.contains("source") ? "source" : "'manual'";
+        String statusExpr = columns.contains("status") ? "status" : "'confirmed'";
         String createdAtExpr = columns.contains("createdAt") ? "createdAt" : "NULL";
         String updatedAtExpr = columns.contains("updatedAt") ? "updatedAt" : "NULL";
 
