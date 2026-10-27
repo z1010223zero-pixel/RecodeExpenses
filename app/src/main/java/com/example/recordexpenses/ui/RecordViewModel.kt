@@ -29,7 +29,23 @@ class RecordViewModel(
         onLoaded: Consumer<List<Category>>,
         onError: Consumer<Throwable>
     ) {
-        launchIo(onError, { repository.getCategoriesByType(type) }) { onLoaded.accept(it) }
+        launchIo(onError, {
+            val categories = repository.getCategoriesByType(type)
+            val recent = repository.recentUsedCategories(
+                repository.resolveActiveLedgerId(), type, RECENT_CATEGORY_LIMIT)
+            // 稳定排序：最近用过的前置，其余保持原相对顺序（PRD §5.1.2.2）
+            if (recent.isEmpty()) categories else {
+                val recentOrder = recent.withIndex().associate { (index, name) -> name to index }
+                categories.sortedBy { recentOrder[it.getName()] ?: Int.MAX_VALUE }
+            }
+        }) { onLoaded.accept(it) }
+    }
+
+    /** 撤销刚保存的一笔：删除走回收站快照链路（PRD §5.1.3.2/§5.1.3.3）。 */
+    fun undoSave(expense: com.example.recordexpenses.model.Expense,
+                 onDone: Runnable,
+                 onError: Consumer<Throwable>) {
+        launchIo(onError, { repository.deleteExpense(expense) }) { onDone.run() }
     }
 
     fun save(
@@ -78,5 +94,9 @@ class RecordViewModel(
             val anomaly = AnomalyPolicy.isAnomaly(todayTotal, windowTotal, AnomalyPolicy.DEFAULT_THRESHOLD)
             AnomalyOutcome(anomaly, todayTotal, priorAvg)
         }) { onResult.accept(it) }
+    }
+
+    private companion object {
+        const val RECENT_CATEGORY_LIMIT = 8
     }
 }

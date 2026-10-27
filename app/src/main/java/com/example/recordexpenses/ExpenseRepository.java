@@ -8,6 +8,7 @@ import com.example.recordexpenses.dao.CategoryDao;
 import com.example.recordexpenses.dao.DeletedTransactionDao;
 import com.example.recordexpenses.dao.ExpenseDao;
 import com.example.recordexpenses.dao.LedgerDao;
+import com.example.recordexpenses.dao.RecentCategoryUse;
 import com.example.recordexpenses.database.AppDatabase;
 import com.example.recordexpenses.database.DatabaseProvider;
 import com.example.recordexpenses.model.Category;
@@ -624,5 +625,14 @@ public class ExpenseRepository {
                 valueOrZero(expenseDao.getTotalAmountByLedgerAndType(ledgerId, TYPE_INCOME, dayStart, dayEnd)),
                 valueOrZero(expenseDao.getTotalAmountByLedgerAndType(ledgerId, TYPE_EXPENSE, dayStart, dayEnd))
         };
+    }
+
+    /** 最近使用的类目名，按最近使用时间倒序（记账页「最近使用分类前置」）。 */
+    public List<String> recentUsedCategories(long ledgerId, int type, int limit) {
+        List<String> names = new ArrayList<>();
+        for (RecentCategoryUse use : expenseDao.recentCategoryNames(ledgerId, type, limit)) {
+            names.add(use.category);
+        }
+        return names;
     }
 }

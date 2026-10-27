@@ -22,6 +22,9 @@
     <string name="clear">清空</string>
     <string name="delete">删除</string>
     <string name="done">完成</string>
+    <string name="undo">撤销</string>
+    <string name="record_saved_snackbar">已保存 · %1$s（继续记下一笔）</string>
+    <string name="record_undo_done">已撤销，账单移入回收站</string>
     <string name="select_month">选择月份</string>
     <string name="select_year">选择年份</string>
     <string name="confirm">确定</string>

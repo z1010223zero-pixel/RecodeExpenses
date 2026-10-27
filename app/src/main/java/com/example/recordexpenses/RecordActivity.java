@@ -17,8 +17,10 @@ import com.example.recordexpenses.adapter.CategoryAdapter;
 import com.example.recordexpenses.domain.AnomalyPolicy;
 import com.example.recordexpenses.domain.SaveResult;
 import com.example.recordexpenses.model.Category;
+import com.example.recordexpenses.model.Expense;
 import com.example.recordexpenses.notify.ReminderNotifier;
 import com.example.recordexpenses.ui.RecordViewModel;
+import com.google.android.material.snackbar.Snackbar;
 
 import java.text.SimpleDateFormat;
 import java.util.Collections;
@@ -43,6 +45,8 @@ public class RecordActivity extends AppCompatActivity implements CategoryAdapter
     private Category selectedCategory;
     private String amountText = "0";
     private String noteText = "";
+    private Expense lastSavedExpense;
+    private int savedCount;
     private int defaultGridBottomPadding;
 
     @Override
@@ -80,7 +84,7 @@ public class RecordActivity extends AppCompatActivity implements CategoryAdapter
     private void setupListeners() {
         tvExpense.setOnClickListener(v -> switchType(0));
         tvIncome.setOnClickListener(v -> switchType(1));
-        tvCancel.setOnClickListener(v -> finish());
+        tvCancel.setOnClickListener(v -> finishWithResult());
         findViewById(R.id.tv_panel_back).setOnClickListener(v -> hideAmountPanel());
         tvNote.setOnClickListener(v -> showNoteDialog());
         bindKeypad();
@@ -275,10 +279,11 @@ public class RecordActivity extends AppCompatActivity implements CategoryAdapter
         viewModel.save(currentType, amount, category.getName(), noteText,
                 result -> {
                     if (result instanceof SaveResult.Success) {
-                        Toast.makeText(this, String.format(Locale.getDefault(), "%s %.2f 已保存",
-                                category.getName(), amount), Toast.LENGTH_SHORT).show();
-                        setResult(RESULT_OK, new Intent().putExtra("record_saved", true));
-                        finish();
+                        lastSavedExpense = ((SaveResult.Success) result).getExpense();
+                        savedCount++;
+                        resetEntryForNext();
+                        // 保存成功轻提示不打断流（PRD §5.1.2.4），支持撤销（§5.1.3.2）与继续记下一笔（§5.1.2.3）
+                        showUndoSnackbar(category.getName());
                         checkAnomalyQuietly(category.getName());
                         return;
                     }
@@ -291,6 +296,45 @@ public class RecordActivity extends AppCompatActivity implements CategoryAdapter
                     Log.e(TAG, "saveExpense failed", error);
                     Toast.makeText(this, "保存失败，请重试", Toast.LENGTH_SHORT).show();
                 });
+    }
+
+    private void resetEntryForNext() {
+        amountText = "0";
+        noteText = "";
+        updateAmountDisplay();
+    }
+
+    private void showUndoSnackbar(String categoryName) {
+        Snackbar.make(findViewById(android.R.id.content),
+                        getString(R.string.record_saved_snackbar, categoryName), Snackbar.LENGTH_LONG)
+                .setAction(R.string.undo, v -> undoLastSave())
+                .show();
+    }
+
+    private void undoLastSave() {
+        if (lastSavedExpense == null) {
+            return;
+        }
+        viewModel.undoSave(lastSavedExpense, () -> {
+            lastSavedExpense = null;
+            savedCount = Math.max(0, savedCount - 1);
+            Toast.makeText(this, R.string.record_undo_done, Toast.LENGTH_SHORT).show();
+        }, error -> {
+            Log.e(TAG, "undoSave failed", error);
+            Toast.makeText(this, "撤销失败，请重试", Toast.LENGTH_SHORT).show();
+        });
+    }
+
+    private void finishWithResult() {
+        if (savedCount > 0) {
+            setResult(RESULT_OK, new Intent().putExtra("record_saved", true));
+        }
+        finish();
+    }
+
+    @Override
+    public void onBackPressed() {
+        finishWithResult();
     }
 
     /** 记账成功后的异常消费检测：静默失败、同日同类只提醒一次（PRD §5.4）。 */
