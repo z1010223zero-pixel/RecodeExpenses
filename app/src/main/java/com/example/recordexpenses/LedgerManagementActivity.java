@@ -8,16 +8,17 @@ import android.widget.Toast;
 
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.lifecycle.ViewModelProvider;
 
 import com.example.recordexpenses.model.Ledger;
+import com.example.recordexpenses.ui.LedgerManagementViewModel;
 
 import java.util.ArrayList;
 import java.util.List;
 
 public class LedgerManagementActivity extends AppCompatActivity {
 
-    private ExpenseRepository repository;
-    private ProfileStore profileStore;
+    private LedgerManagementViewModel viewModel;
     private final List<Ledger> ledgers = new ArrayList<>();
     private final List<String> ledgerLabels = new ArrayList<>();
     private ArrayAdapter<String> adapter;
@@ -27,8 +28,9 @@ public class LedgerManagementActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_ledger_management);
 
-        repository = new ExpenseRepository(this);
-        profileStore = new ProfileStore(this);
+        AppContainer container = ((RecordExpensesApp) getApplication()).getContainer();
+        viewModel = new ViewModelProvider(this, container.getViewModelFactory())
+                .get(LedgerManagementViewModel.class);
 
         ListView listView = findViewById(R.id.lv_ledgers);
         adapter = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, ledgerLabels);
@@ -47,24 +49,17 @@ public class LedgerManagementActivity extends AppCompatActivity {
     }
 
     private void loadLedgers() {
-        new Thread(() -> {
-            List<Ledger> loaded = repository.getAllLedgers();
-            long activeLedgerId = repository.resolveActiveLedgerId();
-
-            List<String> labels = new ArrayList<>();
-            for (Ledger ledger : loaded) {
-                String suffix = ledger.getId() == activeLedgerId ? getString(R.string.ledger_current_suffix) : "";
-                labels.add(ledger.getName() + suffix);
+        viewModel.loadLedgers(bundle -> {
+            ledgers.clear();
+            ledgers.addAll(bundle.getLedgers());
+            ledgerLabels.clear();
+            for (Ledger ledger : bundle.getLedgers()) {
+                String suffix = ledger.getId() == bundle.getActiveLedgerId()
+                        ? getString(R.string.ledger_current_suffix) : "";
+                ledgerLabels.add(ledger.getName() + suffix);
             }
-
-            runOnUiThread(() -> {
-                ledgers.clear();
-                ledgers.addAll(loaded);
-                ledgerLabels.clear();
-                ledgerLabels.addAll(labels);
-                adapter.notifyDataSetChanged();
-            });
-        }).start();
+            adapter.notifyDataSetChanged();
+        }, error -> Toast.makeText(this, "账本加载失败，请重试", Toast.LENGTH_SHORT).show());
     }
 
     private void showAddLedgerDialog() {
@@ -83,18 +78,10 @@ public class LedgerManagementActivity extends AppCompatActivity {
     }
 
     private void addLedger(String name) {
-        new Thread(() -> {
-            try {
-                long createdId = repository.createLedger(name);
-                profileStore.setActiveLedgerId(createdId);
-                runOnUiThread(() -> {
-                    Toast.makeText(this, R.string.ledger_add_success, Toast.LENGTH_SHORT).show();
-                    loadLedgers();
-                });
-            } catch (Exception exception) {
-                runOnUiThread(() -> Toast.makeText(this, exception.getMessage(), Toast.LENGTH_SHORT).show());
-            }
-        }).start();
+        viewModel.addLedger(name, () -> {
+            Toast.makeText(this, R.string.ledger_add_success, Toast.LENGTH_SHORT).show();
+            loadLedgers();
+        }, error -> Toast.makeText(this, error.getMessage(), Toast.LENGTH_SHORT).show());
     }
 
     private void switchLedger(int position) {
@@ -102,12 +89,9 @@ public class LedgerManagementActivity extends AppCompatActivity {
             return;
         }
         Ledger target = ledgers.get(position);
-        new Thread(() -> {
-            repository.setActiveLedger(target.getId());
-            runOnUiThread(() -> {
-                Toast.makeText(this, getString(R.string.ledger_switch_success, target.getName()), Toast.LENGTH_SHORT).show();
-                loadLedgers();
-            });
-        }).start();
+        viewModel.switchLedger(target.getId(), () -> {
+            Toast.makeText(this, getString(R.string.ledger_switch_success, target.getName()), Toast.LENGTH_SHORT).show();
+            loadLedgers();
+        }, error -> Toast.makeText(this, "切换账本失败，请重试", Toast.LENGTH_SHORT).show());
     }
 }

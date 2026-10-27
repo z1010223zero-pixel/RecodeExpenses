@@ -5,10 +5,13 @@ import androidx.appcompat.app.AppCompatActivity;
 import android.os.Bundle;
 import android.widget.ListView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import androidx.core.content.ContextCompat;
+import androidx.lifecycle.ViewModelProvider;
 
 import com.example.recordexpenses.adapter.MonthDataAdapter;
+import com.example.recordexpenses.ui.BillViewModel;
 
 import java.util.ArrayList;
 import java.util.Calendar;
@@ -23,7 +26,7 @@ public class BillActivity extends AppCompatActivity {
     private MonthDataAdapter adapter;
     private List<MonthDataAdapter.MonthData> monthDataList = new ArrayList<>();
     private boolean isMonthBill = true;
-    private ExpenseRepository repository;
+    private BillViewModel viewModel;
     private int selectedYear;
 
     @Override
@@ -31,7 +34,9 @@ public class BillActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_bill);
 
-        repository = new ExpenseRepository(this);
+        AppContainer container = ((RecordExpensesApp) getApplication()).getContainer();
+        viewModel = new ViewModelProvider(this, container.getViewModelFactory())
+                .get(BillViewModel.class);
         selectedYear = Calendar.getInstance().get(Calendar.YEAR);
         initViews();
         setupListeners();
@@ -99,45 +104,31 @@ public class BillActivity extends AppCompatActivity {
     }
 
     private void loadBillData() {
-        new Thread(() -> {
+        viewModel.loadBill(isMonthBill, selectedYear, bundle -> {
             List<MonthDataAdapter.MonthData> dataList = new ArrayList<>();
-            Calendar calendar = Calendar.getInstance();
-            int currentYear = calendar.get(Calendar.YEAR);
-            int currentMonth = calendar.get(Calendar.MONTH);
-
-            if (isMonthBill) {
-                int endMonth = selectedYear == currentYear ? currentMonth : 11;
-                for (ExpenseRepository.BillRow row : repository.getMonthBillRows(selectedYear, endMonth)) {
-                    dataList.add(new MonthDataAdapter.MonthData(row.label, row.income, row.expense));
-                }
-            } else {
-                for (ExpenseRepository.BillRow row : repository.getYearBillRows()) {
-                    dataList.add(new MonthDataAdapter.MonthData(row.label, row.income, row.expense));
-                }
+            for (ExpenseRepository.BillRow row : bundle.getRows()) {
+                dataList.add(new MonthDataAdapter.MonthData(row.label, row.income, row.expense));
             }
+            ExpenseRepository.BillSummary summary = bundle.getSummary();
 
-            ExpenseRepository.BillSummary summary = repository.getYearSummary(selectedYear);
+            monthDataList.clear();
+            monthDataList.addAll(dataList);
+            adapter.notifyDataSetChanged();
 
-            runOnUiThread(() -> {
-                monthDataList.clear();
-                monthDataList.addAll(dataList);
-                adapter.notifyDataSetChanged();
+            tvBalanceTitle.setText(isMonthBill ? "年结余" : "累计结余");
+            tvBalanceSummary.setText(getString(
+                    isMonthBill ? R.string.bill_summary_year : R.string.bill_summary_total,
+                    String.format(Locale.getDefault(), "%.2f", summary.income),
+                    String.format(Locale.getDefault(), "%.2f", summary.expense)
+            ));
 
-                tvBalanceTitle.setText(isMonthBill ? "年结余" : "累计结余");
-                tvBalanceSummary.setText(getString(
-                        isMonthBill ? R.string.bill_summary_year : R.string.bill_summary_total,
-                        String.format(Locale.getDefault(), "%.2f", summary.income),
-                        String.format(Locale.getDefault(), "%.2f", summary.expense)
-                ));
-
-                if (summary.getBalance() >= 0) {
-                    tvBalanceAmount.setTextColor(ContextCompat.getColor(this, R.color.textIncome));
-                    tvBalanceAmount.setText("+" + String.format(Locale.getDefault(), "%.2f", summary.getBalance()));
-                } else {
-                    tvBalanceAmount.setTextColor(ContextCompat.getColor(this, R.color.textExpense));
-                    tvBalanceAmount.setText(String.format(Locale.getDefault(), "%.2f", summary.getBalance()));
-                }
-            });
-        }).start();
+            if (summary.getBalance() >= 0) {
+                tvBalanceAmount.setTextColor(ContextCompat.getColor(this, R.color.textIncome));
+                tvBalanceAmount.setText("+" + String.format(Locale.getDefault(), "%.2f", summary.getBalance()));
+            } else {
+                tvBalanceAmount.setTextColor(ContextCompat.getColor(this, R.color.textExpense));
+                tvBalanceAmount.setText(String.format(Locale.getDefault(), "%.2f", summary.getBalance()));
+            }
+        }, error -> Toast.makeText(this, "账单加载失败，请重试", Toast.LENGTH_SHORT).show());
     }
 }

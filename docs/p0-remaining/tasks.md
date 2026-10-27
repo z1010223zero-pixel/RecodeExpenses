@@ -66,4 +66,18 @@
 - [ ] `DetailsScreenController.refresh` 无请求去重：快速连续切月可能旧响应覆盖新响应
 - [ ] `DiscoverViewModel.buildImageMap` 为逐条 N+1 查询，消息量大时需要批量查询
 - [ ] 明细页"单击账单直接弹快速金额编辑"为新增交互，需产品确认是否保留
-- [ ] `app/schemas/` 的 Room 导出 JSON 尚未入库（依赖编译时再生成），入库后 v6 基线可追溯
+- [x] `app/schemas/` 的 Room 导出 JSON 尚未入库 → 已随 22388b7 入库
+
+## T10 P1：剩余裸线程迁移（2026-10-28）
+
+> 范围：spec.md 第 8 节遗留的 9 处裸线程，实际清点为 6 文件 15 处。
+
+- [x] 新增 `ui/SettingsViewModel.kt`（`exportToExcel`、`importFromExcel`→`ImportOutcome`、`retryFailedRows`、`retryFromCorrectedFile`、`saveErrorReport`）；`DataTransferManager` 上移 `AppContainer`（失败行状态跨旋转保留）
+- [x] 新增 `ui/BillViewModel.kt`（`loadBill`→`BillBundle(rows, summary)`，endMonth 计算移入 VM）
+- [x] 新增 `ui/MyViewModel.kt`（`loadStats`）
+- [x] 新增 `ui/LedgerManagementViewModel.kt`（`loadLedgers`→`LedgerBundle(ledgers, activeLedgerId)`，「当前账本」后缀文案留界面拼装；`addLedger`、`switchLedger`）
+- [x] 新增 `ui/CategoryManagementViewModel.kt`（`loadCategories`、`reorderCategories`、`saveCategory`（add/rename 分支收进 VM）、`mergeAndDeleteCategory`）
+- [x] `AppContainer` 新增 `profileStore`、`dataTransferManager`，`appContext` 改公开供 Factory 使用；`AppViewModelFactory` 注册 5 个新 ViewModel
+- [x] 界面替换：`SettingsActivity`（5 处）、`BillActivity`（1）、`MyFragment`（1，回调加 `isAdded()` 防护）、`LedgerManagementActivity`（3）、`CategoryManagementActivity`（4）
+- [x] `DatabaseProvider.seedDefaultsIfNeeded` 改单线程 `ExecutorService`（裸线程清零，保持异步种子语义）
+- [x] 验收：`grep "new Thread|runOnUiThread" app/src/main` 清零；沙箱 `assembleDebug` + `testDebugUnitTest` 全绿

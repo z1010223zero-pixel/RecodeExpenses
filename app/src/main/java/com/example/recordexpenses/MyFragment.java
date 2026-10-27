@@ -8,13 +8,16 @@ import android.view.ViewGroup;
 import android.widget.TextView;
 
 import androidx.fragment.app.Fragment;
+import androidx.lifecycle.ViewModelProvider;
+
+import com.example.recordexpenses.ui.MyViewModel;
 
 import java.util.Locale;
 
 public class MyFragment extends Fragment {
 
     private ProfileStore profileStore;
-    private ExpenseRepository repository;
+    private MyViewModel viewModel;
     private TextView tvAvatar;
     private TextView tvNickname;
     private TextView tvAccountId;
@@ -26,7 +29,9 @@ public class MyFragment extends Fragment {
     public View onCreateView(LayoutInflater inflater, ViewGroup container, Bundle savedInstanceState) {
         View view = inflater.inflate(R.layout.fragment_my, container, false);
         profileStore = new ProfileStore(requireContext());
-        repository = new ExpenseRepository(requireContext());
+        AppContainer appContainer = ((RecordExpensesApp) requireActivity().getApplication()).getContainer();
+        viewModel = new ViewModelProvider(this, appContainer.getViewModelFactory())
+                .get(MyViewModel.class);
 
         tvAvatar = view.findViewById(R.id.tv_avatar);
         tvNickname = view.findViewById(R.id.tv_nickname);
@@ -63,13 +68,17 @@ public class MyFragment extends Fragment {
     }
 
     private void loadStats() {
-        new Thread(() -> {
-            ExpenseRepository.UserStats stats = repository.getUserStats();
-            requireActivity().runOnUiThread(() -> {
-                tvRecordsCount.setText(String.valueOf(stats.recordsCount));
-                tvRecordDays.setText(String.valueOf(stats.recordDays));
-                tvTotalAmount.setText(String.format(Locale.getDefault(), "%.2f", stats.totalAmount));
-            });
-        }).start();
+        viewModel.loadStats(stats -> {
+            if (!isAdded()) {
+                return;
+            }
+            tvRecordsCount.setText(String.valueOf(stats.recordsCount));
+            tvRecordDays.setText(String.valueOf(stats.recordDays));
+            tvTotalAmount.setText(String.format(Locale.getDefault(), "%.2f", stats.totalAmount));
+        }, error -> {
+            if (isAdded()) {
+                android.widget.Toast.makeText(requireContext(), "统计加载失败，请重试", android.widget.Toast.LENGTH_SHORT).show();
+            }
+        });
     }
 }

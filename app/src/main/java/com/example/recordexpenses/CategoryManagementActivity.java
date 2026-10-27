@@ -14,9 +14,11 @@ import android.widget.Toast;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
+import androidx.lifecycle.ViewModelProvider;
 
 import com.example.recordexpenses.adapter.CategoryManagementAdapter;
 import com.example.recordexpenses.model.Category;
+import com.example.recordexpenses.ui.CategoryManagementViewModel;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -25,7 +27,7 @@ import java.util.List;
 public class CategoryManagementActivity extends AppCompatActivity implements CategoryManagementAdapter.CategoryActionListener {
 
     private final List<Category> categories = new ArrayList<>();
-    private ExpenseRepository repository;
+    private CategoryManagementViewModel viewModel;
     private CategoryManagementAdapter adapter;
     private TextView tvExpenseTab;
     private TextView tvIncomeTab;
@@ -36,7 +38,9 @@ public class CategoryManagementActivity extends AppCompatActivity implements Cat
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_category_management);
-        repository = new ExpenseRepository(this);
+        AppContainer container = ((RecordExpensesApp) getApplication()).getContainer();
+        viewModel = new ViewModelProvider(this, container.getViewModelFactory())
+                .get(CategoryManagementViewModel.class);
         initViews();
         setupListeners();
         loadCategories();
@@ -79,15 +83,12 @@ public class CategoryManagementActivity extends AppCompatActivity implements Cat
     }
 
     private void loadCategories() {
-        new Thread(() -> {
-            List<Category> loaded = repository.getCategoriesByType(currentType);
-            runOnUiThread(() -> {
-                categories.clear();
-                categories.addAll(loaded);
-                adapter.notifyDataSetChanged();
-                tvEmptyHint.setVisibility(categories.isEmpty() ? View.VISIBLE : View.GONE);
-            });
-        }).start();
+        viewModel.loadCategories(currentType, loaded -> {
+            categories.clear();
+            categories.addAll(loaded);
+            adapter.notifyDataSetChanged();
+            tvEmptyHint.setVisibility(categories.isEmpty() ? View.VISIBLE : View.GONE);
+        }, error -> Toast.makeText(this, "分类加载失败，请重试", Toast.LENGTH_SHORT).show());
     }
 
     @Override
@@ -129,14 +130,8 @@ public class CategoryManagementActivity extends AppCompatActivity implements Cat
         for (Category category : categories) {
             orderedIds.add(category.getId());
         }
-        new Thread(() -> {
-            try {
-                repository.reorderCategories(currentType, orderedIds);
-                runOnUiThread(this::loadCategories);
-            } catch (Exception exception) {
-                runOnUiThread(() -> Toast.makeText(this, exception.getMessage(), Toast.LENGTH_SHORT).show());
-            }
-        }).start();
+        viewModel.reorderCategories(currentType, orderedIds, this::loadCategories,
+                error -> Toast.makeText(this, error.getMessage(), Toast.LENGTH_SHORT).show());
     }
 
     private void showCategoryDialog(Category category) {
@@ -170,21 +165,10 @@ public class CategoryManagementActivity extends AppCompatActivity implements Cat
     }
 
     private void saveCategory(Category category, String name, int iconResId) {
-        new Thread(() -> {
-            try {
-                if (category == null) {
-                    repository.addCategory(currentType, name, iconResId);
-                } else {
-                    repository.renameCategory(currentType, category.getName(), name, iconResId);
-                }
-                runOnUiThread(() -> {
-                    Toast.makeText(this, R.string.save_success, Toast.LENGTH_SHORT).show();
-                    loadCategories();
-                });
-            } catch (Exception exception) {
-                runOnUiThread(() -> Toast.makeText(this, exception.getMessage(), Toast.LENGTH_SHORT).show());
-            }
-        }).start();
+        viewModel.saveCategory(currentType, category, name, iconResId, () -> {
+            Toast.makeText(this, R.string.save_success, Toast.LENGTH_SHORT).show();
+            loadCategories();
+        }, error -> Toast.makeText(this, error.getMessage(), Toast.LENGTH_SHORT).show());
     }
 
     private void showDeleteDialog(Category category) {
@@ -218,16 +202,9 @@ public class CategoryManagementActivity extends AppCompatActivity implements Cat
     }
 
     private void deleteCategory(Category sourceCategory, Category targetCategory) {
-        new Thread(() -> {
-            try {
-                repository.mergeAndDeleteCategory(currentType, sourceCategory.getName(), targetCategory.getName());
-                runOnUiThread(() -> {
-                    Toast.makeText(this, R.string.category_delete_success, Toast.LENGTH_SHORT).show();
-                    loadCategories();
-                });
-            } catch (Exception exception) {
-                runOnUiThread(() -> Toast.makeText(this, exception.getMessage(), Toast.LENGTH_SHORT).show());
-            }
-        }).start();
+        viewModel.mergeAndDeleteCategory(currentType, sourceCategory.getName(), targetCategory.getName(), () -> {
+            Toast.makeText(this, R.string.category_delete_success, Toast.LENGTH_SHORT).show();
+            loadCategories();
+        }, error -> Toast.makeText(this, error.getMessage(), Toast.LENGTH_SHORT).show());
     }
 }

@@ -10,9 +10,10 @@ import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.lifecycle.ViewModelProvider;
 
-import java.io.OutputStream;
-import java.nio.charset.StandardCharsets;
+import com.example.recordexpenses.ui.SettingsViewModel;
+
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
@@ -22,7 +23,7 @@ import java.util.Locale;
 public class SettingsActivity extends AppCompatActivity {
 
     private ProfileStore profileStore;
-    private DataTransferManager dataTransferManager;
+    private SettingsViewModel viewModel;
     private ActivityResultLauncher<String> exportLauncher;
     private ActivityResultLauncher<String[]> importLauncher;
     private ActivityResultLauncher<String[]> retryFileLauncher;
@@ -35,7 +36,9 @@ public class SettingsActivity extends AppCompatActivity {
         setContentView(R.layout.activity_settings);
 
         profileStore = new ProfileStore(this);
-        dataTransferManager = new DataTransferManager(this);
+        AppContainer container = ((RecordExpensesApp) getApplication()).getContainer();
+        viewModel = new ViewModelProvider(this, container.getViewModelFactory())
+                .get(SettingsViewModel.class);
         initLaunchers();
         initView();
     }
@@ -79,14 +82,9 @@ public class SettingsActivity extends AppCompatActivity {
         if (uri == null) {
             return;
         }
-        new Thread(() -> {
-            try {
-                dataTransferManager.exportToExcel(uri);
-                runOnUiThread(() -> Toast.makeText(this, R.string.export_success, Toast.LENGTH_SHORT).show());
-            } catch (Exception exception) {
-                runOnUiThread(() -> Toast.makeText(this, getString(R.string.export_failed) + ": " + exception.getMessage(), Toast.LENGTH_LONG).show());
-            }
-        }).start();
+        viewModel.exportToExcel(uri,
+                () -> Toast.makeText(this, R.string.export_success, Toast.LENGTH_SHORT).show(),
+                error -> Toast.makeText(this, getString(R.string.export_failed) + ": " + error.getMessage(), Toast.LENGTH_LONG).show());
     }
 
     private void handleImport(Uri uri) {
@@ -94,72 +92,62 @@ public class SettingsActivity extends AppCompatActivity {
             return;
         }
         getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        new Thread(() -> {
-            try {
-                int count = dataTransferManager.importFromExcel(uri);
-                List<String> errors = dataTransferManager.getLastImportErrors();
-                runOnUiThread(() -> {
-                    pendingImportErrors.clear();
-                    pendingImportErrors.addAll(errors);
+        viewModel.importFromExcel(uri, outcome -> {
+            List<String> errors = outcome.getErrors();
+            pendingImportErrors.clear();
+            pendingImportErrors.addAll(errors);
 
-                    String message = getString(R.string.import_success, count);
-                    if (errors.isEmpty()) {
-                        Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
-                        return;
-                    }
-
-                    int previewSize = Math.min(errors.size(), 5);
-                    String preview = android.text.TextUtils.join("\n", errors.subList(0, previewSize));
-                    new AlertDialog.Builder(this)
-                            .setTitle(R.string.import_error_report_title)
-                            .setMessage(message + "\n\n" + getString(R.string.import_partial_error, errors.size(), preview))
-                            .setPositiveButton(R.string.confirm, null)
-                            .setNegativeButton(R.string.retry_failed_rows, (dialog, which) -> retryFailedRows())
-                            .setNeutralButton(R.string.import_export_error_report, (dialog, which) -> {
-                                String filename = "import-errors-" + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.getDefault()).format(new Date()) + ".txt";
-                                errorReportLauncher.launch(filename);
-                            })
-                            .show();
-                });
-            } catch (Exception exception) {
-                runOnUiThread(() -> Toast.makeText(this, getString(R.string.import_failed) + ": " + exception.getMessage(), Toast.LENGTH_LONG).show());
+            String message = getString(R.string.import_success, outcome.getSuccessCount());
+            if (errors.isEmpty()) {
+                Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
+                return;
             }
-        }).start();
+
+            int previewSize = Math.min(errors.size(), 5);
+            String preview = android.text.TextUtils.join("\n", errors.subList(0, previewSize));
+            new AlertDialog.Builder(this)
+                    .setTitle(R.string.import_error_report_title)
+                    .setMessage(message + "\n\n" + getString(R.string.import_partial_error, errors.size(), preview))
+                    .setPositiveButton(R.string.confirm, null)
+                    .setNegativeButton(R.string.retry_failed_rows, (dialog, which) -> retryFailedRows())
+                    .setNeutralButton(R.string.import_export_error_report, (dialog, which) -> {
+                        String filename = "import-errors-" + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.getDefault()).format(new Date()) + ".txt";
+                        errorReportLauncher.launch(filename);
+                    })
+                    .show();
+        }, error -> Toast.makeText(this, getString(R.string.import_failed) + ": " + error.getMessage(), Toast.LENGTH_LONG).show());
     }
 
-
     private void retryFailedRows() {
-        new Thread(() -> {
-            DataTransferManager.RetryResult result = dataTransferManager.retryFailedRows();
-            runOnUiThread(() -> {
-                pendingImportErrors.clear();
-                pendingImportErrors.addAll(result.failedErrors);
+        viewModel.retryFailedRows(result -> {
+            List<String> failedErrors = result.failedErrors;
+            pendingImportErrors.clear();
+            pendingImportErrors.addAll(failedErrors);
 
-                if (result.failedErrors.isEmpty()) {
-                    Toast.makeText(this, getString(R.string.retry_failed_result, result.successCount), Toast.LENGTH_SHORT).show();
-                    return;
-                }
+            if (failedErrors.isEmpty()) {
+                Toast.makeText(this, getString(R.string.retry_failed_result, result.successCount), Toast.LENGTH_SHORT).show();
+                return;
+            }
 
-                int previewSize = Math.min(result.failedErrors.size(), 5);
-                String preview = android.text.TextUtils.join("\n", result.failedErrors.subList(0, previewSize));
-                new AlertDialog.Builder(this)
-                        .setTitle(R.string.import_error_report_title)
-                        .setMessage(getString(R.string.retry_failed_result, result.successCount)
-                                + "\n\n"
-                                + getString(R.string.import_partial_error, result.failedErrors.size(), preview))
-                        .setPositiveButton(R.string.confirm, null)
-                        .setNegativeButton(R.string.retry_with_fixed_file, (dialog, which) -> retryFileLauncher.launch(new String[]{
-                                "text/csv",
-                                "text/comma-separated-values",
-                                "*/*"
-                        }))
-                        .setNeutralButton(R.string.import_export_error_report, (dialog, which) -> {
-                            String filename = "import-errors-retry-" + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.getDefault()).format(new Date()) + ".txt";
-                            errorReportLauncher.launch(filename);
-                        })
-                        .show();
-            });
-        }).start();
+            int previewSize = Math.min(failedErrors.size(), 5);
+            String preview = android.text.TextUtils.join("\n", failedErrors.subList(0, previewSize));
+            new AlertDialog.Builder(this)
+                    .setTitle(R.string.import_error_report_title)
+                    .setMessage(getString(R.string.retry_failed_result, result.successCount)
+                            + "\n\n"
+                            + getString(R.string.import_partial_error, failedErrors.size(), preview))
+                    .setPositiveButton(R.string.confirm, null)
+                    .setNegativeButton(R.string.retry_with_fixed_file, (dialog, which) -> retryFileLauncher.launch(new String[]{
+                            "text/csv",
+                            "text/comma-separated-values",
+                            "*/*"
+                    }))
+                    .setNeutralButton(R.string.import_export_error_report, (dialog, which) -> {
+                        String filename = "import-errors-retry-" + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.getDefault()).format(new Date()) + ".txt";
+                        errorReportLauncher.launch(filename);
+                    })
+                    .show();
+        }, error -> Toast.makeText(this, getString(R.string.import_failed) + ": " + error.getMessage(), Toast.LENGTH_LONG).show());
     }
 
     private void handleRetryFileImport(Uri uri) {
@@ -167,52 +155,37 @@ public class SettingsActivity extends AppCompatActivity {
             return;
         }
         getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        new Thread(() -> {
-            try {
-                DataTransferManager.RetryResult result = dataTransferManager.retryFromCorrectedFile(uri);
-                runOnUiThread(() -> {
-                    pendingImportErrors.clear();
-                    pendingImportErrors.addAll(result.failedErrors);
-                    if (result.failedErrors.isEmpty()) {
-                        Toast.makeText(this, getString(R.string.retry_fixed_file_success, result.successCount), Toast.LENGTH_SHORT).show();
-                        return;
-                    }
-                    int previewSize = Math.min(result.failedErrors.size(), 5);
-                    String preview = android.text.TextUtils.join("\n", result.failedErrors.subList(0, previewSize));
-                    new AlertDialog.Builder(this)
-                            .setTitle(R.string.import_error_report_title)
-                            .setMessage(getString(R.string.retry_fixed_file_partial, result.successCount)
-                                    + "\n\n"
-                                    + getString(R.string.import_partial_error, result.failedErrors.size(), preview))
-                            .setPositiveButton(R.string.confirm, null)
-                            .setNeutralButton(R.string.import_export_error_report, (dialog, which) -> {
-                                String filename = "import-errors-fixed-file-" + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.getDefault()).format(new Date()) + ".txt";
-                                errorReportLauncher.launch(filename);
-                            })
-                            .show();
-                });
-            } catch (Exception exception) {
-                runOnUiThread(() -> Toast.makeText(this, getString(R.string.import_failed) + ": " + exception.getMessage(), Toast.LENGTH_LONG).show());
+        viewModel.retryFromCorrectedFile(uri, result -> {
+            List<String> failedErrors = result.failedErrors;
+            pendingImportErrors.clear();
+            pendingImportErrors.addAll(failedErrors);
+            if (failedErrors.isEmpty()) {
+                Toast.makeText(this, getString(R.string.retry_fixed_file_success, result.successCount), Toast.LENGTH_SHORT).show();
+                return;
             }
-        }).start();
+            int previewSize = Math.min(failedErrors.size(), 5);
+            String preview = android.text.TextUtils.join("\n", failedErrors.subList(0, previewSize));
+            new AlertDialog.Builder(this)
+                    .setTitle(R.string.import_error_report_title)
+                    .setMessage(getString(R.string.retry_fixed_file_partial, result.successCount)
+                            + "\n\n"
+                            + getString(R.string.import_partial_error, failedErrors.size(), preview))
+                    .setPositiveButton(R.string.confirm, null)
+                    .setNeutralButton(R.string.import_export_error_report, (dialog, which) -> {
+                        String filename = "import-errors-fixed-file-" + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.getDefault()).format(new Date()) + ".txt";
+                        errorReportLauncher.launch(filename);
+                    })
+                    .show();
+        }, error -> Toast.makeText(this, getString(R.string.import_failed) + ": " + error.getMessage(), Toast.LENGTH_LONG).show());
     }
 
     private void handleExportErrorReport(Uri uri) {
         if (uri == null || pendingImportErrors.isEmpty()) {
             return;
         }
-        new Thread(() -> {
-            try (OutputStream outputStream = getContentResolver().openOutputStream(uri)) {
-                if (outputStream == null) {
-                    throw new IllegalStateException("Output stream unavailable");
-                }
-                String content = android.text.TextUtils.join("\n", pendingImportErrors);
-                outputStream.write(content.getBytes(StandardCharsets.UTF_8));
-                outputStream.flush();
-                runOnUiThread(() -> Toast.makeText(this, R.string.import_error_report_saved, Toast.LENGTH_SHORT).show());
-            } catch (Exception exception) {
-                runOnUiThread(() -> Toast.makeText(this, getString(R.string.export_failed) + ": " + exception.getMessage(), Toast.LENGTH_LONG).show());
-            }
-        }).start();
+        String content = android.text.TextUtils.join("\n", pendingImportErrors);
+        viewModel.saveErrorReport(uri, content,
+                () -> Toast.makeText(this, R.string.import_error_report_saved, Toast.LENGTH_SHORT).show(),
+                error -> Toast.makeText(this, getString(R.string.export_failed) + ": " + error.getMessage(), Toast.LENGTH_LONG).show());
     }
 }

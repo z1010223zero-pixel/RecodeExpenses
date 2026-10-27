@@ -20,9 +20,13 @@ import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class DatabaseProvider {
     private static AppDatabase database;
+    // 首建库的默认数据种子只跑一次，用单线程执行器避免裸线程且保证顺序。
+    private static final ExecutorService SEED_EXECUTOR = Executors.newSingleThreadExecutor();
     private static final Migration MIGRATION_1_2 = new Migration(1, 2) {
         @Override
         public void migrate(SupportSQLiteDatabase db) {
@@ -263,10 +267,10 @@ public class DatabaseProvider {
     }
 
     private static void seedDefaultsIfNeeded(AppDatabase database) {
-        new Thread(() -> {
+        SEED_EXECUTOR.execute(() -> {
             seedDefaultCategoriesIfNeeded(database.categoryDao(), database);
             seedDefaultLedgerIfNeeded(database.ledgerDao());
-        }).start();
+        });
     }
 
     private static void seedDefaultCategoriesIfNeeded(CategoryDao categoryDao, AppDatabase database) {

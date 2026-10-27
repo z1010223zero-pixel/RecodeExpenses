@@ -10,7 +10,7 @@ import com.example.recordexpenses.ui.AppViewModelFactory
 
 class AppContainer(context: Context) {
 
-    private val appContext = context.applicationContext
+    val appContext = context.applicationContext
 
     val transactionStore: TransactionStore by lazy {
         RoomTransactionStore(DatabaseProvider.getDatabase(appContext).expenseDao())
@@ -23,6 +23,10 @@ class AppContainer(context: Context) {
     val expenseRepository: ExpenseRepository by lazy { ExpenseRepository(appContext) }
 
     val journalRepository: JournalRepository by lazy { JournalRepository(appContext) }
+
+    val profileStore: ProfileStore by lazy { ProfileStore(appContext) }
+
+    val dataTransferManager: DataTransferManager by lazy { DataTransferManager(appContext) }
 
     val viewModelFactory: ViewModelProvider.Factory by lazy { AppViewModelFactory(this) }
 }

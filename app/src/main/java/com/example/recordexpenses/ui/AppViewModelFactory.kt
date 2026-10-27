@@ -20,6 +20,21 @@ class AppViewModelFactory(private val container: AppContainer) : ViewModelProvid
             modelClass.isAssignableFrom(DiscoverViewModel::class.java) ->
                 DiscoverViewModel(container.journalRepository)
 
+            modelClass.isAssignableFrom(SettingsViewModel::class.java) ->
+                SettingsViewModel(container.appContext, container.dataTransferManager)
+
+            modelClass.isAssignableFrom(BillViewModel::class.java) ->
+                BillViewModel(container.expenseRepository)
+
+            modelClass.isAssignableFrom(MyViewModel::class.java) ->
+                MyViewModel(container.expenseRepository)
+
+            modelClass.isAssignableFrom(LedgerManagementViewModel::class.java) ->
+                LedgerManagementViewModel(container.expenseRepository, container.profileStore)
+
+            modelClass.isAssignableFrom(CategoryManagementViewModel::class.java) ->
+                CategoryManagementViewModel(container.expenseRepository)
+
             else -> throw IllegalArgumentException("Unknown ViewModel class: " + modelClass.name)
         }
         @Suppress("UNCHECKED_CAST")
