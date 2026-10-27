@@ -81,3 +81,43 @@
 - [x] 界面替换：`SettingsActivity`（5 处）、`BillActivity`（1）、`MyFragment`（1，回调加 `isAdded()` 防护）、`LedgerManagementActivity`（3）、`CategoryManagementActivity`（4）
 - [x] `DatabaseProvider.seedDefaultsIfNeeded` 改单线程 `ExecutorService`（裸线程清零，保持异步种子语义）
 - [x] 验收：`grep "new Thread|runOnUiThread" app/src/main` 清零；沙箱 `assembleDebug` + `testDebugUnitTest` 全绿
+
+## P2 功能收尾大纲（2026-10-28 起，逐步执行、每步提交推送）
+
+> 依据 PRD V1 范围（doc/prd.md §2.1）与 progress.md Sprint4 计划盘点，目标：V1 功能全部落地。
+> 语音记账 / AI 自动入账 PRD 明确不做（V2 预留），`DraftSource.VOICE/AI_TEXT` 保持架构预留。
+
+### P2-1 每日记账提醒（PRD §5.7.1，当前仅存开关）
+- [ ] 通知基建：渠道 `reminders`、通知构建（点通知直达 RecordActivity）、API 33+ POST_NOTIFICATIONS 处理
+- [ ] WorkManager 每日调度（`androidx.work`，时间变更 REPLACE），时间计算抽纯函数 JVM 单测
+- [ ] 设置页：开关接调度 + 新增「提醒时间」行（TimePicker，存 ProfileStore）
+
+### P2-2 周期提醒（PRD §5.7.2，reminders 表/DAO 已备未用）
+- [ ] ReminderDao 补全（listAll/update/delete/toggle）；ReminderRepository + AppContainer 注册
+- [ ] 周期提醒管理页（列表/新增/删除/启停：名称 + 每月几号或每 N 天 + 备注），每日 Worker 扫描到期项通知
+
+### P2-3 异常消费提醒（PRD §5.4）
+- [ ] AnomalyPolicy 纯函数（当日类目消费 > 近 30 天日均 × 1.8）+ JVM 单测
+- [ ] 记账成功后异步检查，触发本地通知；同日同类目只提醒一次
+
+### P2-4 CSV 导入预览与反馈（Sprint4 计划 3）
+- [ ] DataTransferManager dry-run 解析：总行数/可导入数/日期范围，导入前弹预览确认
+- [ ] 导入完成反馈补充目标账本与时间范围
+
+### P2-5 发现页收尾（Sprint4 计划 4/6/7）
+- [ ] 周视图切换与日期筛选联动跨月周范围
+- [ ] 「全部」页聚合规则收口（总览流）
+- [ ] 聊天流时间分隔与连续消息分组
+
+### P2-6 占位功能补全
+- [ ] 关于应用（Settings/MyFragment）→ 关于对话框（版本/描述）
+- [ ] 账号页「导出资料」→ 导出 JSON；「退出登录」→ 确认后重置本地资料
+
+### P2-7 技术遗留收口（T9 部分）
+- [ ] DetailsScreenController.refresh 请求去重
+- [ ] DiscoverViewModel.buildImageMap N+1 → 批量查询
+- StateFlow 生命周期迁移维持 PRD §8 已确认决策（回调式），列入 V1.5 候选，不做
+
+### 验证约定
+- 每步：instabox builder 沙箱 `assembleDebug` + `testDebugUnitTest` 全绿 → commit → push
+- 通知/提醒运行时行为无法在沙箱模拟，靠纯逻辑单测 + 构建验证，真机行为待用户验证
