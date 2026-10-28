@@ -46,6 +46,7 @@ public class RecordActivity extends AppCompatActivity implements CategoryAdapter
     private List<com.example.recordexpenses.model.Ledger> transferTargets;
     private com.example.recordexpenses.model.Ledger selectedTargetLedger;
     private RecordViewModel viewModel;
+    private ProfileStore profileStore;
     private int currentType = 0; // 0: 支出, 1: 收入, 2: 转账
     private Category selectedCategory;
     private String amountText = "0";
@@ -65,6 +66,7 @@ public class RecordActivity extends AppCompatActivity implements CategoryAdapter
         AppContainer container = ((RecordExpensesApp) getApplication()).getContainer();
         viewModel = new ViewModelProvider(this, container.getViewModelFactory())
                 .get(RecordViewModel.class);
+        profileStore = new ProfileStore(this);
         receiptLauncher = registerForActivityResult(
                 new androidx.activity.result.contract.ActivityResultContracts.GetMultipleContents(),
                 uris -> {
@@ -125,6 +127,7 @@ public class RecordActivity extends AppCompatActivity implements CategoryAdapter
         findViewById(R.id.tv_receipt).setOnClickListener(v -> receiptLauncher.launch("image/*"));
         findViewById(R.id.tv_tags).setOnClickListener(v -> showTagsDialog());
         findViewById(R.id.tv_voice).setOnClickListener(v -> startVoiceRecognition());
+        findViewById(R.id.tv_ai).setOnClickListener(v -> startAiParsing());
         tvSelectedCategory.setOnClickListener(v -> {
             if (currentType == TYPE_TRANSFER) {
                 showTransferTargetPicker();
@@ -495,6 +498,82 @@ public class RecordActivity extends AppCompatActivity implements CategoryAdapter
         showAmountPanel();
         Toast.makeText(this, anyFilled ? summary.toString() : getString(R.string.voice_parse_empty),
                 Toast.LENGTH_LONG).show();
+    }
+
+    /** 大模型自动记账（PRD V2）：粘贴账单文本 → AI 解析草稿 → 确认后填表单。 */
+    private void startAiParsing() {
+        if (!profileStore.isAiConfigured()) {
+            Toast.makeText(this, R.string.ai_not_configured, Toast.LENGTH_LONG).show();
+            startActivity(new Intent(this, SettingsActivity.class));
+            return;
+        }
+        final android.widget.EditText input = new android.widget.EditText(this);
+        input.setHint(R.string.ai_parse_hint);
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        input.setMinLines(2);
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.ai_parse_title)
+                .setMessage(R.string.ai_parse_hint)
+                .setView(input)
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.confirm, (dialog, which) -> {
+                    String text = input.getText().toString().trim();
+                    if (text.isEmpty()) {
+                        return;
+                    }
+                    Toast.makeText(this, R.string.ai_parsing, Toast.LENGTH_SHORT).show();
+                    viewModel.aiDraft(profileStore.getAiEndpoint(), profileStore.getAiModel(),
+                            profileStore.getAiApiKey(), text, currentType,
+                            draft -> {
+                                if (!isFinishing() && !isDestroyed()) {
+                                    if (draft == null) {
+                                        Toast.makeText(this, R.string.ai_parse_failed, Toast.LENGTH_LONG).show();
+                                    } else {
+                                        confirmAiDraft(draft);
+                                    }
+                                }
+                            },
+                            error -> {
+                                Log.e(TAG, "aiDraft failed", error);
+                                Toast.makeText(this, getString(R.string.ai_parse_failed)
+                                        + ": " + error.getMessage(), Toast.LENGTH_LONG).show();
+                            });
+                })
+                .show();
+    }
+
+    private void confirmAiDraft(com.example.recordexpenses.domain.AiEntryPolicy.AiDraft draft) {
+        String message = getString(R.string.ai_draft_summary,
+                draft.getType() == 1 ? getString(R.string.income) : getString(R.string.expense),
+                String.format(Locale.getDefault(), "%.2f", draft.getAmount()),
+                draft.getCategory().isEmpty() ? getString(R.string.not_set) : draft.getCategory(),
+                draft.getNote().isEmpty() ? getString(R.string.not_set) : draft.getNote());
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.ai_draft_confirm_title)
+                .setMessage(message)
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.confirm, (dialog, which) -> applyAiDraft(draft))
+                .show();
+    }
+
+    private void applyAiDraft(com.example.recordexpenses.domain.AiEntryPolicy.AiDraft draft) {
+        switchType(draft.getType());
+        double amount = draft.getAmount();
+        amountText = amount % 1 == 0 ? String.valueOf((long) amount) : String.valueOf(amount);
+        if (!draft.getCategory().isEmpty()) {
+            for (Category category : categories) {
+                if (category.getName().equals(draft.getCategory())) {
+                    selectedCategory = category;
+                    adapter.setSelectedCategoryName(category.getName());
+                    break;
+                }
+            }
+        }
+        noteText = draft.getNote();
+        updateAmountDisplay();
+        showAmountPanel();
+        Toast.makeText(this, R.string.ai_draft_applied, Toast.LENGTH_SHORT).show();
     }
 
     private void resetEntryForNext() {

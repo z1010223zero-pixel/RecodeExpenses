@@ -115,6 +115,7 @@ public class SettingsActivity extends AppCompatActivity {
         }));
         findViewById(R.id.row_recycle_bin).setOnClickListener(v ->
                 startActivity(new Intent(this, RecycleBinActivity.class)));
+        findViewById(R.id.row_ai_config).setOnClickListener(v -> showAiConfigDialog());
         findViewById(R.id.row_category_manage).setOnClickListener(v ->
                 startActivity(new Intent(this, CategoryManagementActivity.class)));
         findViewById(R.id.row_ledger_manage).setOnClickListener(v ->
@@ -236,6 +237,51 @@ public class SettingsActivity extends AppCompatActivity {
         switchSecurity.setChecked(enabled);
         suppressSecurityToggle = false;
         profileStore.setSecurityEnabled(enabled);
+    }
+
+    /** AI 记账服务配置（P6-2）：endpoint/model/apiKey，OpenAI 兼容接口。 */
+    private void showAiConfigDialog() {
+        android.widget.LinearLayout layout = new android.widget.LinearLayout(this);
+        layout.setOrientation(android.widget.LinearLayout.VERTICAL);
+        int padding = (int) (20 * getResources().getDisplayMetrics().density);
+        layout.setPadding(padding, padding, padding, padding);
+        android.widget.EditText etEndpoint = new android.widget.EditText(this);
+        etEndpoint.setHint(R.string.ai_config_endpoint_hint);
+        etEndpoint.setText(profileStore.getAiEndpoint());
+        etEndpoint.setInputType(android.text.InputType.TYPE_TEXT_VARIATION_URI);
+        android.widget.EditText etModel = new android.widget.EditText(this);
+        etModel.setHint(R.string.ai_config_model_hint);
+        etModel.setText(profileStore.getAiModel());
+        android.widget.EditText etKey = new android.widget.EditText(this);
+        etKey.setHint(R.string.ai_config_key_hint);
+        etKey.setText(profileStore.getAiApiKey());
+        layout.addView(label(R.string.ai_config_endpoint_label));
+        layout.addView(etEndpoint);
+        layout.addView(label(R.string.ai_config_model_label));
+        layout.addView(etModel);
+        layout.addView(label(R.string.ai_config_key_label));
+        layout.addView(etKey);
+
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.ai_config)
+                .setView(layout)
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.confirm, (dialog, which) -> {
+                    profileStore.setAiConfig(
+                            etEndpoint.getText().toString().trim(),
+                            etModel.getText().toString().trim(),
+                            etKey.getText().toString().trim());
+                    Toast.makeText(this, R.string.ai_config_saved, Toast.LENGTH_SHORT).show();
+                })
+                .show();
+    }
+
+    private TextView label(int textResId) {
+        TextView view = new TextView(this);
+        view.setText(textResId);
+        view.setTextColor(ContextCompat.getColor(this, R.color.textSecondary));
+        view.setTextSize(12f);
+        return view;
     }
 
     private void showAboutDialog() {        String version;

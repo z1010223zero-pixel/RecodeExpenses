@@ -188,9 +188,8 @@
 - [x] 记账页语音入口（金额面板）：ACTION_RECOGNIZE_SPEECH → 自动填金额/分类/备注，无识别服务容错提示
 
 ### P6-2 大模型自动记账（DraftSource.AI_TEXT 架构预留启用）
-- [ ] 设置页 AI 配置：endpoint / model / apiKey（ProfileStore 存储，OpenAI 兼容）
-- [ ] 记账页 AI 解析入口：文本 → chat/completions → JSON 草稿 → 确认后填表单；
-  解析失败容错提示；未配置时引导设置
+- [x] 设置页 AI 配置（endpoint/model/apiKey 存 ProfileStore，OpenAI 兼容）；AiChatClient（HttpURLConnection）+ AiEntryPolicy（prompt 构造/响应提取/草稿规整纯逻辑 9 个单测，testImplementation 引入真实 org.json）
+- [x] 记账页 AI 解析入口：文本 → 草稿确认弹窗 → 填表单（自动切收支 tab）；未配置引导设置，失败容错
 
 ### P6-3 支付通知监听（公众号联动的替代实现，实验性）
 - [ ] NotificationListenerService + 支付关键词/金额正则解析（纯逻辑单测）

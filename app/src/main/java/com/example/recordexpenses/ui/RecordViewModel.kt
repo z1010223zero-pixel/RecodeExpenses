@@ -66,6 +66,29 @@ class RecordViewModel(
         launchIo(onError, { repository.saveExpenseImages(expenseId, uris) }) { onDone.run() }
     }
 
+    /** 大模型自动记账（P6-2，DraftSource.AI_TEXT）：文本经 chat/completions 解析为草稿。 */
+    fun aiDraft(
+        endpoint: String,
+        model: String,
+        apiKey: String,
+        userText: String,
+        type: Int,
+        onResult: Consumer<com.example.recordexpenses.domain.AiEntryPolicy.AiDraft?>,
+        onError: Consumer<Throwable>
+    ) {
+        launchIo(onError, {
+            val categoryNames = repository.getCategoriesByType(type).map { it.getName() }
+            val prompt = com.example.recordexpenses.domain.AiEntryPolicy.buildPrompt(userText, categoryNames)
+            val response = com.example.recordexpenses.AiChatClient.chatCompletion(
+                endpoint, model, apiKey, prompt,
+                com.example.recordexpenses.domain.AiEntryPolicy.DEFAULT_TIMEOUT_MILLIS
+            )
+            val content = com.example.recordexpenses.domain.AiEntryPolicy.extractContent(response)
+                ?: throw IllegalStateException("AI 返回内容无法解析")
+            com.example.recordexpenses.domain.AiEntryPolicy.extractDraftFromContent(content, categoryNames)
+        }) { onResult.accept(it) }
+    }
+
     /** 转账可选的转入账本：当前活动账本之外的全部账本。 */
     fun loadTransferTargets(onLoaded: Consumer<List<com.example.recordexpenses.model.Ledger>>,
                             onError: Consumer<Throwable>) {

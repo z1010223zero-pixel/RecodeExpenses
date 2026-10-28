@@ -17,6 +17,9 @@ public class ProfileStore {
     private static final String KEY_REMINDER_TIME = "reminder_time";
     private static final String KEY_SECURITY_ENABLED = "security_enabled";
     private static final String KEY_PIN_HASH = "pin_hash";
+    private static final String KEY_AI_ENDPOINT = "ai_endpoint";
+    private static final String KEY_AI_MODEL = "ai_model";
+    private static final String KEY_AI_API_KEY = "ai_api_key";
     private static final String KEY_ACTIVE_LEDGER_ID = "active_ledger_id";
     private static final String KEY_DETAILS_AMOUNT_HIDDEN = "details_amount_hidden";
 
@@ -103,6 +106,31 @@ public class ProfileStore {
 
     public void setPinHash(String pinHash) {
         preferences.edit().putString(KEY_PIN_HASH, pinHash).apply();
+    }
+
+    /** AI 记账服务配置（P6-2，OpenAI 兼容 chat/completions）；endpoint 为空视为未配置。 */
+    public String getAiEndpoint() {
+        return preferences.getString(KEY_AI_ENDPOINT, "");
+    }
+
+    public String getAiModel() {
+        return preferences.getString(KEY_AI_MODEL, "");
+    }
+
+    public String getAiApiKey() {
+        return preferences.getString(KEY_AI_API_KEY, "");
+    }
+
+    public void setAiConfig(String endpoint, String model, String apiKey) {
+        preferences.edit()
+                .putString(KEY_AI_ENDPOINT, endpoint == null ? "" : endpoint.trim())
+                .putString(KEY_AI_MODEL, model == null ? "" : model.trim())
+                .putString(KEY_AI_API_KEY, apiKey == null ? "" : apiKey.trim())
+                .apply();
+    }
+
+    public boolean isAiConfigured() {
+        return !getAiEndpoint().isEmpty() && !getAiModel().isEmpty();
     }
 
     /** 一次性事件标记（如当日异常消费已提醒过），key 会带日期等上下文由调用方拼装。 */
