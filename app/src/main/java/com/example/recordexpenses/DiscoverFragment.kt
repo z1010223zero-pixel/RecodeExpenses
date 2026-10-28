@@ -327,9 +327,12 @@ class DiscoverFragment : Fragment() {
     }
 
     private fun onImagesPicked(uris: List<Uri>) {
-        // content:// 的临时读授权重启即失效，先拷进应用私有目录再入库
+        // content:// 的临时读授权重启即失效，先拷进应用私有目录再入库；
+        // context 必须在主线程先取好：IO 协程执行时 Fragment 可能已 detach，
+        // 此时 requireContext() 会抛 IllegalStateException
+        val appContext = requireContext().applicationContext
         viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
-            val persisted = uris.take(9).mapNotNull { LocalImageStore.persist(requireContext(), it) }
+            val persisted = uris.take(9).mapNotNull { LocalImageStore.persist(appContext, it) }
             withContext(Dispatchers.Main) {
                 if (persisted.isNotEmpty()) {
                     selectedImageUris = persisted

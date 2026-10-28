@@ -225,4 +225,33 @@ public class CsvExpenseParserTest {
     private String formatDate(java.util.Date date) {
         return new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(date);
     }
+
+    @Test
+    public void splitCsvRecordsHandlesCrlfAndNoTrailingNewline() {
+        java.util.List<String> records = CsvExpenseParser.splitCsvRecords(
+                "a,b\r\n1,2\r\n3,4");
+        Assert.assertEquals(3, records.size());
+        Assert.assertEquals("3,4", records.get(2));
+    }
+
+    @Test
+    public void splitCsvRecordsKeepsEmptyMiddleLines() {
+        // 空行保留为空记录，导入路径按「字段数量不足」记为失败行
+        java.util.List<String> records = CsvExpenseParser.splitCsvRecords("a,b\n\nc,d");
+        Assert.assertEquals(3, records.size());
+        Assert.assertEquals("", records.get(1));
+    }
+
+    @Test
+    public void splitCsvRecordsUnterminatedQuoteTakesRestAsOneRecord() {
+        java.util.List<String> records = CsvExpenseParser.splitCsvRecords("a,\"未闭合\n还有内容");
+        Assert.assertEquals(1, records.size());
+    }
+
+    @Test
+    public void splitCsvRecordsEmptyContentGivesEmptyList() {
+        Assert.assertTrue(CsvExpenseParser.splitCsvRecords("").isEmpty());
+        // 只有换行：一条空记录
+        Assert.assertEquals(1, CsvExpenseParser.splitCsvRecords("\n").size());
+    }
 }

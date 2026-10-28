@@ -1073,25 +1073,28 @@ internal fun UriImage(
                 }
             },
             update = { imageView ->
-                val key = uri ?: ""
+                // tag 同时记录 uri 与目标尺寸：首次 update 发生在布局前（宽高为 0，
+                // 走 512px 兜底），布局给出真实尺寸后需要按新尺寸重解码，
+                // 否则大图会一直停留在 512px 的模糊版本
+                val targetWidth = maxOf(imageView.width, 512)
+                val targetHeight = maxOf(imageView.height, 512)
+                val key = (uri ?: "") + "@" + targetWidth + "x" + targetHeight
                 if (imageView.tag == key) {
-                    // 重组但 uri 未变时跳过，避免反复解码
+                    // 重组但 uri/尺寸都未变时跳过，避免反复解码
                     return@AndroidView
                 }
                 imageView.tag = key
-                if (key.isEmpty()) {
+                if (uri.isNullOrEmpty()) {
                     imageView.setImageResource(fallbackRes)
                     return@AndroidView
                 }
                 // IO 线程按视图尺寸降采样解码：原实现 setImageURI 在主线程
                 // 全尺寸同步解码且每次重组重复执行，照片流滚动必卡顿且易 OOM
-                val targetWidth = maxOf(imageView.width, 512)
-                val targetHeight = maxOf(imageView.height, 512)
                 val context = imageView.context
                 scope.launch(Dispatchers.IO) {
-                    val bitmap = decodeDownsampledBitmap(context, Uri.parse(key), targetWidth, targetHeight)
+                    val bitmap = decodeDownsampledBitmap(context, Uri.parse(uri), targetWidth, targetHeight)
                     withContext(Dispatchers.Main) {
-                        // 期间视图可能已被复用指向新 uri，过期结果直接丢弃
+                        // 期间视图可能已被复用指向新 uri/尺寸，过期结果直接丢弃
                         if (imageView.tag == key) {
                             if (bitmap != null) {
                                 imageView.setImageBitmap(bitmap)

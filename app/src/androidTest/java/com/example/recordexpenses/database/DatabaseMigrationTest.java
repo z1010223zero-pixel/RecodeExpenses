@@ -219,7 +219,8 @@ public class DatabaseMigrationTest {
         });
 
         Assert.assertTrue(hasColumn(migrated, "expenses", "tags"));
-        Assert.assertEquals(1, countOf(migrated, "SELECT COUNT(*) FROM expense_images"));
+        Assert.assertEquals(1, countOf(migrated, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' "
+                + "AND name = 'expense_images'"));
         Assert.assertEquals(1, countOf(migrated, "SELECT COUNT(*) FROM sqlite_master WHERE type='index' "
                 + "AND name = 'index_expense_images_expenseId'"));
         Cursor row = migrated.query("SELECT tags FROM expenses LIMIT 1");
@@ -228,9 +229,10 @@ public class DatabaseMigrationTest {
         row.close();
     }
 
-    /** v6 时点 schema：v5 基础上带 v6 的五个索引。 */
+    /** v6 时点 schema：v3 基础上补 v4→v5 的 kind 列与 v6 的五个索引。 */
     private void createV6Schema(SQLiteDatabase db) {
         createV3Schema(db);
+        db.execSQL("ALTER TABLE journals ADD COLUMN kind TEXT NOT NULL DEFAULT 'diary'");
         for (String statement : DatabaseProvider.migration5To6Statements()) {
             db.execSQL(statement);
         }

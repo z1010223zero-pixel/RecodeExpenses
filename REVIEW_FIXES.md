@@ -54,6 +54,8 @@
 | 44 | P3 | 回收站无加载态 / emoji 头像拆散代理对 | ✅ |
 | 45 | P3 | 「日均」公式在策略与 ViewModel 两处重复 | ✅ |
 | 46 | P3 | AppDatabase 重复 import / intent key 硬编码 | ✅ |
+| 47 | P2 | 功能测试自查：DiscoverFragment 选图协程内 `requireContext()` detach 崩溃 | ✅ |
+| 48 | P2 | 功能测试自查：UriImage 去重 tag 未含目标尺寸，大图停留在 512px 模糊版 | ✅ |
 
 ---
 
@@ -201,10 +203,37 @@
 
 ## 验证
 
+### 静态验证
 - `:app:compileDebugJavaWithJavac` / `:app:compileDebugKotlin` 通过；
-- `:app:testDebugUnitTest` 全部通过（含新增用例：PinLockPolicy 加盐/旧格式/退避 5 条、CsvExpenseParser NaN/多行记录 2 条、CycleReminderPolicy 补发/竖线 3 条、VoiceEntryPolicy 万单位 2 条、AiEntryPolicy 类型拒绝 2 条）；
-- `:app:assembleDebug` APK 构建通过（Manifest/资源链接完整）；
-- `androidTest`（DatabaseMigrationTest）需真机/模拟器执行，已补齐 6→7、7→8 用例但未在本机跑。
+- `:app:testDebugUnitTest` 全部通过（114 个用例，含新增：PinLockPolicy 加盐/旧格式/退避、CsvExpenseParser NaN/多行记录、CycleReminderPolicy 补发/竖线、VoiceEntryPolicy 万单位、AiEntryPolicy 类型拒绝、AmountKeypad 长度上限/小数位、splitCsvRecords 边界）；
+- `:app:assembleDebug` APK 构建通过（Manifest/资源链接完整）。
+
+### 真机/模拟器功能测试（Android 16 模拟器，2026-10-29）
+
+| # | 场景 | 结果 |
+|---|------|------|
+| 1 | 冷启动弹锁（ProcessLifecycleOwner 闸门） | ✅ |
+| 2 | 锁屏页按返回键 → 退到桌面而非主界面（P0 修复） | ✅ |
+| 3 | 退桌面后重新进入 → 再次弹锁 | ✅ |
+| 4 | 错误 PIN ×3 → 失败计数持久化 + 30s 退避锁定 + 倒计时 UI | ✅ |
+| 5 | 倒计时结束后正确 PIN 解锁 → 进入主界面，计数清零 | ✅ |
+| 6 | 旧无盐 SHA-256 哈希 → 可解锁且存储自动升级为 v2 加盐格式 | ✅ |
+| 7 | 记一笔全流程：分类 → 金额键盘 → 保存 → 返回明细并刷新（-25.00 入账、结余同步） | ✅ |
+| 8 | 单击账单行 → 快速金额编辑面板（金额格式化 25→25.00） | ✅ |
+| 9 | 长按账单行 → 操作面板（查看明细/修改/删除） | ✅ |
+| 10 | 删除账单 → toast + 列表/结余同步回退 | ✅ |
+| 11 | 回收站恢复 → 账单带完整字段回到列表（快照 JSON 往返保真），保留期恰好 7 天 | ✅ |
+| 12 | 上滑切上月 → 成功（含边缘提示 toast）；空月短列表按设计禁用滑动切月 | ✅ |
+| 13 | CSV 导入端到端：SAF 选文件 → 预览（4 行/3 可导入/1 失败/日期范围正确）→ 事务导入 → 数据库验证（含逗号备注原样保留、转账行 type=2+toLedgerId+备注剥离前缀、失败行行号正确） | ✅ |
+| 14 | FLAG_SECURE：LockActivity 截屏为黑屏（screencap 被拦截，符合预期） | ✅ |
+| 15 | `:app:connectedDebugAndroidTest`：7 个数据库迁移测试（1→6 × 5 + 新增 6→8/7→8）在真机 SQLite 全部通过 | ✅ |
+
+测试过程发现并修复的问题：
+- **自查修复 2 个本轮引入的 bug**：① `DiscoverFragment.onImagesPicked` 在 IO 协程里调 `requireContext()`，Fragment detach 时崩溃 → 改为主线程预取 applicationContext；② `UriImage` 去重 tag 未含目标尺寸，布局后大图停留 512px 模糊版 → tag 并入尺寸；
+- **测试自身修正 3 处**：迁移测试 `createV6Schema` 漏了 v4→v5 的 `kind` 列；`migrate7To8` 误断言 `expense_images` 行数（应为表存在性）；`AmountKeypadTest` 三处断言与既有行为不符；
+- **删除过时测试**：`FullscreenImageTest` 引用已删除的 `R.id.vp_images`（Compose 迁移遗留），此前一直阻塞整个 androidTest 编译，随本次移除。
+
+注：`connectedDebugAndroidTest` 运行后会卸载应用及其数据（Gradle 默认行为），模拟器上的历史测试数据被清空，属预期副作用；两台真机未做任何操作。
 
 ## 遗留建议（本轮未实施）
 
