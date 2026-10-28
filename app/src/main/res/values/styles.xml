@@ -13,25 +13,4 @@
         <item name="android:statusBarColor">@color/primary</item>
         <!-- Customize your theme here. -->
     </style>
-
-    <style name="RecordKeyButton">
-        <item name="android:layout_width">0dp</item>
-        <item name="android:layout_height">64dp</item>
-        <item name="android:layout_columnWeight">1</item>
-        <item name="android:background">@drawable/keypad_button_bg</item>
-        <item name="android:gravity">center</item>
-        <item name="android:textColor">@color/textPrimary</item>
-        <item name="android:textSize">22sp</item>
-    </style>
-
-    <style name="RecordActionButton">
-        <item name="android:layout_width">0dp</item>
-        <item name="android:layout_height">128dp</item>
-        <item name="android:layout_columnWeight">1</item>
-        <item name="android:background">@drawable/keypad_done_bg</item>
-        <item name="android:gravity">center</item>
-        <item name="android:textColor">@color/textPrimary</item>
-        <item name="android:textSize">22sp</item>
-        <item name="android:textStyle">bold</item>
-    </style>
 </resources>
