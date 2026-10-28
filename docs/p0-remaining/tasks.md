@@ -148,3 +148,14 @@
 
 ### 验证约定
 - 每步：instabox builder 沙箱 `assembleDebug` + `testDebugUnitTest` 全绿 → commit → push
+
+## P4 收尾（2026-10-28）
+
+- [x] 后台返回锁屏校验：RecordExpensesApp 注册 ActivityLifecycleCallbacks，
+  任何「进入前台」瞬间（含冷启动）且启动密码开启时盖出 LockActivity；
+  NavigationActivity 的自查跳转删除（统一闸门避免双重跳转），
+  LockActivity 自身恢复不重复触发
+- [x] CSV 转账行兼容：导出类型列「转账」+ 备注编码「转入:账本名 [原备注]」；
+  CsvExpenseParser 识别「转」关键字（TYPE_TRANSFER=2）；导入按账本名反查
+  toLedgerId 落库，标记缺失或账本不存在记为失败行；预览统计自动覆盖。
+  修复了原导出逻辑把转账（type=2）误标为「支出」的 bug

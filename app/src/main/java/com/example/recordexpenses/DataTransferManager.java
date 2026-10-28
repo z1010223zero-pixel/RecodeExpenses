@@ -5,6 +5,7 @@ import android.net.Uri;
 
 import com.example.recordexpenses.database.DatabaseProvider;
 import com.example.recordexpenses.model.Expense;
+import com.example.recordexpenses.model.Ledger;
 
 import java.io.ByteArrayOutputStream;
 import java.io.BufferedReader;
@@ -60,14 +61,59 @@ public class DataTransferManager {
             writer.write(String.join(",", HEADERS));
             writer.newLine();
             for (Expense expense : expenses) {
-                String type = expense.getType() == ExpenseRepository.TYPE_INCOME ? TYPE_INCOME : TYPE_EXPENSE;
-                String note = escapeCsv(expense.getNote());
-                String category = escapeCsv(expense.getCategory());
-                writer.write(dateFormat.format(expense.getDate()) + "," + category + "," + type + "," + expense.getAmount() + "," + note);
+                writer.write(exportLine(expense));
                 writer.newLine();
             }
             writer.flush();
         }
+    }
+
+    /** 单行序列化；转账行类型写「转账」，转入账本以「转入:账本名」编码在备注列。 */
+    private String exportLine(Expense expense) {
+        String category = escapeCsv(expense.getCategory());
+        String type;
+        String note = expense.getNote() == null ? "" : expense.getNote().trim();
+        if (expense.getType() == ExpenseRepository.TYPE_INCOME) {
+            type = TYPE_INCOME;
+            note = escapeCsv(note);
+        } else if (expense.getType() == CsvExpenseParser.TYPE_TRANSFER) {
+            type = CsvExpenseParser.TYPE_TRANSFER_TEXT;
+            String targetName = ledgerNameById(expense.getToLedgerId());
+            String transferNote = targetName == null
+                    ? note
+                    : (CsvExpenseParser.TRANSFER_NOTE_PREFIX + targetName
+                        + (note.isEmpty() ? "" : " " + note));
+            note = escapeCsv(transferNote.trim());
+        } else {
+            type = TYPE_EXPENSE;
+            note = escapeCsv(note);
+        }
+        return dateFormat.format(expense.getDate()) + "," + category + "," + type + ","
+                + expense.getAmount() + "," + note;
+    }
+
+    private String ledgerNameById(Long ledgerId) {
+        if (ledgerId == null) {
+            return null;
+        }
+        for (Ledger ledger : expenseRepository.getAllLedgers()) {
+            if (ledger.getId() == ledgerId) {
+                return ledger.getName();
+            }
+        }
+        return null;
+    }
+
+    private Long findLedgerIdByName(String name) {
+        if (name == null || name.isEmpty()) {
+            return null;
+        }
+        for (Ledger ledger : expenseRepository.getAllLedgers()) {
+            if (ledger.getName().equals(name)) {
+                return ledger.getId();
+            }
+        }
+        return null;
     }
 
     public List<String> getLastImportErrors() {
@@ -131,6 +177,36 @@ public class DataTransferManager {
         return new Expense(row.category, row.amount, type, row.date, row.note);
     }
 
+    private void recordFailedLine(int lineNo, String line, String reason) {
+        String excerpt = line.length() > 60 ? line.substring(0, 60) + "..." : line;
+        lastImportErrors.add("第" + lineNo + "行导入失败（" + reason + "）: " + excerpt);
+        failedImportRows.add(new CsvRetryEngine.FailedRow(lineNo, line));
+    }
+
+    /**
+     * 解析转账行：备注格式「转入:账本名 [原备注]」；转入账本不存在等
+     * 异常返回 null，由调用方记为失败行。
+     */
+    private Expense buildTransferExpense(CsvExpenseParser.ParsedRow row, long activeLedgerId) {
+        String note = row.note == null ? "" : row.note.trim();
+        if (!note.startsWith(CsvExpenseParser.TRANSFER_NOTE_PREFIX)) {
+            return null;
+        }
+        String rest = note.substring(CsvExpenseParser.TRANSFER_NOTE_PREFIX.length()).trim();
+        int spaceIndex = rest.indexOf(' ');
+        String targetName = spaceIndex > 0 ? rest.substring(0, spaceIndex) : rest;
+        String remainNote = spaceIndex > 0 ? rest.substring(spaceIndex + 1).trim() : "";
+        Long toLedgerId = findLedgerIdByName(targetName);
+        if (toLedgerId == null) {
+            return null;
+        }
+        Expense expense = new Expense("转账", row.amount, CsvExpenseParser.TYPE_TRANSFER,
+                row.date, remainNote);
+        expense.setLedgerId(activeLedgerId);
+        expense.setToLedgerId(toLedgerId);
+        return expense;
+    }
+
     // 为兼容现有调用，方法名保留，但实现改为 CSV。
 
     /** 导入预览：只读解析，不写库；统计行数与日期范围供用户确认。 */
@@ -188,9 +264,17 @@ public class DataTransferManager {
                 }
                 CsvExpenseParser.ParseOutcome parseResult = CsvExpenseParser.parse(line);
                 if (!parseResult.success) {
-                    String excerpt = line.length() > 60 ? line.substring(0, 60) + "..." : line;
-                    lastImportErrors.add("第" + lineNo + "行导入失败（" + parseResult.errorMessage + "）: " + excerpt);
-                    failedImportRows.add(new CsvRetryEngine.FailedRow(lineNo, line));
+                    recordFailedLine(lineNo, line, parseResult.errorMessage);
+                    continue;
+                }
+                if (parseResult.row.type == CsvExpenseParser.TYPE_TRANSFER) {
+                    Expense transferExpense = buildTransferExpense(parseResult.row, activeLedgerId);
+                    if (transferExpense == null) {
+                        recordFailedLine(lineNo, line, "转账行缺少有效的「转入:账本名」标记");
+                        continue;
+                    }
+                    DatabaseProvider.getDatabase(context).expenseDao().insertExpense(transferExpense);
+                    importedCount++;
                     continue;
                 }
                 Expense expense = toExpense(parseResult.row);

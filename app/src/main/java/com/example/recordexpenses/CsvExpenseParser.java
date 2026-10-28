@@ -18,12 +18,16 @@ import java.util.Locale;
  */
 public final class CsvExpenseParser {
 
-    /** 与 ExpenseRepository 的类型取值保持一致：0 支出，1 收入。 */
+    /** 与 ExpenseRepository 的类型取值保持一致：0 支出，1 收入，2 转账。 */
     public static final int TYPE_EXPENSE = 0;
     public static final int TYPE_INCOME = 1;
+    public static final int TYPE_TRANSFER = 2;
 
     private static final String TYPE_EXPENSE_TEXT = "支出";
     private static final String TYPE_INCOME_TEXT = "收入";
+    public static final String TYPE_TRANSFER_TEXT = "转账";
+    /** 转账行的转入账本以该前缀编码在备注列：转入:账本名 [原备注]。 */
+    public static final String TRANSFER_NOTE_PREFIX = "转入:";
 
     public static final class ParsedRow {
         public final String category;
@@ -123,8 +127,10 @@ public final class CsvExpenseParser {
                 type = TYPE_INCOME;
             } else if (TYPE_EXPENSE_TEXT.equals(typeText)) {
                 type = TYPE_EXPENSE;
+            } else if (TYPE_TRANSFER_TEXT.equals(typeText)) {
+                type = TYPE_TRANSFER;
             } else {
-                return ParseOutcome.fail("类型仅支持“收入/支出”");
+                return ParseOutcome.fail("类型仅支持“收入/支出/转账”");
             }
             double amount = Double.parseDouble(cleanCell(values[schema.amountIndex]));
             String note = schema.noteIndex >= 0 && schema.noteIndex < values.length
@@ -208,7 +214,8 @@ public final class CsvExpenseParser {
 
     private static String normalizeTypeText(String value) {
         String normalized = cleanCell(value);
-        if (TYPE_EXPENSE_TEXT.equals(normalized) || TYPE_INCOME_TEXT.equals(normalized)) {
+        if (TYPE_EXPENSE_TEXT.equals(normalized) || TYPE_INCOME_TEXT.equals(normalized)
+                || TYPE_TRANSFER_TEXT.equals(normalized)) {
             return normalized;
         }
         if (normalized.contains("支")) {
@@ -216,6 +223,9 @@ public final class CsvExpenseParser {
         }
         if (normalized.contains("收")) {
             return TYPE_INCOME_TEXT;
+        }
+        if (normalized.contains("转")) {
+            return TYPE_TRANSFER_TEXT;
         }
         return normalized;
     }

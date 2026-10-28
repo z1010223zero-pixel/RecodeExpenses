@@ -102,9 +102,9 @@ public class CsvExpenseParserTest {
     @Test
     public void parseUnsupportedTypeFails() {
         CsvExpenseParser.ParseOutcome outcome =
-                CsvExpenseParser.parse("2026-04-01,餐饮,转账,18.5,午饭");
+                CsvExpenseParser.parse("2026-04-01,餐饮,余额,18.5,午饭");
         Assert.assertFalse(outcome.success);
-        Assert.assertEquals("类型仅支持“收入/支出”", outcome.errorMessage);
+        Assert.assertEquals("类型仅支持“收入/支出/转账”", outcome.errorMessage);
     }
 
     @Test
@@ -145,6 +145,24 @@ public class CsvExpenseParserTest {
                 CsvExpenseParser.parse("2026-04-01,,支出,18.5,午饭");
         Assert.assertFalse(outcome.success);
         Assert.assertEquals("分类为空或金额小于等于0", outcome.errorMessage);
+    }
+
+    @Test
+    public void parseTransferRowWithEncodedTarget() {
+        // 导出格式：转账行类型列「转账」，转入账本编码在备注「转入:账本名 [原备注]」
+        CsvExpenseParser.ParseOutcome outcome =
+                CsvExpenseParser.parse("2026-04-01,转账,转账,500.0,转入:家庭 积蓄搬家");
+        Assert.assertTrue(outcome.success);
+        Assert.assertEquals(CsvExpenseParser.TYPE_TRANSFER, outcome.row.type);
+        Assert.assertEquals("转入:家庭 积蓄搬家", outcome.row.note);
+    }
+
+    @Test
+    public void parseTransferKeywordFallback() {
+        CsvExpenseParser.ParseOutcome outcome =
+                CsvExpenseParser.parse("2026-04-01,转账,转出,100.0,转入:家庭");
+        Assert.assertTrue(outcome.success);
+        Assert.assertEquals(CsvExpenseParser.TYPE_TRANSFER, outcome.row.type);
     }
 
     @Test
