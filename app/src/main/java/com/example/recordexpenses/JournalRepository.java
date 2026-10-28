@@ -103,6 +103,19 @@ public class JournalRepository {
         return journalDao.listByKind(Journal.KIND_INSPIRATION);
     }
 
+    /** 按月取灵感消息：「全部」视图与日记保持同一月份口径，避免跨月内容混入。 */
+    public List<Journal> listInspirationMessagesByMonth(int year, int monthZeroBased) {
+        Calendar calendar = Calendar.getInstance();
+        calendar.set(year, monthZeroBased, 1);
+        String start = dayFormatter.format(calendar.getTime());
+        calendar.set(Calendar.DAY_OF_MONTH, calendar.getActualMaximum(Calendar.DAY_OF_MONTH));
+        String end = dayFormatter.format(calendar.getTime());
+        List<Journal> journals = journalDao.listByDateRangeAndKind(start, end, Journal.KIND_INSPIRATION);
+        List<Journal> reversed = new ArrayList<>(journals);
+        java.util.Collections.reverse(reversed);
+        return reversed;
+    }
+
     public Map<Integer, String> getCurrentMonthDayMarkers() {
         Calendar calendar = Calendar.getInstance();
         return getMonthDayMarkers(calendar.get(Calendar.YEAR), calendar.get(Calendar.MONTH), Journal.KIND_DIARY);

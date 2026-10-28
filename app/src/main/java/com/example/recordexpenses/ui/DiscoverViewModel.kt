@@ -34,7 +34,7 @@ class DiscoverViewModel(
         launchIo(onError, {
             val diary = repository.listMonth(year, month, Journal.KIND_DIARY)
             val inspirations = if (withInspiration) {
-                repository.listInspirationMessages()
+                repository.listInspirationMessagesByMonth(year, month)
             } else {
                 emptyList()
             }
