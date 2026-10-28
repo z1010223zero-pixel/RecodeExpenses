@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -36,7 +37,7 @@ enum class NavTab(val labelRes: Int, val iconRes: Int) {
     MY(R.string.my, android.R.drawable.ic_menu_myplaces)
 }
 
-/** 主界面底部导航栏（Compose + M3）：四个 tab + 中央凸起记账按钮。 */
+/** 主界面底部导航（Ivy Wallet 风格）：白色悬浮胶囊条 + 中央凸起黄色加号。 */
 @Composable
 fun NavBottomBar(
         currentTab: NavTab,
@@ -45,21 +46,22 @@ fun NavBottomBar(
 ) {
     val selectedColor = colorResource(R.color.primaryDark)
     val normalColor = colorResource(R.color.textSecondary)
-    // 外层高度 = 栏 68dp + 加号凸出 24dp，加号顶部对齐 Box 顶、栏贴 Box 底
     Box(
             modifier = Modifier
                     .fillMaxWidth()
-                    .height(92.dp)
+                    .height(96.dp)
     ) {
         Surface(
+                shape = RoundedCornerShape(30.dp),
                 color = MaterialTheme.colorScheme.surface,
-                shadowElevation = 12.dp,
+                shadowElevation = 10.dp,
                 modifier = Modifier
                         .align(Alignment.BottomCenter)
+                        .padding(start = 16.dp, end = 16.dp, bottom = 10.dp)
                         .fillMaxWidth()
-                        .height(68.dp)
+                        .height(60.dp)
         ) {
-            Row(modifier = Modifier.fillMaxWidth().height(68.dp)) {
+            Row(modifier = Modifier.fillMaxWidth().height(60.dp)) {
                 NavItem(NavTab.DETAILS, currentTab, selectedColor, normalColor,
                         Modifier.weight(1f)) { onTabSelected(NavTab.DETAILS) }
                 NavItem(NavTab.CHARTS, currentTab, selectedColor, normalColor,
@@ -74,16 +76,17 @@ fun NavBottomBar(
         Surface(
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.primaryContainer,
-                shadowElevation = 6.dp,
+                shadowElevation = 8.dp,
                 modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .size(48.dp)
+                        .offset(y = 12.dp)
+                        .size(56.dp)
                         .clickable(onClick = onRecordClick)
         ) {
             Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
                 IconRes(
                         R.drawable.ic_add,
-                        modifier = Modifier.size(24.dp),
+                        modifier = Modifier.size(26.dp),
                         contentDescription = stringResource(R.string.record),
                         tint = colorResource(R.color.textPrimary)
                 )

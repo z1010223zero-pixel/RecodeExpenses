@@ -45,10 +45,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -71,6 +73,7 @@ import com.example.recordexpenses.ui.record.AmountKeypad
 import com.example.recordexpenses.ui.record.appendAmountValue
 import com.example.recordexpenses.ui.record.deleteAmountCharacter
 import com.example.recordexpenses.ui.record.formatAmountTextForDisplay
+import com.example.recordexpenses.ui.theme.AmountFontFamily
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -147,9 +150,37 @@ fun groupDetailsRows(expenses: List<Expense>): List<DetailsRow> {
     return rows
 }
 
+/** 千分位金额（结余卡/列表金额用，对齐设计稿 ¥1,240.00 样式）。 */
+fun formatAmountWithComma(amount: Double): String =
+        String.format(Locale.getDefault(), "%,.2f", amount)
+
+/** Ivy 风格分类色：核心类目固定淡彩色底，其余按名称散列到色板。 */
+private val categoryPalette = listOf(
+        Color(0xFFFFE082), // 黄（餐饮）
+        Color(0xFF90CAF9), // 蓝（购物）
+        Color(0xFFA5D6A7), // 绿（交通）
+        Color(0xFFF48FB1), // 粉（工资/礼金）
+        Color(0xFFCE93D8), // 紫（日用/美容）
+        Color(0xFF80DEEA), // 青（娱乐/数码）
+        Color(0xFFFFAB91), // 橙（居住/医疗）
+        Color(0xFFB0BEC5)  // 灰（其他）
+)
+
+private val fixedCategoryColors = mapOf(
+        "餐饮" to 0, "购物" to 1, "交通" to 2, "工资" to 3, "礼金" to 3,
+        "日用" to 4, "美容" to 4, "娱乐" to 5, "数码" to 5, "住房" to 6,
+        "医疗" to 6, "居家" to 6, "其他" to 7, "办公" to 7, "维修" to 7
+)
+
+fun categoryColor(name: String): Color {
+    fixedCategoryColors[name]?.let { return categoryPalette[it] }
+    val index = ((name.hashCode() % categoryPalette.size) + categoryPalette.size) % categoryPalette.size
+    return categoryPalette[index]
+}
+
 /**
- * 明细页（Compose + M3）：品牌黄头部（月份切换/金额遮罩/收支汇总/快捷入口）
- * + 按日分组账单列表（滑动到边缘继续滑切换月份）+ 编辑/明细/操作弹窗。
+ * 明细页（Ivy Wallet 风格改版）：紧凑标题行 + 结余大卡 + 胶囊快捷入口
+ * + 彩色分类图标账单列表 + 悬浮胶囊导航。
  */
 @Composable
 fun DetailsScreen(
@@ -306,108 +337,137 @@ private fun DetailsHeader(
         onOpenRecord: () -> Unit,
         onOpenMore: () -> Unit
 ) {
-    val amountColor = MaterialTheme.colorScheme.onPrimaryContainer
-    Surface(
-            color = MaterialTheme.colorScheme.primaryContainer,
-            shape = RoundedCornerShape(bottomStart = 26.dp, bottomEnd = 26.dp)
+    Column(
+            modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 16.dp)
     ) {
-        Column(
-                modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 16.dp)
-        ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                     stringResource(R.string.app_name),
-                    color = amountColor,
-                    fontSize = 28.sp,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontSize = 24.sp,
                     fontWeight = FontWeight.Bold
             )
-            Spacer(Modifier.height(12.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.clickable(onClick = onSelectMonth)) {
-                    Text(
-                            stringResource(R.string.details_year_suffix, year),
-                            color = amountColor,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                            stringResource(R.string.details_month_suffix, month + 1),
-                            color = amountColor,
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.Bold
-                    )
-                }
-                Spacer(Modifier.width(12.dp))
-                Icon(
-                        Icons.Outlined.Visibility,
-                        contentDescription = stringResource(R.string.toggle_amount_visibility),
-                        tint = amountColor,
-                        modifier = Modifier
-                                .size(24.dp)
-                                .clickable(onClick = onToggleVisibility)
-                )
-                Spacer(Modifier.weight(1f))
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                            stringResource(R.string.income),
-                            color = amountColor.copy(alpha = 0.75f),
-                            fontSize = 12.sp
-                    )
-                    Text(
-                            if (amountsHidden) stringResource(R.string.amount_hidden_mask)
-                            else String.format(Locale.getDefault(), "%.2f", income),
-                            color = amountColor,
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.Bold
-                    )
-                }
-                Spacer(Modifier.width(24.dp))
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                            stringResource(R.string.expense),
-                            color = amountColor.copy(alpha = 0.75f),
-                            fontSize = 12.sp
-                    )
-                    Text(
-                            if (amountsHidden) stringResource(R.string.amount_hidden_mask)
-                            else String.format(Locale.getDefault(), "%.2f", expense),
-                            color = amountColor,
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.Bold
-                    )
-                }
-            }
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.weight(1f))
             Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surface
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.clickable(onClick = onSelectMonth)
             ) {
-                Row(modifier = Modifier.padding(8.dp)) {
-                    ActionCell(stringResource(R.string.details_action_bill)) { onOpenBill() }
-                    ActionCell(stringResource(R.string.details_action_chart)) { onOpenCharts() }
-                    ActionCell(stringResource(R.string.details_action_record)) { onOpenRecord() }
-                    ActionCell(stringResource(R.string.details_action_more)) { onOpenMore() }
+                Text(
+                        stringResource(R.string.details_month_title, year, month + 1),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                )
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surface,
+                shadowElevation = 1.dp,
+                modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                    modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(20.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                            stringResource(R.string.details_balance_title),
+                            modifier = Modifier.weight(1f),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 13.sp
+                    )
+                    Icon(
+                            Icons.Outlined.Visibility,
+                            contentDescription = stringResource(R.string.toggle_amount_visibility),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                    .size(20.dp)
+                                    .clickable(onClick = onToggleVisibility)
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                val balance = income - expense
+                Text(
+                        if (amountsHidden) stringResource(R.string.amount_hidden_mask)
+                        else (if (balance < 0) "-" else "") + "¥" + formatAmountWithComma(Math.abs(balance)),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontSize = 32.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = AmountFontFamily
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    LegendDot(Color(0xFF1F8A70))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                            if (amountsHidden) stringResource(R.string.amount_hidden_mask)
+                            else stringResource(R.string.details_income_amount, formatAmountWithComma(income)),
+                            color = Color(0xFF1F8A70),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(Modifier.width(20.dp))
+                    LegendDot(Color(0xFFD64545))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                            if (amountsHidden) stringResource(R.string.amount_hidden_mask)
+                            else stringResource(R.string.details_expense_amount, formatAmountWithComma(expense)),
+                            color = Color(0xFFD64545),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                    )
                 }
             }
+        }
+        Spacer(Modifier.height(16.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            HeaderPill(stringResource(R.string.details_action_bill),
+                    Modifier.weight(1f), onOpenBill)
+            HeaderPill(stringResource(R.string.details_action_chart),
+                    Modifier.weight(1f), onOpenCharts)
+            HeaderPill(stringResource(R.string.details_action_record),
+                    Modifier.weight(1f), onOpenRecord)
+            HeaderPill(stringResource(R.string.details_action_more),
+                    Modifier.weight(1f), onOpenMore)
         }
     }
 }
 
 @Composable
-private fun RowScope.ActionCell(label: String, onClick: () -> Unit) {
-    Column(
+private fun LegendDot(color: Color) {
+    Box(
             modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable(onClick = onClick)
-                    .padding(vertical = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+                    .size(10.dp)
+                    .clip(CircleShape)
+                    .background(color)
+    )
+}
+
+@Composable
+private fun HeaderPill(label: String, modifier: Modifier, onClick: () -> Unit) {
+    Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = androidx.compose.foundation.BorderStroke(
+                    1.dp, MaterialTheme.colorScheme.outlineVariant
+            ),
+            modifier = modifier.clickable(onClick = onClick)
     ) {
         Text(
                 label,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 12.sp
+                color = MaterialTheme.colorScheme.onSurface,
+                fontSize = 14.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 10.dp)
         )
     }
 }
@@ -498,79 +558,75 @@ private fun DetailsList(
 
 @Composable
 private fun GroupHeaderRow(row: DetailsRow.GroupHeader) {
-    val dateOnly = SimpleDateFormat("MM月dd日", Locale.getDefault()).format(row.date)
-    val weekday = SimpleDateFormat("EEEE", Locale.getDefault()).format(row.date)
+    val dateOnly = SimpleDateFormat("MM月dd日 · EEEE", Locale.getDefault()).format(row.date)
     val summary = if (row.incomeTotal > 0.0) {
         stringResource(
                 R.string.details_group_summary_both,
-                String.format(Locale.getDefault(), "%.2f", row.incomeTotal),
-                String.format(Locale.getDefault(), "%.2f", row.expenseTotal)
+                formatAmountWithComma(row.incomeTotal),
+                formatAmountWithComma(row.expenseTotal)
         )
     } else {
         stringResource(
                 R.string.details_group_summary_expense,
-                String.format(Locale.getDefault(), "%.2f", row.expenseTotal)
+                formatAmountWithComma(row.expenseTotal)
         )
     }
     Row(
             modifier = Modifier
                     .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-                    .padding(horizontal = 18.dp, vertical = 8.dp),
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
                 dateOnly,
-                color = MaterialTheme.colorScheme.onSurface,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold
-        )
-        Spacer(Modifier.width(8.dp))
-        Text(
-                weekday,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 12.sp
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold
         )
         Spacer(Modifier.weight(1f))
         Text(
                 summary,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 12.sp
+                fontSize = 13.sp
         )
     }
 }
 
 @Composable
 private fun ExpenseRow(expense: Expense, onClick: () -> Unit, onLongClick: () -> Unit) {
+    val title = buildExpenseTitle(expense)
     val subtitle = buildExpenseSubtitle(expense)
     Row(
             modifier = Modifier
                     .fillMaxWidth()
                     .combinedClickableCompatible(onClick = onClick, onLongClick = onLongClick)
-                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
                 modifier = Modifier
-                        .size(38.dp)
+                        .size(44.dp)
                         .clip(CircleShape)
-                        .background(colorResource(R.color.surfaceMuted))
+                        .background(categoryColor(expense.category))
         ) {
             IconRes(
                     CategoryCatalog.getIconForName(expense.category),
                     modifier = Modifier
                             .fillMaxSize()
-                            .padding(9.dp),
-                    contentDescription = expense.category
+                            .padding(11.dp),
+                    contentDescription = expense.category,
+                    tint = Color.White
             )
         }
         Spacer(Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                    expense.category,
+                    title,
                     color = MaterialTheme.colorScheme.onSurface,
                     fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
             )
             if (subtitle.isNotEmpty()) {
                 Text(
@@ -584,8 +640,8 @@ private fun ExpenseRow(expense: Expense, onClick: () -> Unit, onLongClick: () ->
         }
         val amountColor = when (expense.type) {
             2 -> MaterialTheme.colorScheme.onSurfaceVariant
-            0 -> colorResource(R.color.textExpense)
-            else -> colorResource(R.color.textIncome)
+            0 -> Color(0xFFD64545)
+            else -> Color(0xFF1F8A70)
         }
         val prefix = when (expense.type) {
             2 -> "⇄"
@@ -593,22 +649,25 @@ private fun ExpenseRow(expense: Expense, onClick: () -> Unit, onLongClick: () ->
             else -> "+"
         }
         Text(
-                prefix + String.format(Locale.getDefault(), "%.2f", expense.amount),
+                prefix + formatAmountWithComma(expense.amount),
                 color = amountColor,
                 fontSize = 18.sp,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.Bold,
+                fontFamily = AmountFontFamily
         )
     }
 }
 
+/** 主标题：分类 · 备注（设计稿「餐饮 · 午餐」样式）。 */
+private fun buildExpenseTitle(expense: Expense): String {
+    val note = expense.note?.trim() ?: ""
+    return if (note.isEmpty()) expense.category else "${expense.category} · $note"
+}
+
 private fun buildExpenseSubtitle(expense: Expense): String {
     val time = expense.date?.let { SimpleDateFormat("HH:mm", Locale.getDefault()).format(it) } ?: ""
-    val note = expense.note?.trim() ?: ""
     val tags = expense.tags?.trim() ?: ""
     val builder = StringBuilder(time)
-    if (note.isNotEmpty()) {
-        builder.append("  ").append(note)
-    }
     if (tags.isNotEmpty()) {
         for (tag in tags.split(",")) {
             val trimmed = tag.trim()
