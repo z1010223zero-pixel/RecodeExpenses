@@ -177,3 +177,27 @@
 
 ### P5-5 标签（PRD §5.1.1 选填输入项）
 - [x] expenses.tags 列：金额面板标签录入（逗号分隔）→ TransactionDraft/UseCase 落库，明细副标题与详情弹窗展示；CSV 导入导出不含标签（格式保持稳定）
+
+## P6 V2 功能大纲（2026-10-28 起，PRD §2.3 预留的 V2 方向，每步提交推送）
+
+> 现实约束：个人单机应用、无后端。公众号联动落地为「通知监听」替代实现
+> （NotificationListenerService 读含支付关键词的通知），属实验性能力。
+
+### P6-1 语音记账（DraftSource.VOICE 架构预留启用）
+- [ ] VoiceEntryPolicy 纯逻辑：金额提取（阿拉伯/中文数字 + 块/元）、分类最长匹配、
+  识别文本清洗，JVM 单测
+- [ ] 记账页语音入口：ACTION_RECOGNIZE_SPEECH 系统识别 → 解析结果自动填
+  金额/分类/备注，缺项保留手工补充
+
+### P6-2 大模型自动记账（DraftSource.AI_TEXT 架构预留启用）
+- [ ] 设置页 AI 配置：endpoint / model / apiKey（ProfileStore 存储，OpenAI 兼容）
+- [ ] 记账页 AI 解析入口：文本 → chat/completions → JSON 草稿 → 确认后填表单；
+  解析失败容错提示；未配置时引导设置
+
+### P6-3 支付通知监听（公众号联动的替代实现，实验性）
+- [ ] NotificationListenerService + 支付关键词/金额正则解析（纯逻辑单测）
+- [ ] 设置页引导开启通知监听权限；命中后发本地通知引导记账
+
+### 验证约定
+- 每步：instabox builder 沙箱 `assembleDebug` + `testDebugUnitTest` 全绿 → commit → push
+- 语音识别/通知监听运行时行为无法在沙箱验证，靠纯逻辑单测 + 构建验证
