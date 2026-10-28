@@ -46,7 +46,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -472,6 +472,7 @@ private fun HeaderPill(label: String, modifier: Modifier, onClick: () -> Unit) {
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun DetailsList(
         rows: List<DetailsRow>,
@@ -488,70 +489,100 @@ private fun DetailsList(
             listState.scrollToItem(0)
         }
     }
-    val context = LocalContext.current
-    val triggerPx = ViewConfiguration.get(context).scaledTouchSlop * 3f
+    val density = LocalDensity.current
+    // 切月触发阈值：128dp（原 touchSlop*3 过于灵敏，轻微滚动即切月）
+    val triggerPx = with(density) { 128.dp.toPx() }
     var accum by remember { mutableStateOf(0f) }
 
     val monthSwitchConnection = remember(triggerPx) {
         object : NestedScrollConnection {
-            override fun onPostScroll(
-                    consumed: Offset,
-                    available: Offset,
-                    source: NestedScrollSource
-            ): Offset {
+            private var hintShown = false
+
+            /**
+             * 用 onPreScroll 而非 onPostScroll：列表滚动到边缘后的剩余 delta 会被
+             * 平台 overscroll 效果消费（onPostScroll 收到 0），必须在进入 overscroll
+             * 之前拦截用于切月累积。
+             */
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 val atBottom = !listState.canScrollForward
                 val atTop = !listState.canScrollBackward
+                // 短列表（内容不足一屏）：禁用滑动切月，避免任意滑动误触发
+                if (atBottom && atTop) {
+                    accum = 0f
+                    hintShown = false
+                    return Offset.Zero
+                }
                 if (atBottom && available.y < 0) {
-                    if (accum == 0f) {
+                    // 底部继续上滑 → 上个月
+                    if (!hintShown) {
                         onEdgeHint(true)
+                        hintShown = true
                     }
                     accum += -available.y
                     if (accum >= triggerPx) {
                         accum = 0f
+                        hintShown = false
                         onSwipePreviousMonth()
                     }
-                } else if (atTop && available.y > 0) {
-                    if (accum == 0f) {
+                    return available
+                }
+                if (atTop && available.y > 0) {
+                    // 顶部继续下滑 → 下个月
+                    if (!hintShown) {
                         onEdgeHint(false)
+                        hintShown = true
                     }
                     accum += available.y
                     if (accum >= triggerPx) {
                         accum = 0f
+                        hintShown = false
                         onSwipeNextMonth()
                     }
-                } else if (!atBottom && !atTop) {
-                    accum = 0f
+                    return available
                 }
+                accum = 0f
+                hintShown = false
                 return Offset.Zero
             }
 
             override suspend fun onPostFling(consumed: Velocity, velocityAvailable: Velocity): Velocity {
                 accum = 0f
+                hintShown = false
                 return Velocity.Zero
             }
         }
     }
 
-    LazyColumn(
-            state = listState,
+    // connection 挂在 LazyColumn 的父容器上，才能收到列表滚动到边缘后的剩余 delta；
+    // 同时禁用平台拉伸 overscroll（否则边缘 delta 被 overscroll 效果消费，onPreScroll 收不到）
+    Box(
             modifier = Modifier
                     .fillMaxSize()
                     .nestedScroll(monthSwitchConnection)
     ) {
-        items(rows, key = { row ->
-            when (row) {
-                is DetailsRow.GroupHeader -> "group_${row.date.time}"
-                is DetailsRow.Entry -> "expense_${row.expense.id}"
+        androidx.compose.runtime.CompositionLocalProvider(
+                androidx.compose.foundation.LocalOverscrollConfiguration provides null
+        ) {
+        LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize()
+        ) {
+            items(rows, key = { row ->
+                when (row) {
+                    is DetailsRow.GroupHeader -> "group_${row.date.time}"
+                    is DetailsRow.Entry -> "expense_${row.expense.id}"
+                }
+            }) { row ->
+                when (row) {
+                    is DetailsRow.GroupHeader -> GroupHeaderRow(row)
+                    is DetailsRow.Entry -> ExpenseRow(
+                            expense = row.expense,
+                            onClick = { onItemClick(row.expense) },
+                            onLongClick = { onItemLongClick(row.expense) }
+                    )
+                }
             }
-        }) { row ->
-            when (row) {
-                is DetailsRow.GroupHeader -> GroupHeaderRow(row)
-                is DetailsRow.Entry -> ExpenseRow(
-                        expense = row.expense,
-                        onClick = { onItemClick(row.expense) },
-                        onLongClick = { onItemLongClick(row.expense) }
-                )
-            }
+        }
         }
     }
 }

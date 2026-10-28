@@ -98,28 +98,10 @@ fun RecordScreen(
         onKey: (String) -> Unit,
         onClear: () -> Unit,
         onDelete: () -> Unit,
-        onDone: () -> Unit,
-        undoMessage: String? = null,
-        onUndo: () -> Unit = {},
-        onUndoMessageShown: () -> Unit = {}
+        onDone: () -> Unit
 ) {
     val density = LocalDensity.current
     var panelHeightPx by remember { mutableIntStateOf(0) }
-    val snackbarHostState = remember { androidx.compose.material3.SnackbarHostState() }
-    val undoActionLabel = stringResource(R.string.undo)
-    LaunchedEffect(undoMessage) {
-        undoMessage?.let { message ->
-            val result = snackbarHostState.showSnackbar(
-                    message = message,
-                    actionLabel = undoActionLabel,
-                    duration = androidx.compose.material3.SnackbarDuration.Long
-            )
-            if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) {
-                onUndo()
-            }
-            onUndoMessageShown()
-        }
-    }
 
     Box(
             modifier = Modifier
@@ -191,11 +173,6 @@ fun RecordScreen(
                     onHeightChanged = { px -> panelHeightPx = px }
             )
         }
-
-        androidx.compose.material3.SnackbarHost(
-                hostState = snackbarHostState,
-                modifier = Modifier.align(Alignment.BottomCenter)
-        )
     }
 
     if (noteDialogVisible) {

@@ -72,7 +72,8 @@
     <string name="delete">删除</string>
     <string name="done">完成</string>
     <string name="undo">撤销</string>
-    <string name="record_saved_snackbar">已保存 · %1$s（继续记下一笔）</string>
+    <string name="record_saved_snackbar">已保存 · %1$s</string>
+    <string name="transfer_saved_toast">转账已完成</string>
     <string name="record_undo_done">已撤销，账单移入回收站</string>
     <string name="recycle_bin">回收站</string>
     <string name="recycle_bin_hint">删除的账单保留 7 天，点按记录可恢复或彻底删除</string>

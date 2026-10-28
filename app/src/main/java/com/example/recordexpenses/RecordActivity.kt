@@ -63,7 +63,6 @@ class RecordActivity : ComponentActivity() {
 
     private var lastSavedExpense: Expense? = null
     private var savedCount = 0
-    private var undoMessage by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -144,10 +143,7 @@ class RecordActivity : ComponentActivity() {
                             onKey = { value -> amountText = appendAmountValue(amountText, value) },
                             onClear = { amountText = "0" },
                             onDelete = { amountText = deleteAmountCharacter(amountText) },
-                            onDone = ::saveCurrentExpense,
-                            undoMessage = undoMessage,
-                            onUndo = ::undoLastSave,
-                            onUndoMessageShown = { undoMessage = null }
+                            onDone = ::saveCurrentExpense
                     )
                 }
             }
@@ -317,10 +313,12 @@ class RecordActivity : ComponentActivity() {
                                         Log.e(TAG, "saveReceipts failed", error)
                                     })
                         }
-                        resetEntryForNext()
-                        // 保存成功轻提示不打断流（PRD §5.1.2.4），支持撤销（§5.1.3.2）与继续记下一笔（§5.1.2.3）
-                        showUndoSnackbar(category.name)
+                        // 记账成功即返回首页（明细页），用户可直接看到新账单
                         checkAnomalyQuietly(category.name)
+                        Toast.makeText(this,
+                                getString(R.string.record_saved_snackbar, category.name),
+                                Toast.LENGTH_SHORT).show()
+                        finishWithResult()
                         return@save
                     }
                     if (result is SaveResult.Invalid) {
@@ -355,8 +353,8 @@ class RecordActivity : ComponentActivity() {
                     if (result is SaveResult.Success) {
                         lastSavedExpense = result.expense
                         savedCount++
-                        resetEntryForNext()
-                        showUndoSnackbar(getString(R.string.transfer))
+                        Toast.makeText(this, getString(R.string.transfer_saved_toast), Toast.LENGTH_SHORT).show()
+                        finishWithResult()
                         return@saveTransfer
                     }
                     if (result is SaveResult.Invalid) {
@@ -473,24 +471,6 @@ class RecordActivity : ComponentActivity() {
         tagsText = ""
         receiptUris = emptyList()
     }
-
-    private fun showUndoSnackbar(categoryName: String) {
-        // 保存成功轻提示不打断流（PRD §5.1.2.4），支持撤销（§5.1.3.2）与继续记下一笔（§5.1.2.3）
-        undoMessage = getString(R.string.record_saved_snackbar, categoryName)
-    }
-
-    private fun undoLastSave() {
-        val saved = lastSavedExpense ?: return
-        viewModel?.undoSave(saved, {
-            lastSavedExpense = null
-            savedCount = Math.max(0, savedCount - 1)
-            Toast.makeText(this, R.string.record_undo_done, Toast.LENGTH_SHORT).show()
-        }, { error ->
-            Log.e(TAG, "undoSave failed", error)
-            Toast.makeText(this, "撤销失败，请重试", Toast.LENGTH_SHORT).show()
-        })
-    }
-
     private fun finishWithResult() {
         if (savedCount > 0) {
             setResult(RESULT_OK, Intent().putExtra("record_saved", true))

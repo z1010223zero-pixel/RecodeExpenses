@@ -2,6 +2,7 @@ package com.example.recordexpenses.ui
 
 import android.util.Log
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import com.example.recordexpenses.ExpenseRepository
 import com.example.recordexpenses.domain.AnomalyPolicy
 import com.example.recordexpenses.domain.CategoryLearningPolicy
@@ -9,6 +10,9 @@ import com.example.recordexpenses.domain.RecordTransactionUseCase
 import com.example.recordexpenses.domain.SaveResult
 import com.example.recordexpenses.domain.TransactionDraft
 import com.example.recordexpenses.model.Category
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Calendar
 import java.util.Date
 import java.util.function.Consumer
@@ -61,9 +65,18 @@ class RecordViewModel(
         launchIo(onError, { repository.deleteExpense(expense) }) { onDone.run() }
     }
 
-    /** 保存账单票据图片（P5-4）：在账单插入成功后关联。 */
+    /** 保存账单票据图片（P5-4）：NonCancellable——记账成功即返回首页，Activity 销毁后仍需完成写入。 */
     fun saveReceipts(expenseId: Long, uris: List<String>, onDone: Runnable, onError: Consumer<Throwable>) {
-        launchIo(onError, { repository.saveExpenseImages(expenseId, uris) }) { onDone.run() }
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
+            try {
+                repository.saveExpenseImages(expenseId, uris)
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { onDone.run() }
+            } catch (error: Throwable) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    onError.accept(error)
+                }
+            }
+        }
     }
 
     /** 大模型自动记账（P6-2，DraftSource.AI_TEXT）：文本经 chat/completions 解析为草稿。 */
