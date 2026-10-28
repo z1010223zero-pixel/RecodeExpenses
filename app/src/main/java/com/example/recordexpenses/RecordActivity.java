@@ -16,6 +16,7 @@ import android.widget.Toast;
 import com.example.recordexpenses.adapter.CategoryAdapter;
 import com.example.recordexpenses.domain.AnomalyPolicy;
 import com.example.recordexpenses.domain.SaveResult;
+import com.example.recordexpenses.domain.VoiceEntryPolicy;
 import com.example.recordexpenses.model.Category;
 import com.example.recordexpenses.model.Expense;
 import com.example.recordexpenses.notify.ReminderNotifier;
@@ -23,6 +24,7 @@ import com.example.recordexpenses.ui.RecordViewModel;
 import com.google.android.material.snackbar.Snackbar;
 
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Date;
 import java.util.List;
@@ -51,6 +53,7 @@ public class RecordActivity extends AppCompatActivity implements CategoryAdapter
     private String tagsText = "";
     private final java.util.List<String> receiptUris = new java.util.ArrayList<>();
     private androidx.activity.result.ActivityResultLauncher<String> receiptLauncher;
+    private androidx.activity.result.ActivityResultLauncher<android.content.Intent> voiceLauncher;
     private Expense lastSavedExpense;
     private int savedCount;
     private int defaultGridBottomPadding;
@@ -73,6 +76,18 @@ public class RecordActivity extends AppCompatActivity implements CategoryAdapter
                         }
                     }
                     updateReceiptLabel();
+                });
+        voiceLauncher = registerForActivityResult(
+                new androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),
+                result -> {
+                    if (result.getResultCode() != RESULT_OK || result.getData() == null) {
+                        return;
+                    }
+                    java.util.ArrayList<String> results =
+                            result.getData().getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS);
+                    if (results != null && !results.isEmpty()) {
+                        handleVoiceTranscript(results.get(0));
+                    }
                 });
 
         initViews();
@@ -109,6 +124,7 @@ public class RecordActivity extends AppCompatActivity implements CategoryAdapter
         tvNote.setOnClickListener(v -> showNoteDialog());
         findViewById(R.id.tv_receipt).setOnClickListener(v -> receiptLauncher.launch("image/*"));
         findViewById(R.id.tv_tags).setOnClickListener(v -> showTagsDialog());
+        findViewById(R.id.tv_voice).setOnClickListener(v -> startVoiceRecognition());
         tvSelectedCategory.setOnClickListener(v -> {
             if (currentType == TYPE_TRANSFER) {
                 showTransferTargetPicker();
@@ -428,6 +444,57 @@ public class RecordActivity extends AppCompatActivity implements CategoryAdapter
                     Log.e(TAG, "saveTransfer failed", error);
                     Toast.makeText(this, "转账失败，请重试", Toast.LENGTH_SHORT).show();
                 });
+    }
+
+    /** 语音记账（PRD V2）：系统识别 → VoiceEntryPolicy 解析 → 自动填金额/分类/备注。 */
+    private void startVoiceRecognition() {
+        android.content.Intent intent = new android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+        intent.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+        intent.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "zh-CN");
+        intent.putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, getString(R.string.voice_prompt));
+        try {
+            voiceLauncher.launch(intent);
+        } catch (android.content.ActivityNotFoundException exception) {
+            Toast.makeText(this, R.string.voice_unavailable, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void handleVoiceTranscript(String transcript) {
+        List<String> categoryNames = new ArrayList<>();
+        for (Category category : categories) {
+            categoryNames.add(category.getName());
+        }
+        VoiceEntryPolicy.ParsedVoiceEntry parsed = VoiceEntryPolicy.parse(transcript, categoryNames);
+
+        StringBuilder summary = new StringBuilder(getString(R.string.voice_recognized_prefix));
+        boolean anyFilled = false;
+        if (parsed.getAmount() != null && parsed.getAmount() > 0) {
+            double amount = parsed.getAmount();
+            amountText = amount % 1 == 0 ? String.valueOf((long) amount) : String.valueOf(amount);
+            summary.append(" 金额 ").append(amountText);
+            anyFilled = true;
+        }
+        if (parsed.getCategory() != null) {
+            for (Category category : categories) {
+                if (category.getName().equals(parsed.getCategory())) {
+                    selectedCategory = category;
+                    adapter.setSelectedCategoryName(category.getName());
+                    summary.append(" 分类 ").append(category.getName());
+                    anyFilled = true;
+                    break;
+                }
+            }
+        }
+        if (!parsed.getCleanedNote().isEmpty()) {
+            noteText = parsed.getCleanedNote();
+            summary.append(" 备注「").append(noteText).append("」");
+            anyFilled = true;
+        }
+        updateAmountDisplay();
+        showAmountPanel();
+        Toast.makeText(this, anyFilled ? summary.toString() : getString(R.string.voice_parse_empty),
+                Toast.LENGTH_LONG).show();
     }
 
     private void resetEntryForNext() {

@@ -32,6 +32,11 @@
     <string name="tags_prefix">标签：</string>
     <string name="tags_hint">多个标签用逗号分隔</string>
     <string name="tags_title">标签</string>
+    <string name="voice_entry_hint">🎤 语音记一笔（说金额和分类，如「午饭 三十五块」）</string>
+    <string name="voice_prompt">请说出记账内容</string>
+    <string name="voice_unavailable">未找到语音识别服务，请检查系统是否内置语音识别</string>
+    <string name="voice_recognized_prefix">已识别：</string>
+    <string name="voice_parse_empty">没有识别出可记账的内容，试试「午饭 三十五块」</string>
     <string name="clear">清空</string>
     <string name="delete">删除</string>
     <string name="done">完成</string>

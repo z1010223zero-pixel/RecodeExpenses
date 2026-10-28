@@ -173,6 +173,19 @@
                 android:textSize="14sp" />
         </LinearLayout>
 
+        <TextView
+            android:id="@+id/tv_voice"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@color/cardBackground"
+            android:paddingStart="16dp"
+            android:paddingTop="10dp"
+            android:paddingEnd="16dp"
+            android:paddingBottom="10dp"
+            android:text="@string/voice_entry_hint"
+            android:textColor="@color/textSecondary"
+            android:textSize="14sp" />
+
         <GridLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

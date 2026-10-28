@@ -184,10 +184,8 @@
 > （NotificationListenerService 读含支付关键词的通知），属实验性能力。
 
 ### P6-1 语音记账（DraftSource.VOICE 架构预留启用）
-- [ ] VoiceEntryPolicy 纯逻辑：金额提取（阿拉伯/中文数字 + 块/元）、分类最长匹配、
-  识别文本清洗，JVM 单测
-- [ ] 记账页语音入口：ACTION_RECOGNIZE_SPEECH 系统识别 → 解析结果自动填
-  金额/分类/备注，缺项保留手工补充
+- [x] VoiceEntryPolicy 纯逻辑（中文数字转换 + 金额提取 + 分类最长匹配）+ 7 个 JVM 单测
+- [x] 记账页语音入口（金额面板）：ACTION_RECOGNIZE_SPEECH → 自动填金额/分类/备注，无识别服务容错提示
 
 ### P6-2 大模型自动记账（DraftSource.AI_TEXT 架构预留启用）
 - [ ] 设置页 AI 配置：endpoint / model / apiKey（ProfileStore 存储，OpenAI 兼容）
