@@ -9,6 +9,7 @@ import com.example.recordexpenses.dao.CategoryStat;
 import com.example.recordexpenses.dao.CategoryDao;
 import com.example.recordexpenses.dao.DeletedTransactionDao;
 import com.example.recordexpenses.dao.ExpenseDao;
+import com.example.recordexpenses.dao.ExpenseImageDao;
 import com.example.recordexpenses.dao.LedgerDao;
 import com.example.recordexpenses.dao.NoteCategoryPair;
 import com.example.recordexpenses.dao.RecentCategoryUse;
@@ -16,6 +17,7 @@ import com.example.recordexpenses.database.AppDatabase;
 import com.example.recordexpenses.database.DatabaseProvider;
 import com.example.recordexpenses.model.Category;
 import com.example.recordexpenses.model.DeletedTransaction;
+import com.example.recordexpenses.model.ExpenseImage;
 import com.example.recordexpenses.model.Expense;
 import com.example.recordexpenses.model.Ledger;
 
@@ -45,6 +47,7 @@ public class ExpenseRepository {
     private final ExpenseDao expenseDao;
     private final LedgerDao ledgerDao;
     private final DeletedTransactionDao deletedTransactionDao;
+    private final ExpenseImageDao expenseImageDao;
     private final ProfileStore profileStore;
 
     public ExpenseRepository(Context context) {
@@ -53,6 +56,7 @@ public class ExpenseRepository {
         expenseDao = database.expenseDao();
         ledgerDao = database.ledgerDao();
         deletedTransactionDao = database.deletedTransactionDao();
+        expenseImageDao = database.expenseImageDao();
         profileStore = new ProfileStore(context);
     }
 
@@ -95,6 +99,7 @@ public class ExpenseRepository {
                     deletedAt,
                     expireAt
             ));
+            expenseImageDao.deleteByExpenseId(expense.getId());
             expenseDao.deleteExpense(expense.getId());
         });
     }
@@ -765,5 +770,23 @@ public class ExpenseRepository {
             this.label = label;
             this.amount = amount;
         }
+    }
+
+    /** 账单票据图片（P5-4）。 */
+    public void saveExpenseImages(long expenseId, List<String> uris) {
+        if (uris == null || uris.isEmpty()) {
+            return;
+        }
+        List<ExpenseImage> images = new ArrayList<>();
+        int order = 0;
+        String now = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(new Date());
+        for (String uri : uris) {
+            images.add(new ExpenseImage(expenseId, uri, order++, now));
+        }
+        database.runInTransaction(() -> expenseImageDao.insertExpenseImages(images));
+    }
+
+    public List<ExpenseImage> listExpenseImages(long expenseId) {
+        return expenseImageDao.getByExpenseId(expenseId);
     }
 }

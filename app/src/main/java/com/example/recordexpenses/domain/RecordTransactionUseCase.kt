@@ -42,6 +42,7 @@ class RecordTransactionUseCase(
             timestamp,
             timestamp
         )
+        expense.setTags(draft.tags)
         store.insert(expense)
         return SaveResult.Success(expense)
     }

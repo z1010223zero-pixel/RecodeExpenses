@@ -173,7 +173,7 @@
 - [x] 记账页备注确认后自动选中推荐分类并在金额面板标记「推荐」（转账模式跳过，用户仍可手改）
 
 ### P5-4 图片记账（PRD V1.5）
-- [ ] schema v8：expense_images 表（expenseId/uri/sortOrder）；选图/保存/明细详情展示
+- [x] schema v8：expense_images 表（expenseId/uri/sortOrder，带索引）+ expenses.tags 列，MIGRATION_7_8 + Migration7To8Test，8.json 入库；记账页选图（≤9 张）随保存关联、明细详情弹窗展示票据、删除账单级联清理图片
 
 ### P5-5 标签（PRD §5.1.1 选填输入项）
-- [ ] schema v8 同版：expenses.tags 列；录入（逗号分隔）+ 明细展示
+- [x] expenses.tags 列：金额面板标签录入（逗号分隔）→ TransactionDraft/UseCase 落库，明细副标题与详情弹窗展示；CSV 导入导出不含标签（格式保持稳定）

@@ -27,6 +27,7 @@ public class Expense {
     private String createdAt;
     private String updatedAt;
     private Long toLedgerId; // 仅转账（type=2）：转入账本；v7 新增可空列
+    private String tags; // 标签，逗号分隔；v8 新增可空列
 
     @Ignore
     public Expense(String category, double amount, int type, Date date, String note) {
@@ -62,6 +63,14 @@ public class Expense {
 
     public void setToLedgerId(Long toLedgerId) {
         this.toLedgerId = toLedgerId;
+    }
+
+    public String getTags() {
+        return tags;
+    }
+
+    public void setTags(String tags) {
+        this.tags = tags;
     }
 
     public void setId(long id) {

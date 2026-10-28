@@ -203,11 +203,36 @@ public class DatabaseProvider {
         return MIGRATION_6_7_STATEMENTS.clone();
     }
 
+    static final String[] MIGRATION_7_8_STATEMENTS = {
+            "ALTER TABLE expenses ADD COLUMN tags TEXT",
+            "CREATE TABLE IF NOT EXISTS `expense_images` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, "
+                    + "`expenseId` INTEGER NOT NULL, `uri` TEXT NOT NULL, `sortOrder` INTEGER NOT NULL, "
+                    + "`createdAt` TEXT)",
+            "CREATE INDEX IF NOT EXISTS `index_expense_images_expenseId` ON `expense_images` (`expenseId`)"
+    };
+
+    private static final Migration MIGRATION_7_8 = new Migration(7, 8) {
+        @Override
+        public void migrate(SupportSQLiteDatabase db) {
+            for (String statement : MIGRATION_7_8_STATEMENTS) {
+                db.execSQL(statement);
+            }
+        }
+    };
+
+    public static Migration migration7To8() {
+        return MIGRATION_7_8;
+    }
+
+    public static String[] migration7To8Statements() {
+        return MIGRATION_7_8_STATEMENTS.clone();
+    }
+
     public static synchronized AppDatabase getDatabase(Context context) {
         if (database == null) {
             database = Room.databaseBuilder(context.getApplicationContext(),
                             AppDatabase.class, "expenses_database")
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
                     .build();
             seedDefaultsIfNeeded(database);
             purgeExpiredRecycleBin(database);

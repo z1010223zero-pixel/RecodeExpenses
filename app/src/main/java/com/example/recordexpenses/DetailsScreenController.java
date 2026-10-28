@@ -8,6 +8,7 @@ import android.view.LayoutInflater;
 import android.view.MotionEvent;
 import android.view.ViewConfiguration;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.AbsListView;
 import android.widget.EditText;
 import android.widget.GridView;
@@ -561,16 +562,79 @@ public class DetailsScreenController {
     }
 
     private void showExpenseDetail(Expense expense) {
+        View detailView = android.view.LayoutInflater.from(activity)
+                .inflate(R.layout.dialog_expense_detail, null, false);
+        TextView tvSummary = detailView.findViewById(R.id.tv_expense_detail_summary);
+        android.widget.GridView gvReceipts = detailView.findViewById(R.id.gv_detail_receipts);
+        String tags = expense.getTags() == null || expense.getTags().trim().isEmpty()
+                ? "无" : expense.getTags();
         String detail = "日期：" + new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(expense.getDate())
                 + "\n类目：" + expense.getCategory()
-                + "\n类型：" + (expense.getType() == ExpenseRepository.TYPE_INCOME ? "收入" : "支出")
+                + "\n类型：" + (expense.getType() == ExpenseRepository.TYPE_INCOME ? "收入"
+                        : expense.getType() == 2 ? "转账" : "支出")
                 + "\n金额：" + String.format(Locale.getDefault(), "%.2f", expense.getAmount())
-                + "\n备注：" + (expense.getNote() == null || expense.getNote().trim().isEmpty() ? "无" : expense.getNote());
+                + "\n备注：" + (expense.getNote() == null || expense.getNote().trim().isEmpty() ? "无" : expense.getNote())
+                + "\n标签：" + tags;
+        tvSummary.setText(detail);
         new AlertDialog.Builder(activity)
                 .setTitle("账单明细")
-                .setMessage(detail)
+                .setView(detailView)
                 .setPositiveButton(R.string.confirm, null)
                 .show();
+
+        viewModel.loadReceipts(expense.getId(), images -> {
+            if (images.isEmpty()) {
+                gvReceipts.setVisibility(View.GONE);
+                return;
+            }
+            gvReceipts.setAdapter(new ReceiptThumbAdapter(images));
+            gvReceipts.setVisibility(View.VISIBLE);
+        }, error -> Log.e(TAG, "loadReceipts failed", error));
+    }
+
+    /** 票据缩略图适配器：加载失败显示占位图。 */
+    private class ReceiptThumbAdapter extends android.widget.BaseAdapter {
+        private final List<com.example.recordexpenses.model.ExpenseImage> images;
+
+        ReceiptThumbAdapter(List<com.example.recordexpenses.model.ExpenseImage> images) {
+            this.images = images;
+        }
+
+        @Override
+        public int getCount() {
+            return images.size();
+        }
+
+        @Override
+        public Object getItem(int position) {
+            return images.get(position);
+        }
+
+        @Override
+        public long getItemId(int position) {
+            return position;
+        }
+
+        @Override
+        public View getView(int position, View convertView, ViewGroup parent) {
+            android.widget.ImageView imageView = convertView instanceof android.widget.ImageView
+                    ? (android.widget.ImageView) convertView
+                    : new android.widget.ImageView(activity);
+            imageView.setLayoutParams(new android.widget.GridView.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    Math.round(90 * activity.getResources().getDisplayMetrics().density)));
+            imageView.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
+            imageView.setBackgroundResource(R.drawable.discover_media_placeholder_bg);
+            try {
+                imageView.setImageURI(android.net.Uri.parse(images.get(position).getUri()));
+            } catch (Exception ignored) {
+                // 解析失败走占位图
+            }
+            if (imageView.getDrawable() == null) {
+                imageView.setImageResource(android.R.drawable.ic_menu_report_image);
+            }
+            return imageView;
+        }
     }
 
     private void deleteExpense(Expense expense) {

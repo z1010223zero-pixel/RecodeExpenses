@@ -193,10 +193,20 @@ public class ExpenseAdapter extends BaseAdapter {
     private String buildSubtitle(Expense expense) {
         String time = timeFormat.format(expense.getDate());
         String note = expense.getNote() == null ? "" : expense.getNote().trim();
-        if (note.isEmpty()) {
-            return time;
+        String tags = expense.getTags() == null ? "" : expense.getTags().trim();
+        StringBuilder subtitle = new StringBuilder(time);
+        if (!note.isEmpty()) {
+            subtitle.append("  ").append(note);
         }
-        return time + "  " + note;
+        if (!tags.isEmpty()) {
+            for (String tag : tags.split(",")) {
+                String trimmed = tag.trim();
+                if (!trimmed.isEmpty()) {
+                    subtitle.append("  #").append(trimmed);
+                }
+            }
+        }
+        return subtitle.toString();
     }
 
     private String buildDateKey(Date date) {

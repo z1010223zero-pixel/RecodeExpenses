@@ -61,6 +61,11 @@ class RecordViewModel(
         launchIo(onError, { repository.deleteExpense(expense) }) { onDone.run() }
     }
 
+    /** 保存账单票据图片（P5-4）：在账单插入成功后关联。 */
+    fun saveReceipts(expenseId: Long, uris: List<String>, onDone: Runnable, onError: Consumer<Throwable>) {
+        launchIo(onError, { repository.saveExpenseImages(expenseId, uris) }) { onDone.run() }
+    }
+
     /** 转账可选的转入账本：当前活动账本之外的全部账本。 */
     fun loadTransferTargets(onLoaded: Consumer<List<com.example.recordexpenses.model.Ledger>>,
                             onError: Consumer<Throwable>) {
@@ -106,12 +111,13 @@ class RecordViewModel(
         amount: Double,
         categoryName: String,
         note: String,
+        tags: String,
         onResult: Consumer<SaveResult>,
         onError: Consumer<Throwable>
     ) {
         launchIo(onError, {
             val ledgerId = repository.resolveActiveLedgerId()
-            val draft = TransactionDraft.manual(type, amount, categoryName, Date(), note)
+            val draft = TransactionDraft.manual(type, amount, categoryName, Date(), note, tags)
             recordTransaction.execute(draft, ledgerId)
         }) { onResult.accept(it) }
     }

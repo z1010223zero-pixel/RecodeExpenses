@@ -48,6 +48,9 @@ public class RecordActivity extends AppCompatActivity implements CategoryAdapter
     private Category selectedCategory;
     private String amountText = "0";
     private String noteText = "";
+    private String tagsText = "";
+    private final java.util.List<String> receiptUris = new java.util.ArrayList<>();
+    private androidx.activity.result.ActivityResultLauncher<String> receiptLauncher;
     private Expense lastSavedExpense;
     private int savedCount;
     private int defaultGridBottomPadding;
@@ -59,6 +62,18 @@ public class RecordActivity extends AppCompatActivity implements CategoryAdapter
         AppContainer container = ((RecordExpensesApp) getApplication()).getContainer();
         viewModel = new ViewModelProvider(this, container.getViewModelFactory())
                 .get(RecordViewModel.class);
+        receiptLauncher = registerForActivityResult(
+                new androidx.activity.result.contract.ActivityResultContracts.GetMultipleContents(),
+                uris -> {
+                    receiptUris.clear();
+                    for (android.net.Uri uri : uris) {
+                        receiptUris.add(uri.toString());
+                        if (receiptUris.size() >= 9) {
+                            break;
+                        }
+                    }
+                    updateReceiptLabel();
+                });
 
         initViews();
         initCategories();
@@ -92,6 +107,8 @@ public class RecordActivity extends AppCompatActivity implements CategoryAdapter
         tvCancel.setOnClickListener(v -> finishWithResult());
         findViewById(R.id.tv_panel_back).setOnClickListener(v -> hideAmountPanel());
         tvNote.setOnClickListener(v -> showNoteDialog());
+        findViewById(R.id.tv_receipt).setOnClickListener(v -> receiptLauncher.launch("image/*"));
+        findViewById(R.id.tv_tags).setOnClickListener(v -> showTagsDialog());
         tvSelectedCategory.setOnClickListener(v -> {
             if (currentType == TYPE_TRANSFER) {
                 showTransferTargetPicker();
@@ -254,6 +271,9 @@ public class RecordActivity extends AppCompatActivity implements CategoryAdapter
         tvAmountDisplay.setText(displayValue);
         tvNote.setText(noteText.isEmpty() ? getString(R.string.add_note_hint) : "备注：" + noteText);
         tvNote.setTextColor(ContextCompat.getColor(this, noteText.isEmpty() ? R.color.textSecondary : R.color.textPrimary));
+        TextView tvTags = findViewById(R.id.tv_tags);
+        tvTags.setText(tagsText.isEmpty() ? getString(R.string.tags_hint_empty) : getString(R.string.tags_prefix) + tagsText);
+        tvTags.setTextColor(ContextCompat.getColor(this, tagsText.isEmpty() ? R.color.textSecondary : R.color.textPrimary));
     }
 
     private void showAmountPanel() {
@@ -347,11 +367,16 @@ public class RecordActivity extends AppCompatActivity implements CategoryAdapter
     }
 
     private void saveExpense(Category category, double amount) {
-        viewModel.save(currentType, amount, category.getName(), noteText,
+        viewModel.save(currentType, amount, category.getName(), noteText, tagsText,
                 result -> {
                     if (result instanceof SaveResult.Success) {
                         lastSavedExpense = ((SaveResult.Success) result).getExpense();
                         savedCount++;
+                        if (!receiptUris.isEmpty() && lastSavedExpense != null) {
+                            viewModel.saveReceipts(lastSavedExpense.getId(),
+                                    new java.util.ArrayList<>(receiptUris), () -> { },
+                                    error -> Log.e(TAG, "saveReceipts failed", error));
+                        }
                         resetEntryForNext();
                         // 保存成功轻提示不打断流（PRD §5.1.2.4），支持撤销（§5.1.3.2）与继续记下一笔（§5.1.2.3）
                         showUndoSnackbar(category.getName());
@@ -408,7 +433,33 @@ public class RecordActivity extends AppCompatActivity implements CategoryAdapter
     private void resetEntryForNext() {
         amountText = "0";
         noteText = "";
+        tagsText = "";
+        receiptUris.clear();
         updateAmountDisplay();
+        updateReceiptLabel();
+    }
+
+    private void updateReceiptLabel() {
+        TextView tvReceipt = findViewById(R.id.tv_receipt);
+        tvReceipt.setText(receiptUris.isEmpty()
+                ? getString(R.string.receipt_add_hint)
+                : getString(R.string.receipt_selected_count, receiptUris.size()));
+    }
+
+    private void showTagsDialog() {
+        final android.widget.EditText editText = new android.widget.EditText(this);
+        editText.setHint(R.string.tags_hint);
+        editText.setText(tagsText);
+        editText.setSelection(editText.getText().length());
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.tags_title)
+                .setView(editText)
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.confirm, (dialog, which) -> {
+                    tagsText = editText.getText().toString().trim();
+                    updateAmountDisplay();
+                })
+                .show();
     }
 
     private void showUndoSnackbar(String categoryName) {

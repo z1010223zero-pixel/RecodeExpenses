@@ -26,6 +26,12 @@
     <string name="cancel">取消</string>
     <string name="back">返回</string>
     <string name="add_note_hint">备注：点击填写备注</string>
+    <string name="receipt_add_hint">📷 添加票据图片（最多 9 张）</string>
+    <string name="receipt_selected_count">📷 已选 %1$d 张票据</string>
+    <string name="tags_hint_empty">标签：点击添加</string>
+    <string name="tags_prefix">标签：</string>
+    <string name="tags_hint">多个标签用逗号分隔</string>
+    <string name="tags_title">标签</string>
     <string name="clear">清空</string>
     <string name="delete">删除</string>
     <string name="done">完成</string>

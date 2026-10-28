@@ -7,6 +7,7 @@ import androidx.room.TypeConverters;
 import com.example.recordexpenses.dao.CategoryDao;
 import com.example.recordexpenses.dao.DeletedTransactionDao;
 import com.example.recordexpenses.dao.ExpenseDao;
+import com.example.recordexpenses.dao.ExpenseImageDao;
 import com.example.recordexpenses.dao.JournalDao;
 import com.example.recordexpenses.dao.JournalImageDao;
 import com.example.recordexpenses.dao.LedgerDao;
@@ -17,6 +18,8 @@ import com.example.recordexpenses.model.Expense;
 import com.example.recordexpenses.model.Journal;
 import com.example.recordexpenses.model.JournalImage;
 import com.example.recordexpenses.model.Ledger;
+import com.example.recordexpenses.model.Expense;
+import com.example.recordexpenses.model.ExpenseImage;
 import com.example.recordexpenses.model.Reminder;
 
 @Database(entities = {
@@ -26,8 +29,9 @@ import com.example.recordexpenses.model.Reminder;
         Journal.class,
         JournalImage.class,
         Reminder.class,
-        DeletedTransaction.class
-}, version = 7, exportSchema = true)
+        DeletedTransaction.class,
+        ExpenseImage.class
+}, version = 8, exportSchema = true)
 @TypeConverters(Converters.class)
 public abstract class AppDatabase extends RoomDatabase {
     public abstract ExpenseDao expenseDao();
@@ -43,4 +47,6 @@ public abstract class AppDatabase extends RoomDatabase {
     public abstract ReminderDao reminderDao();
 
     public abstract DeletedTransactionDao deletedTransactionDao();
+
+    public abstract ExpenseImageDao expenseImageDao();
 }

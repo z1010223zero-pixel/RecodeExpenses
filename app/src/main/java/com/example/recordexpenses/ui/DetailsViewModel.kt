@@ -32,4 +32,10 @@ class DetailsViewModel(private val repository: ExpenseRepository) : ViewModel() 
     fun deleteExpense(expense: Expense, onDone: Runnable, onError: Consumer<Throwable>) {
         launchIo(onError, { repository.deleteExpense(expense) }) { onDone.run() }
     }
+
+    /** 账单票据图片（P5-4）：明细详情弹窗展示。 */
+    fun loadReceipts(expenseId: Long, onLoaded: Consumer<List<com.example.recordexpenses.model.ExpenseImage>>,
+                     onError: Consumer<Throwable>) {
+        launchIo(onError, { repository.listExpenseImages(expenseId) }) { onLoaded.accept(it) }
+    }
 }

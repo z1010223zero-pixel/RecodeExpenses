@@ -34,6 +34,7 @@ data class TransactionDraft(
     val category: String? = null,
     val occurredAt: Date? = null,
     val note: String = "",
+    val tags: String = "",
     val rawInput: String = "",
     val confidence: Double? = null
 ) {
@@ -51,14 +52,16 @@ data class TransactionDraft(
             amount: Double,
             category: String,
             occurredAt: Date,
-            note: String?
+            note: String?,
+            tags: String? = null
         ): TransactionDraft = TransactionDraft(
             source = DraftSource.MANUAL,
             type = TransactionType.fromDbValue(type),
             amount = amount,
             category = category,
             occurredAt = occurredAt,
-            note = note.orEmpty()
+            note = note.orEmpty(),
+            tags = tags.orEmpty()
         )
     }
 }
