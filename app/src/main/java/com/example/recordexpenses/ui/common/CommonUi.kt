@@ -3,6 +3,9 @@ package com.example.recordexpenses.ui.common
 import android.widget.ImageView
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -73,4 +76,53 @@ fun PageHeader(
         )
         actions()
     }
+}
+
+/** 通用消息弹窗状态：标题/正文 + 最多三个按钮（正/负/中性），替代 AlertDialog.Builder。 */
+class MessageDialogState(
+        val title: String,
+        val message: String,
+        val positive: String? = null,
+        val onPositive: (() -> Unit)? = null,
+        val negative: String? = null,
+        val onNegative: (() -> Unit)? = null,
+        val neutral: String? = null,
+        val onNeutral: (() -> Unit)? = null
+)
+
+/** MessageDialogState 的 Compose 渲染（支持正/负/中性三按钮）。 */
+@Composable
+fun MessageAlertDialog(state: MessageDialogState, onDismiss: () -> Unit) {
+    androidx.compose.material3.AlertDialog(
+            onDismissRequest = onDismiss,
+            title = { Text(state.title) },
+            text = {
+                androidx.compose.foundation.layout.Column {
+                    Text(state.message)
+                    Spacer(Modifier.height(16.dp))
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        if (state.neutral != null) {
+                            androidx.compose.material3.TextButton(onClick = {
+                                onDismiss()
+                                state.onNeutral?.invoke()
+                            }) { Text(state.neutral) }
+                        }
+                        Spacer(Modifier.weight(1f))
+                        if (state.negative != null) {
+                            androidx.compose.material3.TextButton(onClick = {
+                                onDismiss()
+                                state.onNegative?.invoke()
+                            }) { Text(state.negative) }
+                        }
+                        if (state.positive != null) {
+                            androidx.compose.material3.TextButton(onClick = {
+                                onDismiss()
+                                state.onPositive?.invoke()
+                            }) { Text(state.positive) }
+                        }
+                    }
+                }
+            },
+            confirmButton = {}
+    )
 }

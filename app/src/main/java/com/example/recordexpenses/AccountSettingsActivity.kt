@@ -29,6 +29,7 @@ class AccountSettingsActivity : AppCompatActivity() {
     private var editFieldValue by mutableStateOf("")
     private var editDialogVisible by mutableStateOf(false)
     private var genderDialogVisible by mutableStateOf(false)
+    private var logoutDialogVisible by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -53,7 +54,7 @@ class AccountSettingsActivity : AppCompatActivity() {
                             },
                             onGenderClick = { genderDialogVisible = true },
                             onExportProfile = ::launchExport,
-                            onLogout = ::confirmLogout
+                            onLogout = { logoutDialogVisible = true }
                     )
                     if (editDialogVisible) {
                         TextInputDialog(
@@ -77,6 +78,18 @@ class AccountSettingsActivity : AppCompatActivity() {
                                     Toast.makeText(this@AccountSettingsActivity,
                                             R.string.save_success, Toast.LENGTH_SHORT).show()
                                 }
+                        )
+                    }
+                    if (logoutDialogVisible) {
+                        com.example.recordexpenses.ui.common.MessageAlertDialog(
+                                state = com.example.recordexpenses.ui.common.MessageDialogState(
+                                        title = getString(R.string.logout),
+                                        message = getString(R.string.logout_confirm_message),
+                                        negative = getString(R.string.cancel),
+                                        positive = getString(R.string.logout),
+                                        onPositive = { performLogout() }
+                                ),
+                                onDismiss = { logoutDialogVisible = false }
                         )
                     }
                 }
@@ -123,19 +136,12 @@ class AccountSettingsActivity : AppCompatActivity() {
         })
     }
 
-    private fun confirmLogout() {
-        androidx.appcompat.app.AlertDialog.Builder(this)
-                .setTitle(R.string.logout)
-                .setMessage(R.string.logout_confirm_message)
-                .setNegativeButton(R.string.cancel, null)
-                .setPositiveButton(R.string.logout) { _, _ ->
-                    viewModel?.logout({
-                        refreshProfile()
-                        Toast.makeText(this, R.string.logout_done, Toast.LENGTH_SHORT).show()
-                    }, {
-                        Toast.makeText(this, "操作失败，请重试", Toast.LENGTH_SHORT).show()
-                    })
-                }
-                .show()
+    private fun performLogout() {
+        viewModel?.logout({
+            refreshProfile()
+            Toast.makeText(this, R.string.logout_done, Toast.LENGTH_SHORT).show()
+        }, {
+            Toast.makeText(this, "操作失败，请重试", Toast.LENGTH_SHORT).show()
+        })
     }
 }

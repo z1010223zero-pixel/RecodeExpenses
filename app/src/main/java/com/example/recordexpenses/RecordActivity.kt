@@ -29,7 +29,6 @@ import com.example.recordexpenses.ui.record.RecordScreen
 import com.example.recordexpenses.ui.record.appendAmountValue
 import com.example.recordexpenses.ui.record.deleteAmountCharacter
 import com.example.recordexpenses.ui.theme.RecordExpensesTheme
-import com.google.android.material.snackbar.Snackbar
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -64,6 +63,7 @@ class RecordActivity : ComponentActivity() {
 
     private var lastSavedExpense: Expense? = null
     private var savedCount = 0
+    private var undoMessage by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -144,7 +144,10 @@ class RecordActivity : ComponentActivity() {
                             onKey = { value -> amountText = appendAmountValue(amountText, value) },
                             onClear = { amountText = "0" },
                             onDelete = { amountText = deleteAmountCharacter(amountText) },
-                            onDone = ::saveCurrentExpense
+                            onDone = ::saveCurrentExpense,
+                            undoMessage = undoMessage,
+                            onUndo = ::undoLastSave,
+                            onUndoMessageShown = { undoMessage = null }
                     )
                 }
             }
@@ -472,13 +475,8 @@ class RecordActivity : ComponentActivity() {
     }
 
     private fun showUndoSnackbar(categoryName: String) {
-        Snackbar.make(
-                        findViewById(android.R.id.content),
-                        getString(R.string.record_saved_snackbar, categoryName),
-                        Snackbar.LENGTH_LONG
-                )
-                .setAction(R.string.undo) { undoLastSave() }
-                .show()
+        // 保存成功轻提示不打断流（PRD §5.1.2.4），支持撤销（§5.1.3.2）与继续记下一笔（§5.1.2.3）
+        undoMessage = getString(R.string.record_saved_snackbar, categoryName)
     }
 
     private fun undoLastSave() {

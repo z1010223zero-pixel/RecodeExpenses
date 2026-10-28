@@ -39,6 +39,7 @@ class SettingsActivity : ComponentActivity() {
     private val pendingImportErrors = mutableListOf<String>()
     private val snackbarHostState = SnackbarHostState()
     private val csvMimeTypes = arrayOf("text/csv", "text/comma-separated-values", "*/*")
+    private var messageDialog by mutableStateOf<com.example.recordexpenses.ui.common.MessageDialogState?>(null)
 
     private var reminderEnabled by mutableStateOf(false)
     private var reminderTime by mutableStateOf(ReminderTimePolicy.DEFAULT_TIME_OF_DAY)
@@ -133,6 +134,12 @@ class SettingsActivity : ComponentActivity() {
                     },
                     onAboutClick = { }
                 )
+                messageDialog?.let { state ->
+                    com.example.recordexpenses.ui.common.MessageAlertDialog(
+                            state = state,
+                            onDismiss = { messageDialog = null }
+                    )
+                }
             }
         }
     }
@@ -237,12 +244,13 @@ class SettingsActivity : ComponentActivity() {
             message.append("\n").append(getString(R.string.import_preview_range,
                     rangeFormat.format(preview.minDate), rangeFormat.format(preview.maxDate)))
         }
-        androidx.appcompat.app.AlertDialog.Builder(this)
-                .setTitle(R.string.import_preview_title)
-                .setMessage(message)
-                .setNegativeButton(R.string.cancel, null)
-                .setPositiveButton(R.string.import_preview_confirm) { _, _ -> doImport(uri) }
-                .show()
+        messageDialog = com.example.recordexpenses.ui.common.MessageDialogState(
+                title = getString(R.string.import_preview_title),
+                message = message.toString(),
+                negative = getString(R.string.cancel),
+                positive = getString(R.string.import_preview_confirm),
+                onPositive = { doImport(uri) }
+        )
     }
 
     private fun doImport(uri: Uri) {
@@ -257,16 +265,16 @@ class SettingsActivity : ComponentActivity() {
                 return@importFromExcel
             }
             val preview = TextUtils.join("\n", outcome.errors.take(5))
-            androidx.appcompat.app.AlertDialog.Builder(this)
-                    .setTitle(R.string.import_error_report_title)
-                    .setMessage(message + "\n\n" + getString(
-                            R.string.import_partial_error, outcome.errors.size, preview))
-                    .setPositiveButton(R.string.confirm, null)
-                    .setNegativeButton(R.string.retry_failed_rows) { _, _ -> retryFailedRows() }
-                    .setNeutralButton(R.string.import_export_error_report) { _, _ ->
-                        errorReportLauncher.launch(errorReportFilename("import-errors"))
-                    }
-                    .show()
+            messageDialog = com.example.recordexpenses.ui.common.MessageDialogState(
+                    title = getString(R.string.import_error_report_title),
+                    message = message + "\n\n" + getString(
+                            R.string.import_partial_error, outcome.errors.size, preview),
+                    positive = getString(R.string.confirm),
+                    negative = getString(R.string.retry_failed_rows),
+                    onNegative = { retryFailedRows() },
+                    neutral = getString(R.string.import_export_error_report),
+                    onNeutral = { errorReportLauncher.launch(errorReportFilename("import-errors")) }
+            )
         }, { error ->
             showMessage(getString(R.string.import_failed) + ": " + error.message)
         })
@@ -282,19 +290,17 @@ class SettingsActivity : ComponentActivity() {
                 return@retryFailedRows
             }
             val preview = TextUtils.join("\n", result.failedErrors.take(5))
-            androidx.appcompat.app.AlertDialog.Builder(this)
-                    .setTitle(R.string.import_error_report_title)
-                    .setMessage(getString(R.string.retry_failed_result, result.successCount)
+            messageDialog = com.example.recordexpenses.ui.common.MessageDialogState(
+                    title = getString(R.string.import_error_report_title),
+                    message = getString(R.string.retry_failed_result, result.successCount)
                             + "\n\n"
-                            + getString(R.string.import_partial_error, result.failedErrors.size, preview))
-                    .setPositiveButton(R.string.confirm, null)
-                    .setNegativeButton(R.string.retry_with_fixed_file) { _, _ ->
-                        retryFileLauncher.launch(csvMimeTypes)
-                    }
-                    .setNeutralButton(R.string.import_export_error_report) { _, _ ->
-                        errorReportLauncher.launch(errorReportFilename("import-errors-retry"))
-                    }
-                    .show()
+                            + getString(R.string.import_partial_error, result.failedErrors.size, preview),
+                    positive = getString(R.string.confirm),
+                    negative = getString(R.string.retry_with_fixed_file),
+                    onNegative = { retryFileLauncher.launch(csvMimeTypes) },
+                    neutral = getString(R.string.import_export_error_report),
+                    onNeutral = { errorReportLauncher.launch(errorReportFilename("import-errors-retry")) }
+            )
         }, { error ->
             showMessage(getString(R.string.import_failed) + ": " + error.message)
         })
@@ -311,16 +317,15 @@ class SettingsActivity : ComponentActivity() {
                 return@retryFromCorrectedFile
             }
             val preview = TextUtils.join("\n", result.failedErrors.take(5))
-            androidx.appcompat.app.AlertDialog.Builder(this)
-                    .setTitle(R.string.import_error_report_title)
-                    .setMessage(getString(R.string.retry_fixed_file_partial, result.successCount)
+            messageDialog = com.example.recordexpenses.ui.common.MessageDialogState(
+                    title = getString(R.string.import_error_report_title),
+                    message = getString(R.string.retry_fixed_file_partial, result.successCount)
                             + "\n\n"
-                            + getString(R.string.import_partial_error, result.failedErrors.size, preview))
-                    .setPositiveButton(R.string.confirm, null)
-                    .setNeutralButton(R.string.import_export_error_report) { _, _ ->
-                        errorReportLauncher.launch(errorReportFilename("import-errors-fixed-file"))
-                    }
-                    .show()
+                            + getString(R.string.import_partial_error, result.failedErrors.size, preview),
+                    positive = getString(R.string.confirm),
+                    neutral = getString(R.string.import_export_error_report),
+                    onNeutral = { errorReportLauncher.launch(errorReportFilename("import-errors-fixed-file")) }
+            )
         }, { error ->
             showMessage(getString(R.string.import_failed) + ": " + error.message)
         })
