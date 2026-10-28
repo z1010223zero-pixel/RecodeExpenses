@@ -18,8 +18,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.itemsIndexed
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -144,8 +144,11 @@ fun CategoryManageScreen(
                                 horizontal = 16.dp, vertical = 8.dp
                         )
                 ) {
-                    items(categories, key = { it.id }) { category ->
-                        val index = categories.indexOf(category)
+                    // 注意：这里刻意不使用 key。带 key 时 LazyColumn 在可滚动列表上
+                    // 对"相邻互换"的重排存在渲染缺陷（被移动项重组后不显示，
+                    // 交换后立即缺一行；数据层无误，重新进入页面后恢复）。
+                    // 位置复用 + 全量重组在此量级（<40 项）开销可忽略。
+                    itemsIndexed(categories) { index, category ->
                         CategoryRow(
                                 category = category,
                                 canMoveUp = index > 0,
@@ -322,7 +325,7 @@ fun CategoryEditDialog(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.height(220.dp)
                 ) {
-                    itemsIndexed(iconResIds) { index, resId ->
+                    gridItemsIndexed(iconResIds) { index, resId ->
                         val selected = index == selectedIconIndex
                         Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
