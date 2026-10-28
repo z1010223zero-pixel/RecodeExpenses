@@ -1,0 +1,76 @@
+package com.example.recordexpenses
+
+import android.os.Bundle
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.ComposeView
+import androidx.fragment.app.Fragment
+import androidx.lifecycle.ViewModelProvider
+import com.example.recordexpenses.ui.ChartsViewModel
+import com.example.recordexpenses.ui.charts.ChartsScreen
+import com.example.recordexpenses.ui.theme.RecordExpensesTheme
+
+/** 图表 tab（Compose 迁移版）：Fragment 壳保留，MPAndroidChart 经 AndroidView 互操作。 */
+class ChartsFragment : Fragment() {
+
+    private var viewModel: ChartsViewModel? = null
+    private var currentType = ExpenseRepository.TYPE_EXPENSE
+    private var currentPeriod = ExpenseRepository.PERIOD_MONTH
+    private var chartData by mutableStateOf<ExpenseRepository.ChartData?>(null)
+    private var errorText by mutableStateOf<String?>(null)
+
+    override fun onCreateView(
+        inflater: LayoutInflater,
+        container: ViewGroup?,
+        savedInstanceState: Bundle?
+    ): View {
+        val appContainer = (requireActivity().application as RecordExpensesApp).container
+        viewModel = ViewModelProvider(requireActivity(), appContainer.viewModelFactory)
+                .get(ChartsViewModel::class.java)
+
+        return ComposeView(requireContext()).apply {
+            setContent {
+                RecordExpensesTheme {
+                    ChartsScreen(
+                        currentType = currentType,
+                        currentPeriod = currentPeriod,
+                        chartData = chartData,
+                        errorText = errorText,
+                        onSwitchType = { type ->
+                            if (currentType != type) {
+                                currentType = type
+                                refresh()
+                            }
+                        },
+                        onSwitchPeriod = { period ->
+                            if (currentPeriod != period) {
+                                currentPeriod = period
+                                refresh()
+                            }
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    private fun refresh() {
+        viewModel?.loadChart(currentType, currentPeriod,
+                { data ->
+                    chartData = data
+                    errorText = null
+                },
+                { error ->
+                    errorText = "图表加载失败：${error.message}"
+                })
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refresh()
+    }
+}

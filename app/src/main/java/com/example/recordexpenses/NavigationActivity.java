@@ -31,8 +31,28 @@ public class NavigationActivity extends AppCompatActivity {
         initViews();
         initLaunchers();
         setupListeners();
+        if (handleOpenTabIntent(getIntent())) {
+            return;
+        }
         selectNavItem(navDetails);
         loadFragment(new DetailsFragment());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleOpenTabIntent(intent);
+    }
+
+    /** 处理页内快捷入口（如明细页「图表」）的 tab 定向打开请求。 */
+    private boolean handleOpenTabIntent(Intent intent) {
+        if (intent == null || !intent.getBooleanExtra("open_tab_charts", false)) {
+            return false;
+        }
+        selectNavItem(navCharts);
+        loadFragment(new ChartsFragment());
+        return true;
     }
 
     private void initLaunchers() {

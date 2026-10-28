@@ -175,7 +175,12 @@ public class DetailsScreenController {
             actionBill.setOnClickListener(v -> activity.startActivity(new Intent(activity, BillActivity.class)));
         }
         if (actionChart != null) {
-            actionChart.setOnClickListener(v -> activity.startActivity(new Intent(activity, ChartActivity.class)));
+            actionChart.setOnClickListener(v -> {
+                Intent openCharts = new Intent(activity, NavigationActivity.class);
+                openCharts.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                openCharts.putExtra("open_tab_charts", true);
+                activity.startActivity(openCharts);
+            });
         }
         if (actionRecord != null) {
             actionRecord.setOnClickListener(v -> activity.startActivity(new Intent(activity, RecordActivity.class)));

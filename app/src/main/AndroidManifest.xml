@@ -36,7 +36,6 @@
         <activity android:name=".MainActivity" />
         <activity android:name=".RecordActivity" />
         <activity android:name=".BillActivity" />
-        <activity android:name=".ChartActivity" />
         <activity android:name=".AccountSettingsActivity" />
         <activity android:name=".CategoryManagementActivity" />
         <activity android:name=".SettingsActivity" />
