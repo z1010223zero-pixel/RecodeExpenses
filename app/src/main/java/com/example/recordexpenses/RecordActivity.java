@@ -15,6 +15,7 @@ import android.widget.Toast;
 
 import com.example.recordexpenses.adapter.CategoryAdapter;
 import com.example.recordexpenses.domain.AnomalyPolicy;
+import com.example.recordexpenses.domain.PaymentNotificationPolicy;
 import com.example.recordexpenses.domain.SaveResult;
 import com.example.recordexpenses.domain.VoiceEntryPolicy;
 import com.example.recordexpenses.model.Category;
@@ -95,6 +96,42 @@ public class RecordActivity extends AppCompatActivity implements CategoryAdapter
         initViews();
         initCategories();
         setupListeners();
+        applyPaymentNoticePrefill(savedInstanceState);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        applyPaymentNoticePrefill(null);
+    }
+
+    /** 支付通知监听（P6-3）：通知点击带入金额/类型/备注，仅在首次创建时预填一次。 */
+    private void applyPaymentNoticePrefill(Bundle savedInstanceState) {
+        if (savedInstanceState != null) {
+            return;
+        }
+        Intent intent = getIntent();
+        if (intent == null
+                || !intent.getBooleanExtra(PaymentNotificationPolicy.EXTRA_FROM_PAYMENT, false)) {
+            return;
+        }
+        int type = intent.getIntExtra(PaymentNotificationPolicy.EXTRA_TYPE, 0);
+        if (type != 0 && type != 1) {
+            type = 0;
+        }
+        switchType(type);
+        double amount = intent.getDoubleExtra(PaymentNotificationPolicy.EXTRA_AMOUNT, 0);
+        if (amount > 0) {
+            amountText = amount % 1 == 0 ? String.valueOf((long) amount) : String.valueOf(amount);
+        }
+        String note = intent.getStringExtra(PaymentNotificationPolicy.EXTRA_NOTE);
+        if (note != null && !note.trim().isEmpty()) {
+            noteText = note.trim();
+        }
+        updateAmountDisplay();
+        showAmountPanel();
+        Toast.makeText(this, R.string.payment_notice_prefilled, Toast.LENGTH_LONG).show();
     }
 
     private void initViews() {

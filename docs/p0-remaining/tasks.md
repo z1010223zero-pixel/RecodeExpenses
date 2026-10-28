@@ -192,8 +192,9 @@
 - [x] 记账页 AI 解析入口：文本 → 草稿确认弹窗 → 填表单（自动切收支 tab）；未配置引导设置，失败容错
 
 ### P6-3 支付通知监听（公众号联动的替代实现，实验性）
-- [ ] NotificationListenerService + 支付关键词/金额正则解析（纯逻辑单测）
-- [ ] 设置页引导开启通知监听权限；命中后发本地通知引导记账
+- [x] `PaymentNotificationPolicy`：包名白名单（微信/支付宝/云闪付）+ 收支关键词 + 带单位金额提取（千分位归一）+ 60 秒去重，9 个 JVM 单测
+- [x] `PaymentNotificationListenerService`（通知使用权）+ `PaymentNoticeNotifier` 本地提醒；点击提醒带入记账页金额/类型/备注并预填
+- [x] 设置页「支付通知监听」入口：显示系统授权状态、跳转通知使用权设置、开启后申请通知权限
 
 ### 验证约定
 - 每步：instabox builder 沙箱 `assembleDebug` + `testDebugUnitTest` 全绿 → commit → push

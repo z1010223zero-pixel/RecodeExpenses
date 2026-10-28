@@ -7,6 +7,7 @@ import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.TimePicker;
@@ -22,6 +23,7 @@ import androidx.lifecycle.ViewModelProvider;
 import com.example.recordexpenses.domain.PinLockPolicy;
 import com.example.recordexpenses.domain.ReminderTimePolicy;
 import com.example.recordexpenses.notify.DailyReminderWorker;
+import com.example.recordexpenses.notify.PaymentNotificationAccess;
 import com.example.recordexpenses.notify.ReminderNotifier;
 import com.example.recordexpenses.ui.SettingsViewModel;
 
@@ -42,6 +44,8 @@ public class SettingsActivity extends AppCompatActivity {
     private ActivityResultLauncher<String> errorReportLauncher;
     private ActivityResultLauncher<String> notificationPermissionLauncher;
     private TextView tvReminderTime;
+    private TextView tvPaymentNoticeStatus;
+    private boolean lastPaymentNoticeAccess;
     private boolean suppressSecurityToggle;
     private final List<String> pendingImportErrors = new ArrayList<>();
 
@@ -57,6 +61,33 @@ public class SettingsActivity extends AppCompatActivity {
         ReminderNotifier.ensureChannel(this);
         initLaunchers();
         initView();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        refreshPaymentNoticeStatus();
+    }
+
+    /** 支付通知监听（P6-3）：状态以系统通知使用权为准，返回设置页后刷新。 */
+    private void refreshPaymentNoticeStatus() {
+        boolean enabled = PaymentNotificationAccess.isEnabled(this);
+        tvPaymentNoticeStatus.setText(enabled
+                ? R.string.payment_notice_enabled
+                : R.string.payment_notice_disabled);
+        if (enabled && !lastPaymentNoticeAccess) {
+            requestNotificationPermissionIfNeeded();
+        }
+        lastPaymentNoticeAccess = enabled;
+    }
+
+    private void openNotificationListenerSettings() {
+        Toast.makeText(this, R.string.payment_notice_guide, Toast.LENGTH_LONG).show();
+        try {
+            startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
+        } catch (android.content.ActivityNotFoundException exception) {
+            startActivity(new Intent(Settings.ACTION_SETTINGS));
+        }
     }
 
     private void initLaunchers() {
@@ -101,6 +132,7 @@ public class SettingsActivity extends AppCompatActivity {
         });
 
         tvReminderTime = findViewById(R.id.tv_reminder_time);
+        tvPaymentNoticeStatus = findViewById(R.id.tv_payment_notice_status);
         refreshReminderTimeLabel();
         findViewById(R.id.row_reminder_time).setOnClickListener(v -> showReminderTimePicker());
 
@@ -116,6 +148,7 @@ public class SettingsActivity extends AppCompatActivity {
         findViewById(R.id.row_recycle_bin).setOnClickListener(v ->
                 startActivity(new Intent(this, RecycleBinActivity.class)));
         findViewById(R.id.row_ai_config).setOnClickListener(v -> showAiConfigDialog());
+        findViewById(R.id.row_payment_notice).setOnClickListener(v -> openNotificationListenerSettings());
         findViewById(R.id.row_category_manage).setOnClickListener(v ->
                 startActivity(new Intent(this, CategoryManagementActivity.class)));
         findViewById(R.id.row_ledger_manage).setOnClickListener(v ->
