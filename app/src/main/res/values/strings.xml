@@ -18,6 +18,7 @@
     <string name="total_income">总收入</string>
     <string name="total_expense">总支出</string>
     <string name="year_balance">年结余</string>
+    <string name="total_balance">累计结余</string>
     <string name="month">月</string>
     <string name="week">周</string>
     <string name="year">年</string>
@@ -226,6 +227,8 @@
     <string name="ledger_add">新增账本</string>
     <string name="ledger_add_success">账本创建成功</string>
     <string name="ledger_current_suffix">（当前）</string>
+    <string name="ledger_current_badge">当前</string>
+    <string name="profile_export">导出资料</string>
     <string name="ledger_switch_success">已切换到 %1$s</string>
     <string name="journal_add">发手帐</string>
     <string name="journal_add_success">手帐已保存</string>
