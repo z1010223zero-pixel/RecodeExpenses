@@ -51,6 +51,9 @@ public interface ExpenseDao {
     @Query("SELECT category, MAX(date) AS lastUsedAt FROM expenses WHERE ledgerId = :ledgerId AND type = :type GROUP BY category ORDER BY lastUsedAt DESC LIMIT :limit")
     List<RecentCategoryUse> recentCategoryNames(long ledgerId, int type, int limit);
 
+    @Query("SELECT note, category FROM expenses WHERE ledgerId = :ledgerId AND type = :type AND note IS NOT NULL AND note != '' ORDER BY date DESC LIMIT :limit")
+    List<NoteCategoryPair> recentNoteCategoryPairs(long ledgerId, int type, int limit);
+
     @Query("SELECT category, SUM(amount) as total FROM expenses WHERE type = :type AND date BETWEEN :startDate AND :endDate GROUP BY category ORDER BY total DESC")
     List<CategoryStat> getCategoryStatsByType(int type, Date startDate, Date endDate);
 

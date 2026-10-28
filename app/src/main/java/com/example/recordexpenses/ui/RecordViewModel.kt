@@ -4,6 +4,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import com.example.recordexpenses.ExpenseRepository
 import com.example.recordexpenses.domain.AnomalyPolicy
+import com.example.recordexpenses.domain.CategoryLearningPolicy
 import com.example.recordexpenses.domain.RecordTransactionUseCase
 import com.example.recordexpenses.domain.SaveResult
 import com.example.recordexpenses.domain.TransactionDraft
@@ -39,6 +40,18 @@ class RecordViewModel(
                 categories.sortedBy { recentOrder[it.getName()] ?: Int.MAX_VALUE }
             }
         }) { onLoaded.accept(it) }
+    }
+
+    /** 自动分类推荐（PRD V1.5）：基于历史「备注-分类」记录给出推荐，无依据回调 null。 */
+    fun recommendCategory(note: String?, type: Int, onResult: Consumer<String?>) {
+        launchIo(Consumer { error ->
+            Log.e("RecordViewModel", "recommendCategory failed", error)
+        }, {
+            val ledgerId = repository.resolveActiveLedgerId()
+            val history = repository.recentNoteCategoryPairs(ledgerId, type, HISTORY_LIMIT)
+                .map { CategoryLearningPolicy.HistoryEntry(it.note, it.category) }
+            CategoryLearningPolicy.recommendCategory(note, history)
+        }) { onResult.accept(it) }
     }
 
     /** 撤销刚保存的一笔：删除走回收站快照链路（PRD §5.1.3.2/§5.1.3.3）。 */
@@ -139,5 +152,6 @@ class RecordViewModel(
     private companion object {
         const val RECENT_CATEGORY_LIMIT = 8
         const val TYPE_TRANSFER = 2
+        const val HISTORY_LIMIT = 200
     }
 }

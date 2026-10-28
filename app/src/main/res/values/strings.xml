@@ -48,6 +48,7 @@
     <string name="select_year">选择年份</string>
     <string name="confirm">确定</string>
     <string name="note_title">备注</string>
+    <string name="category_recommended">%1$s（推荐）</string>
     <string name="note_hint">请输入备注</string>
     <string name="my_page">我的</string>
     <string name="account_settings">账号设置</string>

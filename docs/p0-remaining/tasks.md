@@ -169,8 +169,8 @@
 - [x] 高消费日 Top5：buildTopSpendDays 按日聚合（固定支出口径），图表页动态行
 
 ### P5-3 自动分类推荐（PRD V1.5「自动分类学习」轻量落地）
-- [ ] CategoryLearningPolicy 纯逻辑：历史同备注最常用分类推荐 + JVM 单测
-- [ ] 记账页备注确认后自动选中推荐分类并标记「推荐」
+- [x] CategoryLearningPolicy 纯逻辑：精确备注最常用分类优先，其次双向包含（最近优先，关键词≥2字）+ 6 个 JVM 单测
+- [x] 记账页备注确认后自动选中推荐分类并在金额面板标记「推荐」（转账模式跳过，用户仍可手改）
 
 ### P5-4 图片记账（PRD V1.5）
 - [ ] schema v8：expense_images 表（expenseId/uri/sortOrder）；选图/保存/明细详情展示

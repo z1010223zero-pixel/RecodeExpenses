@@ -10,6 +10,7 @@ import com.example.recordexpenses.dao.CategoryDao;
 import com.example.recordexpenses.dao.DeletedTransactionDao;
 import com.example.recordexpenses.dao.ExpenseDao;
 import com.example.recordexpenses.dao.LedgerDao;
+import com.example.recordexpenses.dao.NoteCategoryPair;
 import com.example.recordexpenses.dao.RecentCategoryUse;
 import com.example.recordexpenses.database.AppDatabase;
 import com.example.recordexpenses.database.DatabaseProvider;
@@ -669,6 +670,11 @@ public class ExpenseRepository {
             names.add(use.category);
         }
         return names;
+    }
+
+    /** 最近的历史「备注-分类」对（时间倒序，自动分类推荐用）。 */
+    public List<NoteCategoryPair> recentNoteCategoryPairs(long ledgerId, int type, int limit) {
+        return expenseDao.recentNoteCategoryPairs(ledgerId, type, limit);
     }
 
     public List<DeletedTransaction> listRecycleBin() {

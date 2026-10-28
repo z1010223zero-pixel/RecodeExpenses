@@ -296,8 +296,30 @@ public class RecordActivity extends AppCompatActivity implements CategoryAdapter
                 .setPositiveButton(R.string.confirm, (dialog, which) -> {
                     noteText = editText.getText().toString().trim();
                     updateAmountDisplay();
+                    applyCategoryRecommendation(noteText);
                 })
                 .show();
+    }
+
+    /** 自动分类推荐（PRD V1.5）：备注确认后按历史推荐并自动选中，用户仍可手改。 */
+    private void applyCategoryRecommendation(String note) {
+        if (currentType == TYPE_TRANSFER) {
+            return;
+        }
+        viewModel.recommendCategory(note, currentType, recommended -> {
+            if (recommended == null || recommended.isEmpty()) {
+                return;
+            }
+            for (Category category : categories) {
+                if (category.getName().equals(recommended)) {
+                    selectedCategory = category;
+                    adapter.setSelectedCategoryName(category.getName());
+                    tvSelectedCategory.setText(getString(R.string.category_recommended, category.getName()));
+                    showAmountPanel();
+                    return;
+                }
+            }
+        });
     }
 
     private void saveCurrentExpense() {
