@@ -1,0 +1,337 @@
+package com.example.recordexpenses
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.text.TextUtils
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.lifecycleScope
+import com.example.recordexpenses.domain.PinLockPolicy
+import com.example.recordexpenses.domain.ReminderTimePolicy
+import com.example.recordexpenses.notify.DailyReminderWorker
+import com.example.recordexpenses.notify.PaymentNotificationAccess
+import com.example.recordexpenses.notify.ReminderNotifier
+import com.example.recordexpenses.ui.SettingsViewModel
+import com.example.recordexpenses.ui.settings.SettingsScreen
+import com.example.recordexpenses.ui.theme.RecordExpensesTheme
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/** 设置页（Compose 迁移版）：SAF launcher 与提醒调度留在 Activity，UI 全部 Compose。 */
+class SettingsActivity : ComponentActivity() {
+
+    private lateinit var profileStore: ProfileStore
+    private lateinit var viewModel: SettingsViewModel
+    private val pendingImportErrors = mutableListOf<String>()
+    private val snackbarHostState = SnackbarHostState()
+    private val csvMimeTypes = arrayOf("text/csv", "text/comma-separated-values", "*/*")
+
+    private var reminderEnabled by mutableStateOf(false)
+    private var reminderTime by mutableStateOf(ReminderTimePolicy.DEFAULT_TIME_OF_DAY)
+    private var securityEnabled by mutableStateOf(false)
+    private var paymentNoticeEnabled by mutableStateOf(false)
+
+    private val exportLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("text/csv"), this::handleExport)
+    private val importLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument(), this::handleImport)
+    private val retryFileLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument(), this::handleRetryFileImport)
+    private val errorReportLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("text/plain"), this::handleExportErrorReport)
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()) { granted ->
+        showMessage(getString(
+            if (granted) R.string.reminder_permission_granted
+            else R.string.reminder_permission_denied))
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        profileStore = ProfileStore(this)
+        val container = (application as RecordExpensesApp).container
+        viewModel = ViewModelProvider(this, container.viewModelFactory)
+                .get(SettingsViewModel::class.java)
+        ReminderNotifier.ensureChannel(this)
+
+        reminderEnabled = profileStore.isReminderEnabled()
+        reminderTime = effectiveReminderTime()
+        securityEnabled = profileStore.isSecurityEnabled()
+        paymentNoticeEnabled = PaymentNotificationAccess.isEnabled(this)
+        val aboutMessage = buildAboutMessage()
+
+        setContent {
+            RecordExpensesTheme {
+                SettingsScreen(
+                    reminderEnabled = reminderEnabled,
+                    reminderTime = reminderTime,
+                    securityEnabled = securityEnabled,
+                    paymentNoticeEnabled = paymentNoticeEnabled,
+                    aboutMessage = aboutMessage,
+                    snackbarHostState = snackbarHostState,
+                    onShowMessage = { showMessage(it) },
+                    onBack = { finish() },
+                    onReminderEnabledChange = { checked ->
+                        reminderEnabled = checked
+                        profileStore.setReminderEnabled(checked)
+                        applyReminderSchedule()
+                    },
+                    onReminderTimeChange = { time ->
+                        profileStore.setReminderTime(time)
+                        reminderTime = effectiveReminderTime()
+                        if (profileStore.isReminderEnabled()) {
+                            DailyReminderWorker.schedule(this, effectiveReminderTime())
+                        }
+                    },
+                    onSetPin = { pin ->
+                        profileStore.setPinHash(PinLockPolicy.hash(pin))
+                        profileStore.setSecurityEnabled(true)
+                        securityEnabled = true
+                        showMessage(getString(R.string.lock_pin_set_done))
+                    },
+                    onDisablePin = { pin ->
+                        if (!PinLockPolicy.verify(pin, profileStore.getPinHash() ?: "")) {
+                            showMessage(getString(R.string.lock_wrong_pin))
+                            securityEnabled = true
+                        } else {
+                            profileStore.setSecurityEnabled(false)
+                            securityEnabled = false
+                            showMessage(getString(R.string.lock_disabled))
+                        }
+                    },
+                    onSaveAiConfig = { endpoint, model, key ->
+                        profileStore.setAiConfig(endpoint, model, key)
+                        showMessage(getString(R.string.ai_config_saved))
+                    },
+                    onExportClick = { exportLauncher.launch(exportFilename()) },
+                    onImportClick = { importLauncher.launch(csvMimeTypes) },
+                    onRecycleBinClick = { startActivity(Intent(this, RecycleBinActivity::class.java)) },
+                    onCycleRemindersClick = {
+                        startActivity(Intent(this, CycleReminderActivity::class.java))
+                    },
+                    onAiConfigClick = { },
+                    onPaymentNoticeClick = { openNotificationListenerSettings() },
+                    onCategoryManageClick = {
+                        startActivity(Intent(this, CategoryManagementActivity::class.java))
+                    },
+                    onLedgerManageClick = {
+                        startActivity(Intent(this, LedgerManagementActivity::class.java))
+                    },
+                    onAboutClick = { }
+                )
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        paymentNoticeEnabled = PaymentNotificationAccess.isEnabled(this)
+        if (paymentNoticeEnabled) {
+            requestNotificationPermissionIfNeeded()
+        }
+    }
+
+    private fun showMessage(message: String) {
+        lifecycleScope.launch { snackbarHostState.showSnackbar(message) }
+    }
+
+    private fun buildAboutMessage(): String {
+        val version = try {
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "unknown"
+        } catch (exception: PackageManager.NameNotFoundException) {
+            "unknown"
+        }
+        return getString(R.string.about_message, getString(R.string.app_name), version)
+    }
+
+    private fun applyReminderSchedule() {
+        if (profileStore.isReminderEnabled()) {
+            requestNotificationPermissionIfNeeded()
+            DailyReminderWorker.schedule(this, effectiveReminderTime())
+            showMessage(getString(R.string.reminder_enabled_toast))
+        } else {
+            DailyReminderWorker.cancel(this)
+            showMessage(getString(R.string.reminder_disabled_toast))
+        }
+    }
+
+    private fun effectiveReminderTime(): String {
+        val stored = profileStore.getReminderTime()
+        return if (ReminderTimePolicy.isValidTimeOfDay(stored)) {
+            stored
+        } else {
+            ReminderTimePolicy.DEFAULT_TIME_OF_DAY
+        }
+    }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            return
+        }
+        val permission = Manifest.permission.POST_NOTIFICATIONS
+        if (ContextCompat.checkSelfPermission(this, permission) != PackageManager.PERMISSION_GRANTED) {
+            notificationPermissionLauncher.launch(permission)
+        }
+    }
+
+    private fun openNotificationListenerSettings() {
+        showMessage(getString(R.string.payment_notice_guide))
+        try {
+            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+        } catch (exception: android.content.ActivityNotFoundException) {
+            startActivity(Intent(Settings.ACTION_SETTINGS))
+        }
+    }
+
+    // ---- CSV 导入导出链路（沿用 DataTransferManager 行级语义） ----
+
+    private fun exportFilename(): String =
+            "record-expenses-" + SimpleDateFormat("yyyyMMdd-HHmmss", Locale.getDefault())
+                    .format(Date()) + ".csv"
+
+    private fun errorReportFilename(prefix: String): String =
+            prefix + "-" + exportFilename().replace(".csv", ".txt")
+
+    private fun handleExport(uri: Uri?) {
+        if (uri == null) return
+        viewModel.exportToExcel(uri, {
+            showMessage(getString(R.string.export_success))
+        }, { error ->
+            showMessage(getString(R.string.export_failed) + ": " + error.message)
+        })
+    }
+
+    private fun handleImport(uri: Uri?) {
+        if (uri == null) return
+        contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        viewModel.analyzeImport(uri, { preview ->
+            if (preview.validCount == 0) {
+                showMessage(getString(R.string.import_preview_no_valid_rows))
+                return@analyzeImport
+            }
+            confirmImport(uri, preview)
+        }, { error ->
+            showMessage(getString(R.string.import_failed) + ": " + error.message)
+        })
+    }
+
+    private fun confirmImport(uri: Uri, preview: com.example.recordexpenses.CsvExpenseParser.ImportStats) {
+        val message = StringBuilder(getString(R.string.import_preview_summary,
+                preview.totalLines, preview.validCount, preview.failedCount))
+        if (preview.minDate != null && preview.maxDate != null) {
+            val rangeFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+            message.append("\n").append(getString(R.string.import_preview_range,
+                    rangeFormat.format(preview.minDate), rangeFormat.format(preview.maxDate)))
+        }
+        androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle(R.string.import_preview_title)
+                .setMessage(message)
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.import_preview_confirm) { _, _ -> doImport(uri) }
+                .show()
+    }
+
+    private fun doImport(uri: Uri) {
+        viewModel.importFromExcel(uri, { outcome ->
+            pendingImportErrors.clear()
+            pendingImportErrors.addAll(outcome.errors)
+
+            val message = getString(R.string.import_success_with_ledger,
+                    outcome.successCount, outcome.ledgerName)
+            if (outcome.errors.isEmpty()) {
+                showMessage(message)
+                return@importFromExcel
+            }
+            val preview = TextUtils.join("\n", outcome.errors.take(5))
+            androidx.appcompat.app.AlertDialog.Builder(this)
+                    .setTitle(R.string.import_error_report_title)
+                    .setMessage(message + "\n\n" + getString(
+                            R.string.import_partial_error, outcome.errors.size, preview))
+                    .setPositiveButton(R.string.confirm, null)
+                    .setNegativeButton(R.string.retry_failed_rows) { _, _ -> retryFailedRows() }
+                    .setNeutralButton(R.string.import_export_error_report) { _, _ ->
+                        errorReportLauncher.launch(errorReportFilename("import-errors"))
+                    }
+                    .show()
+        }, { error ->
+            showMessage(getString(R.string.import_failed) + ": " + error.message)
+        })
+    }
+
+    private fun retryFailedRows() {
+        viewModel.retryFailedRows({ result ->
+            pendingImportErrors.clear()
+            pendingImportErrors.addAll(result.failedErrors)
+
+            if (result.failedErrors.isEmpty()) {
+                showMessage(getString(R.string.retry_failed_result, result.successCount))
+                return@retryFailedRows
+            }
+            val preview = TextUtils.join("\n", result.failedErrors.take(5))
+            androidx.appcompat.app.AlertDialog.Builder(this)
+                    .setTitle(R.string.import_error_report_title)
+                    .setMessage(getString(R.string.retry_failed_result, result.successCount)
+                            + "\n\n"
+                            + getString(R.string.import_partial_error, result.failedErrors.size, preview))
+                    .setPositiveButton(R.string.confirm, null)
+                    .setNegativeButton(R.string.retry_with_fixed_file) { _, _ ->
+                        retryFileLauncher.launch(csvMimeTypes)
+                    }
+                    .setNeutralButton(R.string.import_export_error_report) { _, _ ->
+                        errorReportLauncher.launch(errorReportFilename("import-errors-retry"))
+                    }
+                    .show()
+        }, { error ->
+            showMessage(getString(R.string.import_failed) + ": " + error.message)
+        })
+    }
+
+    private fun handleRetryFileImport(uri: Uri?) {
+        if (uri == null) return
+        contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        viewModel.retryFromCorrectedFile(uri, { result ->
+            pendingImportErrors.clear()
+            pendingImportErrors.addAll(result.failedErrors)
+            if (result.failedErrors.isEmpty()) {
+                showMessage(getString(R.string.retry_fixed_file_success, result.successCount))
+                return@retryFromCorrectedFile
+            }
+            val preview = TextUtils.join("\n", result.failedErrors.take(5))
+            androidx.appcompat.app.AlertDialog.Builder(this)
+                    .setTitle(R.string.import_error_report_title)
+                    .setMessage(getString(R.string.retry_fixed_file_partial, result.successCount)
+                            + "\n\n"
+                            + getString(R.string.import_partial_error, result.failedErrors.size, preview))
+                    .setPositiveButton(R.string.confirm, null)
+                    .setNeutralButton(R.string.import_export_error_report) { _, _ ->
+                        errorReportLauncher.launch(errorReportFilename("import-errors-fixed-file"))
+                    }
+                    .show()
+        }, { error ->
+            showMessage(getString(R.string.import_failed) + ": " + error.message)
+        })
+    }
+
+    private fun handleExportErrorReport(uri: Uri?) {
+        if (uri == null || pendingImportErrors.isEmpty()) return
+        viewModel.saveErrorReport(uri, TextUtils.join("\n", pendingImportErrors), {
+            showMessage(getString(R.string.import_error_report_saved))
+        }, { error ->
+            showMessage(getString(R.string.export_failed) + ": " + error.message)
+        })
+    }
+}
