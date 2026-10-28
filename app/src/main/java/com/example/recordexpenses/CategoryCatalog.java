@@ -94,6 +94,30 @@ public final class CategoryCatalog {
         return android.R.drawable.ic_menu_more;
     }
 
+    /**
+     * 默认分类在当前构建下的图标资源 ID；非默认分类返回 null（不做重映射）。
+     * 用于修复老库中持久化的 iconResId 与当前构建资源表错位的问题。
+     */
+    public static Integer findDefaultIconId(String name, int type) {
+        for (Category category : getCategoriesForType(type)) {
+            if (category.getName().equals(name)) {
+                return category.getIconResId();
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 三个自定义分类图标（餐饮/购物/交通）的当前资源 ID 签名。
+     * 自定义资源的 ID 会随构建漂移（系统图标 ID 恒定不受影响），
+     * 签名变化即说明需要把库内默认分类的图标重同步到当前构建。
+     */
+    public static String customIconIdsSignature() {
+        return R.drawable.ic_category_food + ","
+                + R.drawable.ic_category_shopping + ","
+                + R.drawable.ic_category_transport;
+    }
+
     public static int[] getIconResIds() {
         int[] resIds = new int[ICON_OPTIONS.length];
         for (int i = 0; i < ICON_OPTIONS.length; i++) {
