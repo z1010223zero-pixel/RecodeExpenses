@@ -21,7 +21,9 @@ class Migration7To8Test {
         assertEquals("ALTER TABLE expenses ADD COLUMN tags TEXT", normalized[0])
         assertTrue(normalized[1].startsWith("CREATE TABLE IF NOT EXISTS `expense_images`"))
         assertTrue(normalized[1].contains("`expenseId` INTEGER NOT NULL"))
-        assertTrue(normalized[1].contains("`uri` TEXT NOT NULL"))
+        // ExpenseImage.uri 是可空字段，迁移建表必须与实体一致（notNull=false），否则 Room 校验崩溃
+        assertTrue(normalized[1].contains("`uri` TEXT,"))
+        assertFalse(normalized[1].contains("`uri` TEXT NOT NULL"))
         assertTrue(normalized[2].startsWith("CREATE INDEX IF NOT EXISTS `index_expense_images_expenseId`"))
     }
 

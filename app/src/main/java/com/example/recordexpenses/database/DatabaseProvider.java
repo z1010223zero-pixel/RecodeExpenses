@@ -206,7 +206,7 @@ public class DatabaseProvider {
     static final String[] MIGRATION_7_8_STATEMENTS = {
             "ALTER TABLE expenses ADD COLUMN tags TEXT",
             "CREATE TABLE IF NOT EXISTS `expense_images` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, "
-                    + "`expenseId` INTEGER NOT NULL, `uri` TEXT NOT NULL, `sortOrder` INTEGER NOT NULL, "
+                    + "`expenseId` INTEGER NOT NULL, `uri` TEXT, `sortOrder` INTEGER NOT NULL, "
                     + "`createdAt` TEXT)",
             "CREATE INDEX IF NOT EXISTS `index_expense_images_expenseId` ON `expense_images` (`expenseId`)"
     };
@@ -230,11 +230,12 @@ public class DatabaseProvider {
 
     public static synchronized AppDatabase getDatabase(Context context) {
         if (database == null) {
-            database = Room.databaseBuilder(context.getApplicationContext(),
+            Context appContext = context.getApplicationContext();
+            database = Room.databaseBuilder(appContext,
                             AppDatabase.class, "expenses_database")
                     .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
                     .build();
-            seedDefaultsIfNeeded(database);
+            seedDefaultsIfNeeded(database, appContext);
             purgeExpiredRecycleBin(database);
         }
         return database;
@@ -326,11 +327,44 @@ public class DatabaseProvider {
         return columns;
     }
 
-    private static void seedDefaultsIfNeeded(AppDatabase database) {
+    private static void seedDefaultsIfNeeded(AppDatabase database, Context context) {
         SEED_EXECUTOR.execute(() -> {
             seedDefaultCategoriesIfNeeded(database.categoryDao(), database);
             seedDefaultLedgerIfNeeded(database.ledgerDao());
+            resyncDriftedCategoryIcons(database, context);
         });
+    }
+
+    private static final String MAINTENANCE_PREFS = "database_maintenance";
+    private static final String KEY_RESYNCED_ICON_IDS = "resynced_icon_ids";
+
+    /**
+     * 库内持久化的 iconResId 是写入时的资源 ID 数值，自定义资源（餐饮/购物/交通图标）
+     * 的 ID 会随构建漂移，导致老数据显示成错误图标甚至空白。这里在启动时比对当前
+     * 构建的自定义图标 ID 签名：签名变化（或首次运行）才把默认分类按名称重映射为
+     * 当前构建的图标，避免覆盖用户在正常使用中自行选择的图标。
+     */
+    private static void resyncDriftedCategoryIcons(AppDatabase database, Context context) {
+        String currentSignature = CategoryCatalog.customIconIdsSignature();
+        android.content.SharedPreferences prefs =
+                context.getSharedPreferences(MAINTENANCE_PREFS, Context.MODE_PRIVATE);
+        if (currentSignature.equals(prefs.getString(KEY_RESYNCED_ICON_IDS, null))) {
+            return;
+        }
+        try {
+            database.runInTransaction(() -> {
+                for (Category category : database.categoryDao().getAllCategories()) {
+                    Integer canonical = CategoryCatalog.findDefaultIconId(category.getName(), category.getType());
+                    if (canonical != null && canonical.intValue() != category.getIconResId()) {
+                        category.setIconResId(canonical);
+                        database.categoryDao().updateCategory(category);
+                    }
+                }
+            });
+            prefs.edit().putString(KEY_RESYNCED_ICON_IDS, currentSignature).apply();
+        } catch (Exception ignored) {
+            // 重同步失败不影响主流程，下次启动会再次尝试
+        }
     }
 
     private static void seedDefaultCategoriesIfNeeded(CategoryDao categoryDao, AppDatabase database) {
