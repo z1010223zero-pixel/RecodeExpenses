@@ -276,6 +276,8 @@
     <string name="discover_input_hint_inspiration">发一条灵感消息...</string>
     <string name="discover_input_hint_diary">写下今天的日记...</string>
     <string name="discover_input_hint_all">记录点什么...</string>
+    <string name="discover_prev_month">上一月</string>
+    <string name="discover_next_month">下一月</string>
     <string name="discover_empty_inspiration">还没有灵感消息，发第一条试试看</string>
     <string name="discover_empty_diary">当前日期没有日记内容</string>
     <string name="toggle_amount_visibility">切换金额显示状态</string>
