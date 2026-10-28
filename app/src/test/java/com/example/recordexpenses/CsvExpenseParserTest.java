@@ -132,11 +132,11 @@ public class CsvExpenseParserTest {
         CsvExpenseParser.ParseOutcome zero =
                 CsvExpenseParser.parse("2026-04-01,餐饮,支出,0,午饭");
         Assert.assertFalse(zero.success);
-        Assert.assertEquals("分类为空或金额小于等于0", zero.errorMessage);
+        Assert.assertEquals("分类为空或金额不合法", zero.errorMessage);
         CsvExpenseParser.ParseOutcome negative =
                 CsvExpenseParser.parse("2026-04-01,餐饮,支出,-5,午饭");
         Assert.assertFalse(negative.success);
-        Assert.assertEquals("分类为空或金额小于等于0", negative.errorMessage);
+        Assert.assertEquals("分类为空或金额不合法", negative.errorMessage);
     }
 
     @Test
@@ -144,7 +144,31 @@ public class CsvExpenseParserTest {
         CsvExpenseParser.ParseOutcome outcome =
                 CsvExpenseParser.parse("2026-04-01,,支出,18.5,午饭");
         Assert.assertFalse(outcome.success);
-        Assert.assertEquals("分类为空或金额小于等于0", outcome.errorMessage);
+        Assert.assertEquals("分类为空或金额不合法", outcome.errorMessage);
+    }
+
+    @Test
+    public void parseNonFiniteAmountFails() {
+        // parseDouble 可解析 NaN/Infinity，一旦入库 SUM(amount) 统计全部失效
+        CsvExpenseParser.ParseOutcome nan =
+                CsvExpenseParser.parse("2026-04-01,餐饮,支出,NaN,午饭");
+        Assert.assertFalse(nan.success);
+        CsvExpenseParser.ParseOutcome infinity =
+                CsvExpenseParser.parse("2026-04-01,餐饮,支出,Infinity,午饭");
+        Assert.assertFalse(infinity.success);
+    }
+
+    @Test
+    public void splitCsvRecordsKeepsQuotedNewlineIntact() {
+        java.util.List<String> records = CsvExpenseParser.splitCsvRecords(
+                "日期,分类,类型,金额,备注\n"
+                        + "2026-04-01,餐饮,支出,18.5,\"两行\n备注\"\n"
+                        + "2026-04-02,工资,收入,2500.0,发薪\r\n");
+        Assert.assertEquals(3, records.size());
+        Assert.assertEquals("2026-04-01,餐饮,支出,18.5,\"两行\n备注\"", records.get(1));
+        CsvExpenseParser.ParseOutcome outcome = CsvExpenseParser.parse(records.get(1));
+        Assert.assertTrue(outcome.success);
+        Assert.assertEquals("两行\n备注", outcome.row.note);
     }
 
     @Test

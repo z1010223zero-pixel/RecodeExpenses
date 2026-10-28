@@ -68,6 +68,7 @@
     <string name="payment_notice_income_title">发现一笔收入</string>
     <string name="payment_notice_content">%1$s %2$s 元，点击记账</string>
     <string name="payment_notice_prefilled">已从支付通知填入金额，请核对后保存</string>
+    <string name="payment_notice_prefill_skipped">当前已有未保存的记账内容，未自动填入通知金额</string>
     <string name="clear">清空</string>
     <string name="delete">删除</string>
     <string name="done">完成</string>
@@ -161,6 +162,8 @@
     <string name="lock_pin_confirm_hint">再输入一次确认</string>
     <string name="lock_unlock">解锁</string>
     <string name="lock_wrong_pin">密码不正确</string>
+    <string name="lock_too_many_attempts">尝试次数过多，请稍后再试</string>
+    <string name="lock_retry_in_seconds">%1$d 秒后可重试</string>
     <string name="lock_set_title">设置启动密码</string>
     <string name="lock_pin_format_error">密码需为 4–6 位数字</string>
     <string name="lock_pin_mismatch">两次输入不一致</string>

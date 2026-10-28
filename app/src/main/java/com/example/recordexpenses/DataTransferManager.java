@@ -8,10 +8,8 @@ import com.example.recordexpenses.model.Expense;
 import com.example.recordexpenses.model.Ledger;
 
 import java.io.ByteArrayOutputStream;
-import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.InputStream;
-import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.nio.charset.Charset;
@@ -30,7 +28,8 @@ public class DataTransferManager {
 
     private final Context context;
     private final ExpenseRepository expenseRepository;
-    private final SimpleDateFormat dateFormat = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault());
+    /** 导入/导出失败记录的可变状态，可能被不同 IO 协程线程访问，统一加锁。 */
+    private final Object importLock = new Object();
     private final List<String> lastImportErrors = new ArrayList<>();
     private final List<CsvRetryEngine.FailedRow> failedImportRows = new ArrayList<>();
 
@@ -56,12 +55,18 @@ public class DataTransferManager {
         if (outputStream == null) {
             throw new IllegalStateException("Output stream unavailable");
         }
+        // 机器格式固定 Locale.US，避免阿拉伯语等 locale 输出非 ASCII 数字导致无法回导
+        SimpleDateFormat dateFormat = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US);
 
         try (BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(outputStream, StandardCharsets.UTF_8))) {
             writer.write(String.join(",", HEADERS));
             writer.newLine();
             for (Expense expense : expenses) {
-                writer.write(exportLine(expense));
+                if (expense.getDate() == null) {
+                    // date 列允许 NULL（历史脏数据），无日期无法导出，跳过
+                    continue;
+                }
+                writer.write(exportLine(expense, dateFormat));
                 writer.newLine();
             }
             writer.flush();
@@ -69,7 +74,7 @@ public class DataTransferManager {
     }
 
     /** 单行序列化；转账行类型写「转账」，转入账本以「转入:账本名」编码在备注列。 */
-    private String exportLine(Expense expense) {
+    private String exportLine(Expense expense, SimpleDateFormat dateFormat) {
         String category = escapeCsv(expense.getCategory());
         String type;
         String note = expense.getNote() == null ? "" : expense.getNote().trim();
@@ -117,32 +122,40 @@ public class DataTransferManager {
     }
 
     public List<String> getLastImportErrors() {
-        return new ArrayList<>(lastImportErrors);
+        synchronized (importLock) {
+            return new ArrayList<>(lastImportErrors);
+        }
     }
 
     public List<CsvRetryEngine.FailedRow> getFailedRows() {
-        return new ArrayList<>(failedImportRows);
+        synchronized (importLock) {
+            return new ArrayList<>(failedImportRows);
+        }
     }
 
     public RetryResult retryFailedRows() {
-        if (failedImportRows.isEmpty()) {
-            return new RetryResult(0, new ArrayList<String>());
+        synchronized (importLock) {
+            if (failedImportRows.isEmpty()) {
+                return new RetryResult(0, new ArrayList<String>());
+            }
+            CsvRetryEngine.RetryOutcome outcome = CsvRetryEngine.retryRows(
+                    failedImportRows, createRowParser(), createRowSink());
+            failedImportRows.clear();
+            failedImportRows.addAll(outcome.remainingRows);
+            return new RetryResult(outcome.successCount, outcome.failedErrors);
         }
-        CsvRetryEngine.RetryOutcome outcome = CsvRetryEngine.retryRows(
-                failedImportRows, createRowParser(), createRowSink());
-        failedImportRows.clear();
-        failedImportRows.addAll(outcome.remainingRows);
-        return new RetryResult(outcome.successCount, outcome.failedErrors);
     }
 
     // 单行修正重试：按原始行号定位失败行，用修正后的内容重新解析并写入。
     // 修正后仍失败时保留修正后的内容，成功后该行从失败列表中移除。
     public RetryResult retryCorrectedRow(int lineNo, String correctedLine) {
-        CsvRetryEngine.RetryOutcome outcome = CsvRetryEngine.retrySingleRow(
-                failedImportRows, lineNo, correctedLine, createRowParser(), createRowSink());
-        failedImportRows.clear();
-        failedImportRows.addAll(outcome.remainingRows);
-        return new RetryResult(outcome.successCount, outcome.failedErrors);
+        synchronized (importLock) {
+            CsvRetryEngine.RetryOutcome outcome = CsvRetryEngine.retrySingleRow(
+                    failedImportRows, lineNo, correctedLine, createRowParser(), createRowSink());
+            failedImportRows.clear();
+            failedImportRows.addAll(outcome.remainingRows);
+            return new RetryResult(outcome.successCount, outcome.failedErrors);
+        }
     }
 
     public RetryResult retryFromCorrectedFile(Uri uri) throws Exception {
@@ -164,11 +177,24 @@ public class DataTransferManager {
         return new CsvRetryEngine.RowSink() {
             @Override
             public void insert(CsvExpenseParser.ParsedRow row) throws Exception {
-                Expense expense = toExpense(row);
-                expense.setLedgerId(activeLedgerId);
+                // 重试必须与首次导入走同一条组装逻辑，否则转账行会被写成普通支出
+                Expense expense = buildExpenseForInsert(row, activeLedgerId);
+                if (expense == null) {
+                    throw new IllegalStateException("转账行缺少有效的「转入:账本名」标记");
+                }
                 DatabaseProvider.getDatabase(context).expenseDao().insertExpense(expense);
             }
         };
+    }
+
+    /** 首次导入与重试共用的行组装：转账行走转账分支，其余按收入/支出映射。 */
+    private Expense buildExpenseForInsert(CsvExpenseParser.ParsedRow row, long activeLedgerId) {
+        if (row.type == CsvExpenseParser.TYPE_TRANSFER) {
+            return buildTransferExpense(row, activeLedgerId);
+        }
+        Expense expense = toExpense(row);
+        expense.setLedgerId(activeLedgerId);
+        return expense;
     }
 
     private Expense toExpense(CsvExpenseParser.ParsedRow row) {
@@ -193,10 +219,16 @@ public class DataTransferManager {
             return null;
         }
         String rest = note.substring(CsvExpenseParser.TRANSFER_NOTE_PREFIX.length()).trim();
-        int spaceIndex = rest.indexOf(' ');
-        String targetName = spaceIndex > 0 ? rest.substring(0, spaceIndex) : rest;
-        String remainNote = spaceIndex > 0 ? rest.substring(spaceIndex + 1).trim() : "";
-        Long toLedgerId = findLedgerIdByName(targetName);
+        // 先把整段当作账本名匹配（兼容账本名本身含空格），失败再按第一个空格拆出备注
+        Long toLedgerId = findLedgerIdByName(rest);
+        String remainNote = "";
+        if (toLedgerId == null) {
+            int spaceIndex = rest.indexOf(' ');
+            if (spaceIndex > 0) {
+                toLedgerId = findLedgerIdByName(rest.substring(0, spaceIndex));
+                remainNote = rest.substring(spaceIndex + 1).trim();
+            }
+        }
         if (toLedgerId == null) {
             return null;
         }
@@ -219,21 +251,10 @@ public class DataTransferManager {
         try (InputStream stream = inputStream) {
             content = decodeCsv(stream);
         }
-        List<String> dataLines = new ArrayList<>();
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(
-                new java.io.ByteArrayInputStream(content.getBytes(StandardCharsets.UTF_8)),
-                StandardCharsets.UTF_8))) {
-            String line;
-            boolean isFirstLine = true;
-            while ((line = reader.readLine()) != null) {
-                if (isFirstLine) {
-                    isFirstLine = false;
-                    continue;
-                }
-                dataLines.add(line);
-            }
-        }
-        return CsvExpenseParser.analyzeLines(dataLines);
+        List<String> records = CsvExpenseParser.splitCsvRecords(content);
+        // 去掉表头行后交给预览统计
+        return CsvExpenseParser.analyzeLines(
+                records.subList(records.isEmpty() ? 0 : 1, records.size()));
     }
 
     public int importFromExcel(Uri uri) throws Exception {
@@ -241,49 +262,47 @@ public class DataTransferManager {
         if (inputStream == null) {
             throw new IllegalStateException("Input stream unavailable");
         }
+        synchronized (importLock) {
+            String content;
+            try (InputStream stream = inputStream) {
+                content = decodeCsv(stream);
+            }
+            long activeLedgerId = expenseRepository.resolveActiveLedgerId();
+            lastImportErrors.clear();
+            failedImportRows.clear();
 
-        int importedCount = 0;
-        long activeLedgerId = expenseRepository.resolveActiveLedgerId();
-        lastImportErrors.clear();
-        failedImportRows.clear();
-        String content;
-        try (InputStream stream = inputStream) {
-            content = decodeCsv(stream);
-        }
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(
-                new java.io.ByteArrayInputStream(content.getBytes(StandardCharsets.UTF_8)),
-                StandardCharsets.UTF_8))) {
-            String line;
-            boolean isFirstLine = true;
+            // 先解析并收集全部可写入的行，再在单个事务里落库：
+            // 中途失败/进程被杀不会留下半截数据，也避免逐行提交的性能损失
+            List<Expense> toInsert = new ArrayList<>();
+            List<String> records = CsvExpenseParser.splitCsvRecords(content);
             int lineNo = 0;
-            while ((line = reader.readLine()) != null) {
+            for (String line : records) {
                 lineNo++;
-                if (isFirstLine) {
-                    isFirstLine = false;
-                    continue;
+                if (lineNo == 1) {
+                    continue; // 表头
                 }
                 CsvExpenseParser.ParseOutcome parseResult = CsvExpenseParser.parse(line);
                 if (!parseResult.success) {
                     recordFailedLine(lineNo, line, parseResult.errorMessage);
                     continue;
                 }
-                if (parseResult.row.type == CsvExpenseParser.TYPE_TRANSFER) {
-                    Expense transferExpense = buildTransferExpense(parseResult.row, activeLedgerId);
-                    if (transferExpense == null) {
-                        recordFailedLine(lineNo, line, "转账行缺少有效的「转入:账本名」标记");
-                        continue;
-                    }
-                    DatabaseProvider.getDatabase(context).expenseDao().insertExpense(transferExpense);
-                    importedCount++;
+                Expense expense = buildExpenseForInsert(parseResult.row, activeLedgerId);
+                if (expense == null) {
+                    recordFailedLine(lineNo, line, "转账行缺少有效的「转入:账本名」标记");
                     continue;
                 }
-                Expense expense = toExpense(parseResult.row);
-                expense.setLedgerId(activeLedgerId);
-                DatabaseProvider.getDatabase(context).expenseDao().insertExpense(expense);
-                importedCount++;
+                toInsert.add(expense);
             }
+            if (!toInsert.isEmpty()) {
+                List<Expense> batch = toInsert;
+                DatabaseProvider.getDatabase(context).runInTransaction(() -> {
+                    for (Expense expense : batch) {
+                        DatabaseProvider.getDatabase(context).expenseDao().insertExpense(expense);
+                    }
+                });
+            }
+            return toInsert.size();
         }
-        return importedCount;
     }
 
     private String decodeCsv(InputStream inputStream) throws Exception {
@@ -316,10 +335,18 @@ public class DataTransferManager {
         return text;
     }
 
+    /**
+     * 标准 CSV 转义：含逗号/引号/换行的字段整体加双引号，内部引号翻倍。
+     * 此前把逗号替换成全角、换行替换成空格会静默篡改内容，导致往返导入后与原文不一致。
+     */
     private String escapeCsv(String value) {
         if (value == null) {
             return "";
         }
-        return value.replace(",", "，").replace("\n", " ").trim();
+        String normalized = value.replace("\r\n", "\n").replace("\r", "\n").trim();
+        if (normalized.contains(",") || normalized.contains("\"") || normalized.contains("\n")) {
+            return "\"" + normalized.replace("\"", "\"\"") + "\"";
+        }
+        return normalized;
     }
 }

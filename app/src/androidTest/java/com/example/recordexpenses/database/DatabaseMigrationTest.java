@@ -190,6 +190,52 @@ public class DatabaseMigrationTest {
         Assert.assertEquals(1, countOf(migrated, "SELECT COUNT(*) FROM ledgers WHERE isDefault = 1"));
     }
 
+    /** v6→v7：expenses 增加 toLedgerId 可空列（转账目标账本）。 */
+    @Test
+    public void migrate6To8_addsToLedgerIdColumn() {
+        SupportSQLiteDatabase migrated = openMigrated("migration-test-v6-tolid", 6, db -> {
+            createV6Schema(db);
+            db.execSQL("INSERT INTO ledgers(name, isDefault, createdAt, updatedAt) VALUES ('个人账本', 1, '2026-01-01 10:00:00', '2026-01-01 10:00:00')");
+            db.execSQL("INSERT INTO expenses(ledgerId, category, amount, type, date, note, accountName, source, status) "
+                    + "VALUES (1, '转账', 500.0, 2, 1710000000000, NULL, '', 'manual', 'confirmed')");
+        });
+
+        Assert.assertTrue(hasColumn(migrated, "expenses", "toLedgerId"));
+        Cursor row = migrated.query("SELECT toLedgerId FROM expenses LIMIT 1");
+        Assert.assertTrue(row.moveToFirst());
+        Assert.assertTrue(row.isNull(0));
+        row.close();
+    }
+
+    /** v7→v8：expenses 增加 tags 可空列，并新建 expense_images 表与索引。 */
+    @Test
+    public void migrate7To8_addsTagsAndExpenseImages() {
+        SupportSQLiteDatabase migrated = openMigrated("migration-test-v7-tags", 7, db -> {
+            createV6Schema(db);
+            db.execSQL("ALTER TABLE expenses ADD COLUMN toLedgerId INTEGER");
+            db.execSQL("INSERT INTO ledgers(name, isDefault, createdAt, updatedAt) VALUES ('个人账本', 1, '2026-01-01 10:00:00', '2026-01-01 10:00:00')");
+            db.execSQL("INSERT INTO expenses(ledgerId, category, amount, type, date, note, accountName, source, status) "
+                    + "VALUES (1, '餐饮', 18.5, 0, 1710000000000, '样本', '', 'manual', 'confirmed')");
+        });
+
+        Assert.assertTrue(hasColumn(migrated, "expenses", "tags"));
+        Assert.assertEquals(1, countOf(migrated, "SELECT COUNT(*) FROM expense_images"));
+        Assert.assertEquals(1, countOf(migrated, "SELECT COUNT(*) FROM sqlite_master WHERE type='index' "
+                + "AND name = 'index_expense_images_expenseId'"));
+        Cursor row = migrated.query("SELECT tags FROM expenses LIMIT 1");
+        Assert.assertTrue(row.moveToFirst());
+        Assert.assertTrue(row.isNull(0));
+        row.close();
+    }
+
+    /** v6 时点 schema：v5 基础上带 v6 的五个索引。 */
+    private void createV6Schema(SQLiteDatabase db) {
+        createV3Schema(db);
+        for (String statement : DatabaseProvider.migration5To6Statements()) {
+            db.execSQL(statement);
+        }
+    }
+
     private SupportSQLiteDatabase openMigrated(String dbName, int legacyVersion, LegacySetup setup) {
         context = targetContext();
         databaseName = dbName;
@@ -209,7 +255,9 @@ public class DatabaseMigrationTest {
                         DatabaseProvider.migration2To3(),
                         DatabaseProvider.migration3To4(),
                         DatabaseProvider.migration4To5(),
-                        DatabaseProvider.migration5To6())
+                        DatabaseProvider.migration5To6(),
+                        DatabaseProvider.migration6To7(),
+                        DatabaseProvider.migration7To8())
                 .allowMainThreadQueries()
                 .build();
         // 触发迁移，并由 Room 在打开时校验最终表结构与实体一致

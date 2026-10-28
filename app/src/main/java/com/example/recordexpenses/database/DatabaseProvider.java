@@ -245,7 +245,8 @@ public class DatabaseProvider {
     private static void purgeExpiredRecycleBin(AppDatabase database) {
         SEED_EXECUTOR.execute(() -> {
             try {
-                String now = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.getDefault())
+                // 过期判断是字符串比较，固定 Locale.US 保证与写入端一致
+                String now = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US)
                         .format(new Date());
                 database.deletedTransactionDao().deleteExpired(now);
             } catch (Exception ignored) {
@@ -330,7 +331,7 @@ public class DatabaseProvider {
     private static void seedDefaultsIfNeeded(AppDatabase database, Context context) {
         SEED_EXECUTOR.execute(() -> {
             seedDefaultCategoriesIfNeeded(database.categoryDao(), database);
-            seedDefaultLedgerIfNeeded(database.ledgerDao());
+            seedDefaultLedgerIfNeeded(database);
             resyncDriftedCategoryIcons(database, context);
         });
     }
@@ -380,12 +381,16 @@ public class DatabaseProvider {
         });
     }
 
-    private static void seedDefaultLedgerIfNeeded(LedgerDao ledgerDao) {
-        if (ledgerDao.countLedgers() > 0) {
-            return;
-        }
-        String now = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(new Date());
-        ledgerDao.insertLedger(new Ledger("个人账本", 1, now, now));
+    private static void seedDefaultLedgerIfNeeded(AppDatabase database) {
+        // 事务内原子「检查-插入」：与 resolveActiveLedgerId 的兜底创建互斥，
+        // 首启时两个线程同时看到空表也不会插出两条默认账本
+        database.runInTransaction(() -> {
+            if (database.ledgerDao().countLedgers() > 0) {
+                return;
+            }
+            String now = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date());
+            database.ledgerDao().insertLedger(new Ledger("个人账本", 1, now, now));
+        });
     }
 
     private static void insertDefaults(CategoryDao categoryDao, List<Category> categories) {

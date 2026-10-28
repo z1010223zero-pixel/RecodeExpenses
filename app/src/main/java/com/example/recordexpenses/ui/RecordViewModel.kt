@@ -58,13 +58,6 @@ class RecordViewModel(
         }) { onResult.accept(it) }
     }
 
-    /** 撤销刚保存的一笔：删除走回收站快照链路（PRD §5.1.3.2/§5.1.3.3）。 */
-    fun undoSave(expense: com.example.recordexpenses.model.Expense,
-                 onDone: Runnable,
-                 onError: Consumer<Throwable>) {
-        launchIo(onError, { repository.deleteExpense(expense) }) { onDone.run() }
-    }
-
     /** 保存账单票据图片（P5-4）：NonCancellable——记账成功即返回首页，Activity 销毁后仍需完成写入。 */
     fun saveReceipts(expenseId: Long, uris: List<String>, onDone: Runnable, onError: Consumer<Throwable>) {
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
@@ -185,7 +178,8 @@ class RecordViewModel(
                 ledgerId, ExpenseRepository.TYPE_EXPENSE, categoryName,
                 windowStart.time, dayEnd.time
             )
-            val priorAvg = (windowTotal - todayTotal) / AnomalyPolicy.WINDOW_DAYS
+            // 与策略判定共用同一日均口径，避免两处实现漂移
+            val priorAvg = AnomalyPolicy.priorDailyAvg(windowTotal, todayTotal)
             val anomaly = AnomalyPolicy.isAnomaly(todayTotal, windowTotal, AnomalyPolicy.DEFAULT_THRESHOLD)
             AnomalyOutcome(anomaly, todayTotal, priorAvg)
         }) { onResult.accept(it) }

@@ -4,6 +4,7 @@ import android.content.Context;
 
 import com.example.recordexpenses.dao.JournalDao;
 import com.example.recordexpenses.dao.JournalImageDao;
+import com.example.recordexpenses.database.AppDatabase;
 import com.example.recordexpenses.database.DatabaseProvider;
 import com.example.recordexpenses.model.Journal;
 import com.example.recordexpenses.model.JournalImage;
@@ -18,68 +19,88 @@ import java.util.Locale;
 import java.util.Map;
 
 public class JournalRepository {
+    private final AppDatabase database;
     private final JournalDao journalDao;
     private final JournalImageDao journalImageDao;
-    private final SimpleDateFormat dayFormatter = new SimpleDateFormat("yyyy-MM-dd", Locale.getDefault());
-    private final SimpleDateFormat dateTimeFormatter = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault());
 
     public JournalRepository(Context context) {
-        this.journalDao = DatabaseProvider.getDatabase(context).journalDao();
-        this.journalImageDao = DatabaseProvider.getDatabase(context).journalImageDao();
+        this.database = DatabaseProvider.getDatabase(context);
+        this.journalDao = database.journalDao();
+        this.journalImageDao = database.journalImageDao();
+    }
+
+    // 日期是存储与比较用的机器格式，固定 Locale.US 并按调用创建，
+    // 避免 SimpleDateFormat 实例被 IO 协程池多线程共享（非线程安全）
+    private static SimpleDateFormat newDayFormatter() {
+        return new SimpleDateFormat("yyyy-MM-dd", Locale.US);
+    }
+
+    private static SimpleDateFormat newDateTimeFormatter() {
+        return new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US);
     }
 
     public void saveDiaryEntryToday(String mood, String content, List<String> imageUris) {
-        String today = dayFormatter.format(new Date());
-        Journal existing = journalDao.getByDateAndKind(today, Journal.KIND_DIARY);
-        String now = dateTimeFormatter.format(new Date());
-        long journalId;
-        if (existing == null) {
-            journalId = journalDao.insertJournal(new Journal(today, Journal.KIND_DIARY, mood, content, now, now));
-        } else {
-            String merged = (existing.getContent() == null || existing.getContent().isEmpty()) ? content : existing.getContent() + "\n" + content;
-            existing.setMood(mood);
-            existing.setContent(merged);
-            existing.setUpdatedAt(now);
-            journalDao.updateJournal(existing);
-            journalId = existing.getId();
-        }
-
-        if (imageUris == null || imageUris.isEmpty()) {
-            return;
-        }
-
-        int sort = journalImageDao.getMaxSortOrder(journalId) + 1;
-        for (String uri : imageUris) {
-            if (uri == null || uri.trim().isEmpty()) {
-                continue;
+        String today = newDayFormatter().format(new Date());
+        String now = newDateTimeFormatter().format(new Date());
+        List<String> cleanedUris = cleanImageUris(imageUris);
+        // 日记 upsert 与图片写入收敛进同一事务；存在性检查放在事务内，
+        // 并发调用也不会产生同日两条日记或丢图
+        database.runInTransaction(() -> {
+            Journal existing = journalDao.getByDateAndKind(today, Journal.KIND_DIARY);
+            long journalId;
+            if (existing == null) {
+                journalId = journalDao.insertJournal(new Journal(today, Journal.KIND_DIARY, mood, content, now, now));
+            } else {
+                String merged = (existing.getContent() == null || existing.getContent().isEmpty())
+                        ? content : existing.getContent() + "\n" + content;
+                existing.setMood(mood);
+                existing.setContent(merged);
+                existing.setUpdatedAt(now);
+                journalDao.updateJournal(existing);
+                journalId = existing.getId();
             }
-            journalImageDao.insertJournalImage(new JournalImage(journalId, uri.trim(), sort++, now));
-        }
+
+            if (cleanedUris.isEmpty()) {
+                return;
+            }
+            int sort = journalImageDao.getMaxSortOrder(journalId) + 1;
+            for (String uri : cleanedUris) {
+                journalImageDao.insertJournalImage(new JournalImage(journalId, uri, sort++, now));
+            }
+        });
     }
 
     public void saveInspirationMessage(String content, List<String> imageUris) {
-        String today = dayFormatter.format(new Date());
-        String now = dateTimeFormatter.format(new Date());
-        long journalId = journalDao.insertJournal(new Journal(
-                today,
-                Journal.KIND_INSPIRATION,
-                "",
-                content,
-                now,
-                now
-        ));
-
-        if (imageUris == null || imageUris.isEmpty()) {
-            return;
-        }
-
-        int sort = 0;
-        for (String uri : imageUris) {
-            if (uri == null || uri.trim().isEmpty()) {
-                continue;
+        String today = newDayFormatter().format(new Date());
+        String now = newDateTimeFormatter().format(new Date());
+        List<String> cleanedUris = cleanImageUris(imageUris);
+        database.runInTransaction(() -> {
+            long journalId = journalDao.insertJournal(new Journal(
+                    today,
+                    Journal.KIND_INSPIRATION,
+                    "",
+                    content,
+                    now,
+                    now
+            ));
+            int sort = 0;
+            for (String uri : cleanedUris) {
+                journalImageDao.insertJournalImage(new JournalImage(journalId, uri, sort++, now));
             }
-            journalImageDao.insertJournalImage(new JournalImage(journalId, uri.trim(), sort++, now));
+        });
+    }
+
+    private static List<String> cleanImageUris(List<String> imageUris) {
+        List<String> cleaned = new ArrayList<>();
+        if (imageUris == null) {
+            return cleaned;
         }
+        for (String uri : imageUris) {
+            if (uri != null && !uri.trim().isEmpty()) {
+                cleaned.add(uri.trim());
+            }
+        }
+        return cleaned;
     }
 
     public List<Journal> listCurrentMonth() {
@@ -90,9 +111,9 @@ public class JournalRepository {
     public List<Journal> listMonth(int year, int monthZeroBased, String kind) {
         Calendar calendar = Calendar.getInstance();
         calendar.set(year, monthZeroBased, 1);
-        String start = dayFormatter.format(calendar.getTime());
+        String start = newDayFormatter().format(calendar.getTime());
         calendar.set(Calendar.DAY_OF_MONTH, calendar.getActualMaximum(Calendar.DAY_OF_MONTH));
-        String end = dayFormatter.format(calendar.getTime());
+        String end = newDayFormatter().format(calendar.getTime());
         List<Journal> journals = journalDao.listByDateRangeAndKind(start, end, kind);
         List<Journal> reversed = new ArrayList<>(journals);
         java.util.Collections.reverse(reversed);
@@ -107,9 +128,9 @@ public class JournalRepository {
     public List<Journal> listInspirationMessagesByMonth(int year, int monthZeroBased) {
         Calendar calendar = Calendar.getInstance();
         calendar.set(year, monthZeroBased, 1);
-        String start = dayFormatter.format(calendar.getTime());
+        String start = newDayFormatter().format(calendar.getTime());
         calendar.set(Calendar.DAY_OF_MONTH, calendar.getActualMaximum(Calendar.DAY_OF_MONTH));
-        String end = dayFormatter.format(calendar.getTime());
+        String end = newDayFormatter().format(calendar.getTime());
         List<Journal> journals = journalDao.listByDateRangeAndKind(start, end, Journal.KIND_INSPIRATION);
         List<Journal> reversed = new ArrayList<>(journals);
         java.util.Collections.reverse(reversed);
@@ -123,14 +144,20 @@ public class JournalRepository {
 
     public Map<Integer, String> getMonthDayMarkers(int year, int monthZeroBased, String kind) {
         List<Journal> journals = listMonth(year, monthZeroBased, kind);
+        List<Long> journalIds = new ArrayList<>();
+        for (Journal journal : journals) {
+            journalIds.add(journal.getId());
+        }
+        // 批量取图片替代逐条 countByJournalId 的 N+1 查询
+        Map<Long, List<JournalImage>> imagesByJournal = listImagesByJournalIds(journalIds);
         Map<Integer, String> markers = new LinkedHashMap<>();
         for (Journal journal : journals) {
             int day = extractDay(journal.getJournalDate());
             if (day <= 0) {
                 continue;
             }
-            int imageCount = journalImageDao.countByJournalId(journal.getId());
-            markers.put(day, imageCount > 0 ? "●📷" : "●");
+            List<JournalImage> images = imagesByJournal.get(journal.getId());
+            markers.put(day, images != null && !images.isEmpty() ? "●📷" : "●");
         }
         return markers;
     }
@@ -157,7 +184,9 @@ public class JournalRepository {
         if (trimmed.isEmpty()) {
             return new ArrayList<>();
         }
-        return journalDao.searchByContent(trimmed);
+        // 转义 LIKE 通配符：搜 "100%" 不应匹配任意前缀
+        String escaped = trimmed.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+        return journalDao.searchByContent(escaped);
     }
 
     public Journal getByDate(String date) {

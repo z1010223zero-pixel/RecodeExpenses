@@ -30,6 +30,8 @@ public final class AiChatClient {
             connection.setConnectTimeout(timeoutMillis);
             connection.setReadTimeout(timeoutMillis);
             connection.setDoOutput(true);
+            // 不跟随重定向：请求携带 Authorization 头，302 转发会把凭据泄露给目标主机
+            connection.setInstanceFollowRedirects(false);
             connection.setRequestProperty("Content-Type", "application/json");
             if (apiKey != null && !apiKey.trim().isEmpty()) {
                 connection.setRequestProperty("Authorization", "Bearer " + apiKey.trim());
@@ -50,13 +52,16 @@ public final class AiChatClient {
             }
 
             int code = connection.getResponseCode();
+            // 部分服务器 4xx/5xx 响应无 body，getErrorStream() 返回 null，需空串兜底
             java.io.InputStream stream = code >= 400 ? connection.getErrorStream() : connection.getInputStream();
             StringBuilder response = new StringBuilder();
-            try (BufferedReader reader = new BufferedReader(
-                    new InputStreamReader(stream, StandardCharsets.UTF_8))) {
-                String line;
-                while ((line = reader.readLine()) != null) {
-                    response.append(line);
+            if (stream != null) {
+                try (BufferedReader reader = new BufferedReader(
+                        new InputStreamReader(stream, StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = reader.readLine()) != null) {
+                        response.append(line);
+                    }
                 }
             }
             if (code < 200 || code >= 300) {

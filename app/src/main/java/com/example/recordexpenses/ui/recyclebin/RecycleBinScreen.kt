@@ -21,6 +21,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -94,6 +95,7 @@ private fun DeletedTransaction.toRow(): RecycleBinRow {
 @Composable
 fun RecycleBinScreen(viewModel: RecycleBinViewModel, onBack: () -> Unit) {
     val rows = remember { mutableStateOf<List<RecycleBinRow>>(emptyList()) }
+    val loading = remember { mutableStateOf(true) }
     val refreshKey = remember { mutableIntStateOf(0) }
     val actionTarget = remember { mutableStateOf<RecycleBinRow?>(null) }
     val purgeTarget = remember { mutableStateOf<RecycleBinRow?>(null) }
@@ -106,9 +108,16 @@ fun RecycleBinScreen(viewModel: RecycleBinViewModel, onBack: () -> Unit) {
     }
 
     LaunchedEffect(refreshKey.value) {
+        loading.value = true
         viewModel.loadRecords(
-            { loaded -> rows.value = loaded.map { it.toRow() } },
-            { notify("回收站加载失败，请重试") }
+            { loaded ->
+                rows.value = loaded.map { it.toRow() }
+                loading.value = false
+            },
+            {
+                loading.value = false
+                notify("回收站加载失败，请重试")
+            }
         )
     }
 
@@ -126,7 +135,12 @@ fun RecycleBinScreen(viewModel: RecycleBinViewModel, onBack: () -> Unit) {
         snackbarHost = { SnackbarHost(snackbarHostState) },
         containerColor = MaterialTheme.colorScheme.background
     ) { padding ->
-        if (rows.value.isEmpty()) {
+        if (loading.value) {
+            // 首次加载期间显示 loading，而不是先闪一下「回收站为空」空态
+            Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+        } else if (rows.value.isEmpty()) {
             RecycleBinEmptyState(Modifier.padding(padding))
         } else {
             LazyColumn(

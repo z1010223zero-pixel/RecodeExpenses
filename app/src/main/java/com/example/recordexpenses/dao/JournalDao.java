@@ -26,6 +26,7 @@ public interface JournalDao {
     @Query("SELECT * FROM journals WHERE kind = :kind ORDER BY updatedAt ASC")
     List<Journal> listByKind(String kind);
 
-    @Query("SELECT * FROM journals WHERE content LIKE '%' || :keyword || '%' ORDER BY updatedAt DESC LIMIT 100")
+    // 用户关键字里的 %/_ 先经调用方转义，ESCAPE '\' 防止通配符误匹配
+    @Query("SELECT * FROM journals WHERE content LIKE '%' || :keyword || '%' ESCAPE '\\' ORDER BY updatedAt DESC LIMIT 100")
     List<Journal> searchByContent(String keyword);
 }

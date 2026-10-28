@@ -16,6 +16,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.lifecycleScope
 import com.example.recordexpenses.model.Journal
 import com.example.recordexpenses.model.JournalImage
 import com.example.recordexpenses.ui.DiscoverViewModel
@@ -28,6 +29,9 @@ import com.example.recordexpenses.ui.discover.SearchResultsUi
 import com.example.recordexpenses.ui.discover.extractDay
 import com.example.recordexpenses.ui.discover.safeText
 import com.example.recordexpenses.ui.theme.RecordExpensesTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
@@ -323,7 +327,15 @@ class DiscoverFragment : Fragment() {
     }
 
     private fun onImagesPicked(uris: List<Uri>) {
-        selectedImageUris = uris.map { it.toString() }
+        // content:// 的临时读授权重启即失效，先拷进应用私有目录再入库
+        viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
+            val persisted = uris.take(9).mapNotNull { LocalImageStore.persist(requireContext(), it) }
+            withContext(Dispatchers.Main) {
+                if (persisted.isNotEmpty()) {
+                    selectedImageUris = persisted
+                }
+            }
+        }
     }
 
     private fun sendInlineJournal() {

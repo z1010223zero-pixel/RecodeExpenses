@@ -24,6 +24,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -179,11 +180,17 @@ private fun SummaryCard(currentType: Int, data: ExpenseRepository.ChartData) {
                 Spacer(Modifier.height(8.dp))
                 val change = data.totalAmount - data.previousTotalAmount
                 val percent = change / data.previousTotalAmount * 100
+                // 颜色按方向语义区分：支出增加或收入减少才是坏消息（红），反之绿色
+                val isBadNews = if (currentType == ExpenseRepository.TYPE_INCOME) {
+                    change < 0
+                } else {
+                    change > 0
+                }
                 Text(
                     String.format("较上期 %s%.2f（%+.1f%%）",
                             if (change >= 0) "↑" else "↓", Math.abs(change), percent),
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (change >= 0) MaterialTheme.colorScheme.error
+                    color = if (isBadNews) MaterialTheme.colorScheme.error
                     else MaterialTheme.colorScheme.tertiary
                 )
             }
@@ -197,6 +204,24 @@ private fun TrendChartCard(currentType: Int, data: ExpenseRepository.ChartData) 
     val chartPointColor = ChartPointColor
     val labelColor = MaterialTheme.colorScheme.onSurfaceVariant.toArgb()
     val gridColor = MaterialTheme.colorScheme.outlineVariant.toArgb()
+    // DataSet 只在数据/类型变化时重建：AndroidView.update 每次重组都会进，
+    // 在里面无条件 new LineDataSet 会让图表反复重算
+    val lineData = remember(data.points, currentType) {
+        val entries = data.points.mapIndexed { index, point ->
+            Entry(index.toFloat(), point.amount.toFloat())
+        }
+        val dataSet = LineDataSet(entries,
+                if (currentType == ExpenseRepository.TYPE_EXPENSE) "支出趋势" else "收入趋势")
+        dataSet.setColor(chartLineColor.toArgb())
+        dataSet.setCircleColor(chartPointColor.toArgb())
+        dataSet.lineWidth = 2f
+        dataSet.circleRadius = 3f
+        dataSet.setDrawCircleHole(false)
+        dataSet.valueTextColor = labelColor
+        dataSet.valueTextSize = 10f
+        LineData(dataSet)
+    }
+    val labels = remember(data.points) { data.points.map { it.label } }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -240,22 +265,11 @@ private fun TrendChartCard(currentType: Int, data: ExpenseRepository.ChartData) 
                     }
                 },
                 update = { chart ->
-                    val entries = data.points.mapIndexed { index, point ->
-                        Entry(index.toFloat(), point.amount.toFloat())
+                    if (chart.data !== lineData) {
+                        chart.data = lineData
+                        chart.xAxis.valueFormatter = IndexAxisValueFormatter(labels)
+                        chart.invalidate()
                     }
-                    val labels = data.points.map { it.label }
-                    val dataSet = LineDataSet(entries,
-                            if (currentType == ExpenseRepository.TYPE_EXPENSE) "支出趋势" else "收入趋势")
-                    dataSet.setColor(chartLineColor.toArgb())
-                    dataSet.setCircleColor(chartPointColor.toArgb())
-                    dataSet.lineWidth = 2f
-                    dataSet.circleRadius = 3f
-                    dataSet.setDrawCircleHole(false)
-                    dataSet.valueTextColor = labelColor
-                    dataSet.valueTextSize = 10f
-                    chart.data = LineData(dataSet)
-                    chart.xAxis.valueFormatter = IndexAxisValueFormatter(labels)
-                    chart.invalidate()
                 }
             )
         }

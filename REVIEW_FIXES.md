@@ -1,0 +1,215 @@
+# 代码审查修复记录
+
+> 审查日期：2026-10-28 · 审查范围：`RecordExpenses` 全工程（约 1.4 万行，Java/Kotlin 混合）
+> 本文档记录审查发现的问题与对应修复，按严重程度分级：P0（功能失效）/ P1（数据错误或安全问题）/ P2（数据丢失风险、明显缺陷）/ P3（健壮性与卫生问题）。
+> 状态说明：✅ 已修复 · 🔄 部分修复 · ❌ 复核不成立（审查误报）
+
+## 修复索引
+
+| # | 级别 | 问题 | 状态 |
+|---|------|------|------|
+| 1 | P0 | 返回键可绕过 PIN 锁 | ✅ |
+| 2 | P1 | 配置变更（旋转/深色模式）误触发锁屏 | ✅ |
+| 3 | P2 | 息屏再亮屏不上锁、最近任务缩略图泄露内容 | ✅ |
+| 4 | P1 | PIN 无盐 SHA-256 可离线穷举 | ✅ |
+| 5 | P2 | PIN 无尝试次数限制 | ✅ |
+| 6 | P1/P2 | 备份泄露敏感数据 / API 31+ 备份规则不一致 | ✅ |
+| 7 | P2 | API Key 明文存于随备份的 prefs | ✅ |
+| 8 | P1 | 金额全链路 double 浮点 | 🔄 |
+| 9 | P1 | 转账行导入失败后重试被写成普通支出 | ✅ |
+| 10 | P2 | CSV 导入无事务、无去重 | ✅ |
+| 11 | P2 | 回收站快照 JSON 不转义控制字符 → 账单无法恢复 | ✅ |
+| 12 | P2 | 回收站快照丢失 toLedgerId/tags/accountName | ✅ |
+| 13 | P2 | CSV 接受 NaN/Infinity 金额 | ✅ |
+| 14 | P2 | `expense.getDate()` 空指针 | ✅ |
+| 15 | P3 | 日期区间终点 23:59:59 秒级边界漏记录 | ✅ |
+| 16 | P3 | 导出 CSV 有损转义（全角逗号）+ 引号字段内换行拆行 | ✅ |
+| 17 | P3 | SimpleDateFormat / ArrayList 线程不安全 | ✅ |
+| 18 | P3 | `addCategory` 查重与插入无事务 | ✅ |
+| 19 | P3 | 日记写入未包事务、并发可产生同日双日记 | ✅ |
+| 20 | P2 | 默认账本 check-then-create 竞态 | ✅ |
+| 21 | P3 | `searchByContent` LIKE 通配符未转义 | ✅ |
+| 22 | P3 | 日记图片 N+1 查询 | ✅ |
+| 23 | P1 | `showNextMonth` 守卫写反，无法滑回本月 | ✅ |
+| 24 | P1 | 「周一优先」星期标签显示为前一天 | ✅ |
+| 25 | P1 | 发现页 ALL 滚动方向与排序相反 | ✅ |
+| 26 | P1 | `UriImage` 主线程全尺寸重复解码 | ✅ |
+| 27 | P3 | 切月手势 `accum` 不复位 | ✅ |
+| 28 | P2 | AI 配置弹窗不回填，确认即覆盖为空 | ✅ |
+| 29 | P2 | 金额输入整数位无长度上限 | ✅ |
+| 30 | P1 | 记账表单旋转即清空（零 savedInstanceState） | 🔄 |
+| 31 | P2 | NavigationActivity tab 状态丢失 / 旧 intent 残留 / 同 tab 重建 | ✅ |
+| 32 | P2 | 图片 URI 未持久化授权，重启后失效 | ✅ |
+| 33 | P2 | `AiChatClient.getErrorStream()` 可能为 null；重定向泄露凭据 | ✅ |
+| 34 | P2 | 周期提醒不请求通知权限；设置页 onResume 重复弹权限框 | ✅ |
+| 35 | P3 | 周期提醒错过当天不补发 | ✅ |
+| 36 | P3 | 语音「万/亿」静默截断 | ✅ |
+| 37 | P3 | AI 返回 type 无法识别时默认记支出 | ✅ |
+| 38 | P3 | 死代码清理 | ✅（含一条误报撤回） |
+| 39 | P3 | 通知小图标用 JPEG 位图 | ✅ |
+| 40 | P3 | 迁移测试落后于 schema v8 | ✅ |
+| 41 | P3 | 环比涨跌颜色语义 / `-¥0.00` 显示 | ✅ |
+| 42 | P3 | 图表 LineDataSet 每次重组重建 / groupDetailsRows 重组重算 | ✅ |
+| 43 | P3 | 机器时间戳 `Locale.getDefault()` 在非 ASCII 数字 locale 下失效 | ✅ |
+| 44 | P3 | 回收站无加载态 / emoji 头像拆散代理对 | ✅ |
+| 45 | P3 | 「日均」公式在策略与 ViewModel 两处重复 | ✅ |
+| 46 | P3 | AppDatabase 重复 import / intent key 硬编码 | ✅ |
+
+---
+
+## 详细记录
+
+### 锁与安全（#1–#7）
+
+**1. [P0] 返回键绕过 PIN 锁 — 已修复**
+- 问题：`LockActivity` 无返回键拦截，闸门只是把锁屏页叠在主界面上；按返回键默认 `finish()` 落到未解锁主界面，且本会话闸门不再触发。
+- 修复：`LockActivity` 注册 `OnBackPressedCallback`，返回键改为 `moveTaskToBack(true)` 退到桌面；回到前台时闸门重新弹出锁屏。只有验证通过才 `finish()`。
+
+**2. [P1] 配置变更误触发锁屏 — 已修复**
+- 问题：原闸门用 `startedCount == 0` 判定「回到前台」。旋转/深色模式切换时旧实例先 `onStop`（计数归 0）、新实例再 `onStart`，被误判为回到前台，每次旋转都要求重输 PIN。
+- 修复：`RecordExpensesApp` 改用 `ProcessLifecycleOwner` 判定进程级前台进入；其内部约 700ms 宽限期天然覆盖配置变更的 stop→start 序列。
+
+**3. [P2] 息屏不上锁 / 最近任务泄露 — 已修复**
+- 修复：注册 `ACTION_SCREEN_ON` 广播——前台期间亮屏且锁启用时弹锁（`ProcessLifecycleOwner` 不在启动态时跳过，由前台返回路径兜底）；所有 Activity `onPaused` 时若锁启用则置 `FLAG_SECURE`（最近任务缩略图变空白），`onResumed` 恢复；`LockActivity` 恒置 `FLAG_SECURE`。
+
+**4. [P1] PIN 无盐 SHA-256 — 已修复**
+- 修复（`domain/PinLockPolicy.kt`）：新摘要改「`v2:盐:PBKDF2WithHmacSHA256`」（16 字节随机盐、6 万次迭代、256 位）；`verify` 兼容历史无盐格式（`MessageDigest.isEqual` 常量时间比较），验证成功后由 `LockActivity` 透明升级为加盐格式，**老用户无需重设 PIN**。
+- 校验移到 `Dispatchers.IO` 协程（`LockActivity.verifyAsync`），PBKDF2 不阻塞主线程。
+
+**5. [P2] PIN 无尝试次数限制 — 已修复**
+- `PinLockPolicy.lockoutMillisFor(failCount)`：3 次起 30s、1m、2m、4m、8m 指数退避，封顶 15 分钟。
+- 失败计数与锁定截止时间持久化在 `ProfileStore`（重启不重置）；`LockScreen` 锁定期间禁用输入/按钮并显示倒计时（`rememberSaveable` 保证旋转不丢）。
+
+**6. [P1/P2] 备份规则 — 已修复**
+- 问题：API ≤30 全量备份含整库账单 + PIN 哈希 + API Key；API 31+ 白名单只含 file 域，Room 库反而不备份，两套口径矛盾。
+- 修复：`backup_rules.xml` 与 `data_extraction_rules.xml` 统一为「备份 file/database/sharedpref，排除 `secure_prefs.xml`」；31+ 补 `device-transfer` 同口径。
+
+**7. [P2] API Key 明文入备份 — 已修复**
+- `ProfileStore` 新增独立 `secure_prefs` 文件，存放 PIN 摘要、AI API Key、PIN 失败计数/锁定时间；构造时一次性迁移旧 `profile_prefs` 中的 `pin_hash`/`ai_api_key` 并从旧文件清除（无感升级）。
+
+### 数据正确性（#8–#22）
+
+**8. [P1] 金额全链路 double — 部分修复**
+- 复核：所有展示位已用 `%.2f`/`%,.2f`（四舍五入到分），浮点误差不会露出；本轮修复了可见的 `-¥0.00` 边界（`DetailsScreen` 收支相抵小于半分视为 0）、NaN/Infinity 拒绝（#13）、输入长度上限（#29）。
+- 彻底方案（long 存「分」）需要 schema v9 迁移 + 实体/DAO/CSV/domain 全链路联动，建议独立立项（见「遗留建议」）。
+
+**9. [P1] 转账行重试写成普通支出 — 已修复**
+- `DataTransferManager` 抽出 `buildExpenseForInsert`（转账行走 `buildTransferExpense` 分支），首次导入与 `createRowSink` 重试共用同一组装逻辑；转账行解析失败时 RowSink 抛异常，行保留在失败列表并提示「写入失败」。
+
+**10. [P2] CSV 导入无事务 — 已修复**
+- `importFromExcel` 改为先解析收集全部可写入行，再在单个 `runInTransaction` 里批量落库：中途崩溃不留半截数据，也消除逐行提交的性能损失。
+- 说明：未加自动去重——同日同额的两笔真实消费（两杯咖啡）是合法场景，盲 dedup 会误删；防重复导入的正确姿势是文件指纹比对，已登记为遗留建议。
+
+**11–12. [P2] 回收站快照 — 已修复**
+- `buildExpenseSnapshot` 改用 `JSONObject` 组装（控制字符正确转义，含换行备注的账单不再「永远无法恢复」），并补齐 `toLedgerId`/`tags`/`accountName`；
+- `parseSnapshot` 恢复这三个字段；旧格式快照（无这些字段）依旧可恢复（`has`/`isNull` 守卫，向后兼容）。
+
+**13. [P2] NaN/Infinity 金额 — 已修复**
+- `CsvExpenseParser.parse` 增加 `!Double.isFinite(amount)` 校验（`parseDouble` 能解析 "NaN"/"Infinity" 且 Infinity>0，入账会让 `SUM(amount)` 统计全灭）。补单测覆盖。
+
+**14. [P2] `expense.getDate()` 空指针 — 已修复**
+- `getYearBillRows`/`getUserStats`/`buildTrendPoints`/`exportToExcel` 统一判空跳过（date 列可空，历史脏数据存在；`buildTopSpendDays` 原本已判空，口径对齐）；`getUserStats` 全部无日期时 recordDays 返回 0。
+
+**15. [P3] 日期边界 — 已修复**
+- `createMonthRange`/`createYearRange`/`createRangeForPeriod`/`createPreviousRangeForPeriod` 终点补齐毫秒位 `23:59:59.999`，当天最后一秒内创建的记录不再被 `BETWEEN` 漏掉。
+
+**16. [P3] 导出转义 + 引号内换行 — 已修复**
+- `escapeCsv` 改标准 CSV 转义（含逗号/引号/换行的字段整体加引号、内部引号翻倍），不再把逗号改成全角、换行改成空格静默篡改内容；
+- 新增 `CsvExpenseParser.splitCsvRecords`：按逻辑记录切分（引号字段内的换行不切断），`analyzeImport`/`importFromExcel` 都改用，第三方账单常见的多行备注不再拆成两条脏数据。
+
+**17. [P3] 线程安全 — 已修复**
+- `DataTransferManager`：字段级 `SimpleDateFormat` 改为导出时局部变量（且 `Locale.US`）；`lastImportErrors`/`failedImportRows` 的全部访问收敛进 `importLock`。
+- `JournalRepository`：两个 formatter 字段改为按调用创建的 `newDayFormatter()/newDateTimeFormatter()`。
+
+**18. [P3] `addCategory` TOCTOU — 已修复**：查重、排序号计算、插入收敛进 `runInTransaction`。
+
+**19. [P3] 日记写入原子性 — 已修复**：`saveDiaryEntryToday`/`saveInspirationMessage` 的日记 upsert + 图片写入整体包进事务；存在性检查移入事务内，并发不再产生同日双日记。
+
+**20. [P2] 默认账本竞态 — 已修复**
+- `DatabaseProvider.seedDefaultLedgerIfNeeded` 与 `ExpenseRepository.resolveActiveLedgerId` 的兜底创建都改为事务内原子「检查-插入」；首启两个线程同时看到空表不会插出两条默认账本。
+
+**21. [P3] LIKE 通配符 — 已修复**：DAO 加 `ESCAPE '\'`，`searchJournals` 转义关键字中的 `\`/`%`/`_`。
+
+**22. [P3] N+1 — 已修复**：`getMonthDayMarkers` 改用已有的批量接口 `listImagesByJournalIds`。
+
+### UI 层（#23–#31）
+
+**23. [P1] `showNextMonth` 守卫写反 — 已修复**：改为「目标月晚于当前月即拦截」，从上月可滑回本月、未来空月被拦截（`DetailsFragment`）。
+
+**24. [P1] 「周一优先」星期错误 — 已修复**：`formatWeekday` 删除随周起始平移的分支——展示日期自身星期与该设置无关（`DiscoverScreen`）。
+
+**25. [P1] ALL 页滚动反向 — 已修复**：`ChatFlowList` 的 `LaunchedEffect` 按 tab 区分方向——ALL 页（按 updatedAt 降序、最新在顶）回顶部，日记/灵感流（升序、最新在底）滚到底部。
+
+**26. [P1] 图片主线程解码 — 已修复**：`UriImage` 改为 IO 线程按视图尺寸降采样解码（`decodeDownsampledBitmap` + `calculateInSampleSize`），`imageView.tag` 做去重（uri 未变跳过、过期结果丢弃），不再 `setImageURI` 主线程全尺寸同步解码。
+
+**27. [P3] 切月 `accum` 残留 — 已修复**：`DetailsScreen` 用 `snapshotFlow { listState.isScrollInProgress }` 监听滚动停止统一切零（覆盖零速度抬手，onPostFling 只覆盖 fling）。
+
+**28. [P2] AI 配置弹窗覆盖旧值 — 已修复**：`SettingsScreen` 新增 `aiEndpoint/aiModel/aiApiKey` 参数，`AiConfigDialog` 以已存值初始化；同时给 API Key 输入框加 `PasswordVisualTransformation`（不明文回显）。
+
+**29. [P2] 金额长度上限 — 已修复**：`appendAmountValue` 整数位封顶 12 位（两位小数规则不变）。
+
+**30. [P1] 记账表单旋转丢失 — 部分修复（兜底方案）**
+- `RecordActivity` 实现 `onSaveInstanceState`/`restoreFormState`：类型、金额、备注、标签、票据、分类（异步加载后按名回填）、转账目标（按 id 回填）、面板可见性全部持久化；旋转/进程恢复不清空。
+- 架构级收敛（ViewModel + SavedStateHandle）留待 Compose 迁移推进（见遗留建议）。
+
+**31. [P2] NavigationActivity — 已修复**
+- `currentTab` 存入 instance state，旋转恢复；容器内 Fragment 交给 FragmentManager 自动还原（不重新 replace，列表状态保留）；
+- `open_tab_charts` extra 处理后 `removeExtra` 消费，旋转不再因旧 intent 强制跳图表页；
+- 同 tab 重复点击不再重建 Fragment。
+
+### 通知 / 网络 / 权限（#32–#35、#39）
+
+**32. [P2] 图片 URI 失效 — 已修复**：新增 `LocalImageStore.persist`，`RecordActivity`（票据）与 `DiscoverFragment`（手帐）选图后拷入 `filesDir/images` 再落库本地 `file://` uri；`content://` 的临时授权重启失效问题不再影响已保存图片。
+
+**33. [P2] AiChatClient — 已修复**：`getErrorStream()` 判空（4xx/5xx 无 body 时不再 NPE）；`setInstanceFollowRedirects(false)`（携带 Authorization 的请求不被 302 转走）。
+
+**34. [P2] 通知权限 — 已修复**
+- `CycleReminderActivity` 入口补 POST_NOTIFICATIONS 运行时请求（此前只用周期提醒的用户在 API 33+ 通知被静默丢弃）；
+- `SettingsActivity.onResume` 移除无条件权限请求（改为只在用户主动开启支付通知/每日提醒的时机请求），不再每次回设置页都弹框。
+
+**35. [P3] 周期提醒补发 — 已修复**
+- `CycleReminderPolicy.shouldFire` 增加 `lastFiredDateText` 参数：传入上次触发日期后按「上次触发之后是否存在到期日」判定，扫描日被 Doze/关机错过也能补发；传 null 保持原语义（新装用户不收陈旧补发）。
+- `CycleReminderWorker` 按提醒 id 持久化触发日期于 prefs。补单测：错过补发、当日不重复、未到期不触发。
+
+**39. [P3] 通知小图标 — 已修复**：新增单色矢量 `drawable/ic_notification.xml`，两处通知不再用 JPEG 位图（状态栏只取 alpha 通道会渲染成灰色剪影）。
+
+### 健壮性与卫生（#36–#38、#40–#46）
+
+**36. [P3] 语音「万/亿」— 已修复**：`VoiceEntryPolicy` 增加节单位（万×10⁴、亿×10⁸），「二十一万块」解析为 210000 而非 21；裸「万」无前导数字时返回 null（交给用户确认而非静默 0）。补单测。
+
+**37. [P3] AI 类型识别 — 已修复**：`AiEntryPolicy.normalizeDraft` 遇无法识别的 type 文本返回 null（调用方提示解析失败），不再默认记支出。更新两处单测。
+
+**38. [P3] 死代码 — 已修复**
+- 删除全工程零引用的 `TransactionRepository.java`、`CategoryRepository.java`、`LedgerRepository.java`（后者是默认账本逻辑第 3 份拷贝）、`RecordViewModel.undoSave`、`RecordActivity.showNoteDialog/resetEntryForNext`。
+- ❌ **误报撤回**：审查报告称 `MainNavScreen` 未被引用，实际该文件承载 `NavTab`/`NavBottomBar`（`NavigationActivity` 在用）；已从 git 恢复，未做删改。
+
+**40. [P3] 迁移测试 — 已修复**：`openMigrated` 补注册 6→7、7→8（原测试对 v8 目标必然抛 "migration from 6 to 7 not found"）；新增 `migrate6To8_addsToLedgerIdColumn`、`migrate7To8_addsTagsAndExpenseImages` 专项断言（toLedgerId 列、tags 列、expense_images 表 + 索引）。
+
+**41. [P3] 显示语义 — 已修复**：图表环比颜色按方向语义区分（支出增加/收入减少才用警示红）；明细页余额 `-¥0.00` 边界归零。
+
+**42. [P3] 重组浪费 — 已修复**：`TrendChartCard` 的 `LineData` 移到 `remember(points, currentType)` 中构建，update 按引用判断跳过重建；`DetailsFragment` 的 `groupDetailsRows` 用 `remember(expenses)` 缓存。
+
+**43. [P3] 机器时间戳 locale — 已修复**：回收站过期比较、账本时间戳、日记日期键等「存储/比较用」的 `SimpleDateFormat` 统一 `Locale.US`（阿拉伯语等 locale 输出非 ASCII 数字会使字符串比较/parseInt 失效）；展示用格式保留默认 locale。
+
+**44. [P3] 显示细节 — 已修复**：回收站首载显示 loading（不再先闪「回收站为空」）；「我的」页头像按码点取首字符（emoji 代理对不拆散）。
+
+**45. [P3] 日均公式去重 — 已修复**：`AnomalyPolicy.priorDailyAvg()` 提为公开函数，`RecordViewModel` 通知文案与策略判定共用同一口径。
+
+**46. [P3] 硬编码 key / 重复 import — 已修复**：`record_saved`/`open_tab_charts` 收敛为 `NavigationActivity` 常量；`AppDatabase` 重复 import 清理。
+
+---
+
+## 验证
+
+- `:app:compileDebugJavaWithJavac` / `:app:compileDebugKotlin` 通过；
+- `:app:testDebugUnitTest` 全部通过（含新增用例：PinLockPolicy 加盐/旧格式/退避 5 条、CsvExpenseParser NaN/多行记录 2 条、CycleReminderPolicy 补发/竖线 3 条、VoiceEntryPolicy 万单位 2 条、AiEntryPolicy 类型拒绝 2 条）；
+- `:app:assembleDebug` APK 构建通过（Manifest/资源链接完整）；
+- `androidTest`（DatabaseMigrationTest）需真机/模拟器执行，已补齐 6→7、7→8 用例但未在本机跑。
+
+## 遗留建议（本轮未实施）
+
+1. **金额 long「分」重构**：schema v9 迁移 + 实体/DAO/CSV/domain 全链路联动，建议独立迭代（对应 #8）。
+2. **CSV 导入文件指纹防重**：记录上次导入文件的 hash，重复导入整文件时提示用户确认（对应 #10）。
+3. **导出 CSV 增加账本列**：目前导出跨全部账本、导入写入当前账本，多账本往返会坍缩；需与第三方 6 列 schema 探测逻辑协调（列数不再足以区分格式）。
+4. **targetSdk 35 + minifyEnabled**：Play 2026 年已强制 targetSdk 35，建议独立处理并回归。
+5. **RecordActivity 表单状态收敛 ViewModel + SavedStateHandle**：本轮 onSaveInstanceState 兜底已修复症状，架构收敛随 Compose 迁移推进。

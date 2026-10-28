@@ -113,8 +113,9 @@ private fun ProfileHeader(profile: ProfileStore.Profile, stats: UserStats?, onCl
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Text(
-                        if (profile.nickname.isEmpty()) stringResource(R.string.default_nickname).substring(0, 1)
-                        else profile.nickname.substring(0, 1),
+                        // 按码点取首字符：emoji 开头的昵称 substring(0,1) 会拆散代理对显示「?」
+                        if (profile.nickname.isEmpty()) stringResource(R.string.default_nickname).takeFirstGrapheme()
+                        else profile.nickname.takeFirstGrapheme(),
                         fontSize = 22.sp,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
@@ -243,5 +244,16 @@ private fun MenuRow(title: String, onClick: () -> Unit) {
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(20.dp)
         )
+    }
+}
+
+
+/** 头像首字符：按码点截取，避免 emoji 代理对被拆散。 */
+fun String.takeFirstGrapheme(): String {
+    if (isEmpty()) return ""
+    return try {
+        substring(0, offsetByCodePoints(0, 1))
+    } catch (_: IndexOutOfBoundsException) {
+        take(1)
     }
 }

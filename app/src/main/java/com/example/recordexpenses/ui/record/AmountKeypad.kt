@@ -21,7 +21,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.recordexpenses.R
 
-/** 金额输入规则：追加按键内容（小数点去重、整数位 0 覆盖、最多两位小数）。 */
+/** 金额整数位上限（不含小数），防止无限追加产生超出业务语义的天文数字。 */
+private const val MAX_INTEGER_DIGITS = 12
+
+/** 金额输入规则：追加按键内容（小数点去重、整数位 0 覆盖、整数位封顶、最多两位小数）。 */
 fun appendAmountValue(current: String, value: String): String {
     if (value == ".") {
         if (current.contains(".")) {
@@ -37,6 +40,9 @@ fun appendAmountValue(current: String, value: String): String {
     val dotIndex = amountText.indexOf('.')
     if (dotIndex >= 0 && amountText.length - dotIndex > 3) {
         amountText = amountText.substring(0, dotIndex + 3)
+    }
+    if (dotIndex < 0 && amountText.length > MAX_INTEGER_DIGITS) {
+        amountText = amountText.substring(0, MAX_INTEGER_DIGITS)
     }
     return amountText
 }

@@ -10,6 +10,15 @@ object AnomalyPolicy {
     const val WINDOW_DAYS = 30
 
     /**
+     * 近 30 天日均（剔除今天，避免当日大额拉高基准）。
+     * 判定与通知文案共用这一口径，避免两处实现漂移。
+     */
+    @JvmStatic
+    fun priorDailyAvg(last30DaysTotalIncludingToday: Double, todayCategoryAmount: Double): Double {
+        return (last30DaysTotalIncludingToday - todayCategoryAmount) / WINDOW_DAYS
+    }
+
+    /**
      * @param todayCategoryAmount 当日该类目支出合计（含刚记入的一笔）
      * @param last30DaysTotalIncludingToday 近 30 天（含今天）该类目支出合计
      */
@@ -22,8 +31,7 @@ object AnomalyPolicy {
         if (todayCategoryAmount <= 0) {
             return false
         }
-        // 日均剔除今天，避免当日大额拉高基准
-        val priorDailyAvg = (last30DaysTotalIncludingToday - todayCategoryAmount) / WINDOW_DAYS
+        val priorDailyAvg = priorDailyAvg(last30DaysTotalIncludingToday, todayCategoryAmount)
         if (priorDailyAvg <= 0) {
             return false
         }

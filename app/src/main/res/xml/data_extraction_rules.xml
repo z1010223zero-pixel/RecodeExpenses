@@ -1,6 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- API 31+ 备份规则：账单库与用户设置正常备份，敏感凭据（secure_prefs）除外。
+     与 API ≤30 的 backup_rules.xml 保持同一排除口径。 -->
 <data-extraction-rules>
     <cloud-backup>
         <include domain="file" path="."/>
+        <include domain="database" path="."/>
+        <include domain="sharedpref" path="."/>
+        <exclude domain="sharedpref" path="secure_prefs.xml"/>
     </cloud-backup>
+    <device-transfer>
+        <include domain="file" path="."/>
+        <include domain="database" path="."/>
+        <include domain="sharedpref" path="."/>
+        <exclude domain="sharedpref" path="secure_prefs.xml"/>
+    </device-transfer>
 </data-extraction-rules>

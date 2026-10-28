@@ -82,6 +82,9 @@ class SettingsActivity : ComponentActivity() {
                     reminderTime = reminderTime,
                     securityEnabled = securityEnabled,
                     paymentNoticeEnabled = paymentNoticeEnabled,
+                    aiEndpoint = profileStore.aiEndpoint,
+                    aiModel = profileStore.aiModel,
+                    aiApiKey = profileStore.aiApiKey,
                     aboutMessage = aboutMessage,
                     snackbarHostState = snackbarHostState,
                     onShowMessage = { showMessage(it) },
@@ -146,10 +149,8 @@ class SettingsActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        // 只刷新状态，不在这里发起权限请求：无条件 launch 会导致每次回到设置页都弹系统权限框
         paymentNoticeEnabled = PaymentNotificationAccess.isEnabled(this)
-        if (paymentNoticeEnabled) {
-            requestNotificationPermissionIfNeeded()
-        }
     }
 
     private fun showMessage(message: String) {
@@ -196,6 +197,8 @@ class SettingsActivity : ComponentActivity() {
     }
 
     private fun openNotificationListenerSettings() {
+        // 用户主动开启支付通知的时机顺带请求通知权限（一次性，不在 onResume 反复弹）
+        requestNotificationPermissionIfNeeded()
         showMessage(getString(R.string.payment_notice_guide))
         try {
             startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))

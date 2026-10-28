@@ -16,6 +16,9 @@ public interface DeletedTransactionDao {
     @Query("SELECT * FROM deleted_transactions ORDER BY deletedAt DESC")
     List<DeletedTransaction> listAll();
 
+    @Query("SELECT * FROM deleted_transactions WHERE id = :id LIMIT 1")
+    DeletedTransaction getById(long id);
+
     @Query("DELETE FROM deleted_transactions WHERE id = :id")
     void deleteById(long id);
 

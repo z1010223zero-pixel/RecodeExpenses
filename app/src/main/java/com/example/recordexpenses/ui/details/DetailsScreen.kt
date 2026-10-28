@@ -38,6 +38,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -394,9 +395,11 @@ private fun DetailsHeader(
                 }
                 Spacer(Modifier.height(6.dp))
                 val balance = income - expense
+                // 浮点累加误差会让收支相抵显示成 "-¥0.00"，小于半分即视为 0
+                val displayBalance = if (Math.abs(balance) < 0.005) 0.0 else balance
                 Text(
                         if (amountsHidden) stringResource(R.string.amount_hidden_mask)
-                        else (if (balance < 0) "-" else "") + "¥" + formatAmountWithComma(Math.abs(balance)),
+                        else (if (displayBalance < 0) "-" else "") + "¥" + formatAmountWithComma(Math.abs(displayBalance)),
                         color = MaterialTheme.colorScheme.onSurface,
                         fontSize = 32.sp,
                         fontWeight = FontWeight.Bold,
@@ -493,6 +496,17 @@ private fun DetailsList(
     // 切月触发阈值：128dp（原 touchSlop*3 过于灵敏，轻微滚动即切月）
     val triggerPx = with(density) { 128.dp.toPx() }
     var accum by remember { mutableStateOf(0f) }
+
+    LaunchedEffect(listState) {
+        // 慢拖到边缘后零速度抬手不产生 fling，onPostFling 不会触发，
+        // 累积量会残留带入下次手势；改为监听滚动停止统一切零
+        snapshotFlow { listState.isScrollInProgress }
+                .collect { scrolling ->
+                    if (!scrolling) {
+                        accum = 0f
+                    }
+                }
+    }
 
     val monthSwitchConnection = remember(triggerPx) {
         object : NestedScrollConnection {

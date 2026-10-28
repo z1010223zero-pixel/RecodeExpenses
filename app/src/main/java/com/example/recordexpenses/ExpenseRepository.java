@@ -88,10 +88,13 @@ public class ExpenseRepository {
         if (expense == null) {
             return;
         }
-        String deletedAt = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(new Date());
+        // 时间戳是机器格式，固定 Locale.US：部分 locale（如阿拉伯语）会输出非 ASCII 数字，
+        // 而过期清理用字符串比较，locale 一变字典序即失效
+        SimpleDateFormat timestampFormat = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US);
+        String deletedAt = timestampFormat.format(new Date());
         Calendar expireCalendar = Calendar.getInstance();
         expireCalendar.add(Calendar.DAY_OF_MONTH, 7);
-        String expireAt = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(expireCalendar.getTime());
+        String expireAt = timestampFormat.format(expireCalendar.getTime());
         database.runInTransaction(() -> {
             deletedTransactionDao.insertDeletedTransaction(new DeletedTransaction(
                     expense.getId(),
@@ -146,6 +149,10 @@ public class ExpenseRepository {
         List<Expense> allExpenses = expenseDao.getAllExpensesByLedger(resolveActiveLedgerId());
         Map<Integer, BillAccumulator> yearlyData = new LinkedHashMap<>();
         for (Expense expense : allExpenses) {
+            if (expense.getDate() == null) {
+                // date 列允许 NULL（历史脏数据），跳过避免 NPE 崩掉整个年账单页
+                continue;
+            }
             Calendar calendar = Calendar.getInstance();
             calendar.setTime(expense.getDate());
             int year = calendar.get(Calendar.YEAR);
@@ -206,9 +213,16 @@ public class ExpenseRepository {
         long maxTime = Long.MIN_VALUE;
         for (Expense expense : allExpenses) {
             totalAmount += expense.getAmount();
+            if (expense.getDate() == null) {
+                // date 允许 NULL（历史脏数据）：金额照常计入，仅不参与天数统计
+                continue;
+            }
             long time = expense.getDate().getTime();
             minTime = Math.min(minTime, time);
             maxTime = Math.max(maxTime, time);
+        }
+        if (minTime == Long.MAX_VALUE) {
+            return new UserStats(allExpenses.size(), 0, totalAmount);
         }
 
         long diffDays = ((maxTime - minTime) / (24L * 60L * 60L * 1000L)) + 1;
@@ -226,13 +240,15 @@ public class ExpenseRepository {
             throw new IllegalArgumentException("分类名称不能为空");
         }
         ensureCategoriesSeeded();
-        if (categoryDao.countByTypeAndNameExcludeId(type, normalizedName, 0L) > 0) {
-            throw new IllegalArgumentException("同类型下分类名称不能重复");
-        }
-        List<Category> categories = categoryDao.getCategoriesByType(type);
-        int nextSortOrder = categories.isEmpty() ? 0 : categories.get(categories.size() - 1).getSortOrder() + 1;
-        Category category = new Category(normalizedName, type, iconResId, nextSortOrder);
-        categoryDao.insertCategory(category);
+        // 查重、排序号计算与插入收敛进同一事务，避免并发插入重名分类
+        database.runInTransaction(() -> {
+            if (categoryDao.countByTypeAndNameExcludeId(type, normalizedName, 0L) > 0) {
+                throw new IllegalArgumentException("同类型下分类名称不能重复");
+            }
+            List<Category> categories = categoryDao.getCategoriesByType(type);
+            int nextSortOrder = categories.isEmpty() ? 0 : categories.get(categories.size() - 1).getSortOrder() + 1;
+            categoryDao.insertCategory(new Category(normalizedName, type, iconResId, nextSortOrder));
+        });
         return categoryDao.getCategoryByNameAndType(normalizedName, type);
     }
 
@@ -313,7 +329,7 @@ public class ExpenseRepository {
         if (normalized.isEmpty()) {
             throw new IllegalArgumentException("账本名称不能为空");
         }
-        String now = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(new Date());
+        String now = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date());
         return ledgerDao.insertLedger(new Ledger(normalized, 0, now, now));
     }
 
@@ -338,17 +354,27 @@ public class ExpenseRepository {
             Log.d(TAG, "resolveActiveLedgerId: using stored ledgerId=" + ledgerId);
             return ledgerId;
         }
-        Ledger defaultLedger = ledgerDao.getDefaultLedger();
-        if (defaultLedger != null) {
-            profileStore.setActiveLedgerId(defaultLedger.getId());
-            Log.d(TAG, "resolveActiveLedgerId: fallback to default ledgerId=" + defaultLedger.getId());
-            return defaultLedger.getId();
-        }
-        String now = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(new Date());
-        long created = ledgerDao.insertLedger(new Ledger("个人账本", 1, now, now));
-        profileStore.setActiveLedgerId(created);
-        Log.d(TAG, "resolveActiveLedgerId: created default ledgerId=" + created);
-        return created;
+        // 兜底创建收敛进事务内原子「检查-插入」，与 DatabaseProvider 的种子线程互斥，
+        // 首启并发时不会插出两条默认账本
+        long resolved = ensureDefaultLedgerInTransaction();
+        profileStore.setActiveLedgerId(resolved);
+        Log.d(TAG, "resolveActiveLedgerId: fallback to default ledgerId=" + resolved);
+        return resolved;
+    }
+
+    /** 事务内返回默认账本 id，没有则原子创建；供 resolveActiveLedgerId 与种子逻辑共用语义。 */
+    private long ensureDefaultLedgerInTransaction() {
+        final long[] result = new long[1];
+        database.runInTransaction(() -> {
+            Ledger defaultLedger = ledgerDao.getDefaultLedger();
+            if (defaultLedger != null) {
+                result[0] = defaultLedger.getId();
+                return;
+            }
+            String now = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date());
+            result[0] = ledgerDao.insertLedger(new Ledger("个人账本", 1, now, now));
+        });
+        return result[0];
     }
 
     private List<RankingItemModel> buildRankingItems(List<CategoryStat> stats, double totalAmount, List<Category> categories) {
@@ -392,6 +418,9 @@ public class ExpenseRepository {
         }
 
         for (Expense expense : expenses) {
+            if (expense.getDate() == null) {
+                continue;
+            }
             String key = keyFormat.format(expense.getDate());
             Double currentValue = groupedValues.get(key);
             if (currentValue != null) {
@@ -426,6 +455,7 @@ public class ExpenseRepository {
             calendar.set(Calendar.HOUR_OF_DAY, 23);
             calendar.set(Calendar.MINUTE, 59);
             calendar.set(Calendar.SECOND, 59);
+            calendar.set(Calendar.MILLISECOND, 999);
             return new DateRange(start, calendar.getTime());
         }
         if (period == PERIOD_YEAR) {
@@ -447,6 +477,7 @@ public class ExpenseRepository {
             calendar.set(Calendar.HOUR_OF_DAY, 23);
             calendar.set(Calendar.MINUTE, 59);
             calendar.set(Calendar.SECOND, 59);
+            calendar.set(Calendar.MILLISECOND, 999);
             return new DateRange(start, calendar.getTime());
         }
         if (period == PERIOD_YEAR) {
@@ -465,6 +496,9 @@ public class ExpenseRepository {
         calendar.set(Calendar.HOUR_OF_DAY, 23);
         calendar.set(Calendar.MINUTE, 59);
         calendar.set(Calendar.SECOND, 59);
+        // 补齐毫秒位：date 列存毫秒，此前终点只到 23:59:59.000，
+        // 当天最后一秒内创建的记录会被 BETWEEN 漏掉
+        calendar.set(Calendar.MILLISECOND, 999);
         return new DateRange(start, calendar.getTime());
     }
 
@@ -474,6 +508,7 @@ public class ExpenseRepository {
         calendar.set(Calendar.MILLISECOND, 0);
         Date start = calendar.getTime();
         calendar.set(year, Calendar.DECEMBER, 31, 23, 59, 59);
+        calendar.set(Calendar.MILLISECOND, 999);
         return new DateRange(start, calendar.getTime());
     }
 
@@ -524,22 +559,31 @@ public class ExpenseRepository {
     }
 
     private String buildExpenseSnapshot(Expense expense) {
-        return "{"
-                + "\"id\":" + expense.getId() + ","
-                + "\"ledgerId\":" + expense.getLedgerId() + ","
-                + "\"category\":\"" + escapeJson(expense.getCategory()) + "\","
-                + "\"amount\":" + expense.getAmount() + ","
-                + "\"type\":" + expense.getType() + ","
-                + "\"date\":" + (expense.getDate() == null ? "null" : expense.getDate().getTime()) + ","
-                + "\"note\":\"" + escapeJson(expense.getNote()) + "\""
-                + "}";
-    }
-
-    private String escapeJson(String value) {
-        if (value == null) {
-            return "";
+        // 用 JSONObject 组装：手工拼接不会转义换行等控制字符，含换行备注的快照
+        // 不是合法 JSON，恢复时永远解析失败；同时补齐 toLedgerId/tags/accountName，
+        // 否则转账记录恢复后丢失转入账本、所有记录丢标签与账户
+        try {
+            JSONObject json = new JSONObject();
+            json.put("id", expense.getId());
+            json.put("ledgerId", expense.getLedgerId());
+            json.put("category", expense.getCategory() == null ? "" : expense.getCategory());
+            json.put("amount", expense.getAmount());
+            json.put("type", expense.getType());
+            json.put("date", expense.getDate() == null ? JSONObject.NULL : expense.getDate().getTime());
+            json.put("note", expense.getNote() == null ? "" : expense.getNote());
+            if (expense.getToLedgerId() != null) {
+                json.put("toLedgerId", expense.getToLedgerId().longValue());
+            }
+            if (expense.getTags() != null) {
+                json.put("tags", expense.getTags());
+            }
+            if (expense.getAccountName() != null) {
+                json.put("accountName", expense.getAccountName());
+            }
+            return json.toString();
+        } catch (org.json.JSONException exception) {
+            throw new IllegalStateException("构建删除快照失败", exception);
         }
-        return value.replace("\\", "\\\\").replace("\"", "\\\"");
     }
 
     private static class BillAccumulator {
@@ -706,17 +750,12 @@ public class ExpenseRepository {
 
     /** 清理超过 7 天保留期的过期快照（数据库初始化时的例行清理）。 */
     public void purgeExpired() {
-        String now = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(new Date());
+        String now = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date());
         deletedTransactionDao.deleteExpired(now);
     }
 
     private DeletedTransaction findRecord(long recycleBinId) {
-        for (DeletedTransaction record : deletedTransactionDao.listAll()) {
-            if (record.getId() == recycleBinId) {
-                return record;
-            }
-        }
-        return null;
+        return deletedTransactionDao.getById(recycleBinId);
     }
 
     /** 解析删除快照；未快照的字段（source/status 等）按建账单默认值还原。 */
@@ -729,13 +768,19 @@ public class ExpenseRepository {
                 json.optInt("type", TYPE_EXPENSE),
                 json.isNull("date") ? new Date() : new Date(json.getLong("date")),
                 json.optString("note", ""),
-                "",
+                json.optString("accountName", ""),
                 "manual",
                 "confirmed",
                 null,
                 null
         );
         expense.setId(json.optLong("id", 0L));
+        if (json.has("toLedgerId") && !json.isNull("toLedgerId")) {
+            expense.setToLedgerId(json.getLong("toLedgerId"));
+        }
+        if (json.has("tags") && !json.isNull("tags")) {
+            expense.setTags(json.getString("tags"));
+        }
         return expense;
     }
 
@@ -779,7 +824,7 @@ public class ExpenseRepository {
         }
         List<ExpenseImage> images = new ArrayList<>();
         int order = 0;
-        String now = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(new Date());
+        String now = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date());
         for (String uri : uris) {
             images.add(new ExpenseImage(expenseId, uri, order++, now));
         }

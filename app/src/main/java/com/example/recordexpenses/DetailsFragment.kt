@@ -68,13 +68,18 @@ class DetailsFragment : Fragment() {
         return ComposeView(requireContext()).apply {
             setContent {
                 RecordExpensesTheme {
+                    // 分组计算 O(n)+日期格式化，只在账单列表变化时重算，
+                    // 避免任何弹窗开关/金额可见性切换都触发整表重建
+                    val groupedRows = androidx.compose.runtime.remember(expenses) {
+                        groupDetailsRows(expenses)
+                    }
                     DetailsScreen(
                             year = selectedYear,
                             month = selectedMonth,
                             income = income,
                             expense = expense,
                             amountsHidden = amountsHidden,
-                            rows = groupDetailsRows(expenses),
+                            rows = groupedRows,
                             editorState = editorState,
                             detail = detailState,
                             actionsExpense = actionsExpense,
@@ -87,7 +92,7 @@ class DetailsFragment : Fragment() {
                                 val openCharts = Intent(requireContext(), NavigationActivity::class.java)
                                 openCharts.addFlags(
                                         Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                                openCharts.putExtra("open_tab_charts", true)
+                                openCharts.putExtra(NavigationActivity.EXTRA_OPEN_TAB_CHARTS, true)
                                 startActivity(openCharts)
                             },
                             onOpenRecord = { startActivity(Intent(requireContext(), RecordActivity::class.java)) },
@@ -190,13 +195,18 @@ class DetailsFragment : Fragment() {
         val calendar = Calendar.getInstance()
         calendar.set(selectedYear, selectedMonth, 1)
         calendar.add(Calendar.MONTH, 1)
+        // 只允许浏览到当前月为止，滑向未来月份一律拦截
+        // （原实现比较「恰好等于当前月」，导致从上月无法滑回本月、反而能滑进未来空月）
+        val targetYear = calendar.get(Calendar.YEAR)
+        val targetMonth = calendar.get(Calendar.MONTH)
         val now = Calendar.getInstance()
-        if (calendar.get(Calendar.YEAR) == now.get(Calendar.YEAR)
-                && calendar.get(Calendar.MONTH) == now.get(Calendar.MONTH)) {
+        val isFutureMonth = targetYear > now.get(Calendar.YEAR)
+                || (targetYear == now.get(Calendar.YEAR) && targetMonth > now.get(Calendar.MONTH))
+        if (isFutureMonth) {
             return
         }
-        selectedYear = calendar.get(Calendar.YEAR)
-        selectedMonth = calendar.get(Calendar.MONTH)
+        selectedYear = targetYear
+        selectedMonth = targetMonth
         refresh()
     }
 

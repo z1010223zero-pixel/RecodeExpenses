@@ -19,6 +19,14 @@ class AiEntryPolicyTest {
     }
 
     @Test
+    fun normalizeDraftRejectsUnrecognizedType() {
+        // 类型文本无法识别时返回 null 交给用户确认，而不是默认记支出
+        assertNull(AiEntryPolicy.normalizeDraft("transfer", 12.0, "餐饮", "", categories))
+        assertNull(AiEntryPolicy.normalizeDraft("", 12.0, "餐饮", "", categories))
+        assertNull(AiEntryPolicy.normalizeDraft(null, 12.0, "餐饮", "", categories))
+    }
+
+    @Test
     fun normalizeDraftRejectsNonPositiveAmount() {
         assertNull(AiEntryPolicy.normalizeDraft("expense", 0.0, "餐饮", "", categories))
         assertNull(AiEntryPolicy.normalizeDraft("expense", null, "餐饮", "", categories))
@@ -46,7 +54,8 @@ class AiEntryPolicyTest {
         assertEquals(1, AiEntryPolicy.normalizeDraft("收入", 1.0, "", "", categories)!!.type)
         assertEquals(0, AiEntryPolicy.normalizeDraft("expense", 1.0, "", "", categories)!!.type)
         assertEquals(0, AiEntryPolicy.normalizeDraft("支出", 1.0, "", "", categories)!!.type)
-        assertEquals(0, AiEntryPolicy.normalizeDraft(null, 1.0, "", "", categories)!!.type)
+        // 类型缺失不再是默认支出，而是整体解析失败交给用户确认（见 normalizeDraftRejectsUnrecognizedType）
+        assertNull(AiEntryPolicy.normalizeDraft(null, 1.0, "", "", categories))
     }
 
     @Test

@@ -54,6 +54,9 @@ fun SettingsScreen(
     reminderTime: String,
     securityEnabled: Boolean,
     paymentNoticeEnabled: Boolean,
+    aiEndpoint: String,
+    aiModel: String,
+    aiApiKey: String,
     aboutMessage: String,
     snackbarHostState: SnackbarHostState,
     onShowMessage: (String) -> Unit,
@@ -243,7 +246,11 @@ fun SettingsScreen(
     }
 
     if (showAiDialog) {
+        // 回填已保存配置：否则用户只想改模型名时确认会把 endpoint/key 覆盖为空
         AiConfigDialog(
+            initialEndpoint = aiEndpoint,
+            initialModel = aiModel,
+            initialApiKey = aiApiKey,
             onDismiss = { showAiDialog = false },
             onConfirm = { endpoint, model, key ->
                 onSaveAiConfig(endpoint, model, key)
@@ -381,12 +388,15 @@ private fun PinInputDialog(
 
 @Composable
 private fun AiConfigDialog(
+    initialEndpoint: String,
+    initialModel: String,
+    initialApiKey: String,
     onDismiss: () -> Unit,
     onConfirm: (String, String, String) -> Unit
 ) {
-    var endpoint by remember { mutableStateOf("") }
-    var model by remember { mutableStateOf("") }
-    var key by remember { mutableStateOf("") }
+    var endpoint by remember { mutableStateOf(initialEndpoint) }
+    var model by remember { mutableStateOf(initialModel) }
+    var key by remember { mutableStateOf(initialApiKey) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.ai_config)) },
@@ -415,7 +425,9 @@ private fun AiConfigDialog(
                     modifier = Modifier.fillMaxWidth(),
                     label = { Text(stringResource(R.string.ai_config_key_label)) },
                     placeholder = { Text(stringResource(R.string.ai_config_key_hint)) },
-                    singleLine = true
+                    singleLine = true,
+                    // 与 PIN 输入一致：API Key 不明文回显
+                    visualTransformation = PasswordVisualTransformation()
                 )
             }
         },

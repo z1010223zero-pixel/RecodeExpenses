@@ -72,4 +72,35 @@ class CycleReminderPolicyTest {
         // 锚点之前不触发
         assertFalse(CycleReminderPolicy.shouldFire(spec, calendar(2026, 10, 10)))
     }
+
+    @Test
+    fun dayOfMonthCatchesUpAfterMissedScan() {
+        val spec = CycleReminderPolicy.decode("dayOfMonth|15|房租|备注")!!
+        // 上次触发是 9-15，10 月扫描被拖到 10-17 才跑：区间内 10-15 已到期 → 补发
+        assertTrue(CycleReminderPolicy.shouldFire(spec, calendar(2026, 10, 17), "2026-09-15"))
+        // 当天已触发过则不重复
+        assertFalse(CycleReminderPolicy.shouldFire(spec, calendar(2026, 10, 17), "2026-10-15"))
+        // 未到期的日子不触发
+        assertFalse(CycleReminderPolicy.shouldFire(spec, calendar(2026, 11, 3), "2026-10-15"))
+    }
+
+    @Test
+    fun intervalDaysCatchesUpAfterMissedScan() {
+        val spec = CycleReminderPolicy.decode("intervalDays|10|会员|备注|2026-10-20")!!
+        // 到期日 10-30 被拖到 10-31 扫描：补发
+        assertTrue(CycleReminderPolicy.shouldFire(spec, calendar(2026, 10, 31), "2026-10-20"))
+        // 已在 10-31 触发过，下个到期日 11-9 之前不重复
+        assertFalse(CycleReminderPolicy.shouldFire(spec, calendar(2026, 11, 5), "2026-10-31"))
+        // 11-9 到期 → 补发
+        assertTrue(CycleReminderPolicy.shouldFire(spec, calendar(2026, 11, 9), "2026-10-31"))
+    }
+
+    @Test
+    fun encodeStripsPipeFromNameAndNote() {
+        val payload = CycleReminderPolicy.encode(
+                CycleReminderPolicy.Kind.DAY_OF_MONTH, 5, "房|租", "交|租", null)
+        val spec = CycleReminderPolicy.decode(payload)!!
+        assertEquals("房/租", spec.name)
+        assertEquals("交/租", spec.note)
+    }
 }

@@ -18,7 +18,6 @@ import com.example.recordexpenses.model.Expense;
 import com.example.recordexpenses.model.Journal;
 import com.example.recordexpenses.model.JournalImage;
 import com.example.recordexpenses.model.Ledger;
-import com.example.recordexpenses.model.Expense;
 import com.example.recordexpenses.model.ExpenseImage;
 import com.example.recordexpenses.model.Reminder;
 

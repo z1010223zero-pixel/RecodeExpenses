@@ -18,11 +18,13 @@ object VoiceEntryPolicy {
         '五' to 5L, '六' to 6L, '七' to 7L, '八' to 8L, '九' to 9L, '两' to 2L
     )
     private val unitMap = mapOf('十' to 10L, '百' to 100L, '千' to 1000L)
+    // 万/亿是节单位：前面累计段整体乘以基数，与十/百/千的逐位乘法不同
+    private val bigUnitMap = mapOf('万' to 10_000L, '亿' to 100_000_000L)
 
     private val arabicAmountPattern = Regex("""(\d+(?:\.\d{1,2})?)\s*(?:块钱|块|元)""")
-    private val chineseAmountPattern = Regex("""([零一二三四五六七八九十百千两]+)\s*(?:块钱|块|元)""")
+    private val chineseAmountPattern = Regex("""([零一二三四五六七八九十百千两万亿]+)\s*(?:块钱|块|元)""")
 
-    /** 中文数字转数值，支持 零~九百九十九 与「两」；无有效数字返回 null。 */
+    /** 中文数字转数值，支持 零~九千九百九十九 与「两/万/亿」；无有效数字返回 null。 */
     @JvmStatic
     fun parseChineseNumber(text: String): Long? {
         var total = 0L
@@ -40,6 +42,16 @@ object VoiceEntryPolicy {
                     section += current * unitMap.getValue(c)
                     current = 0L
                     hasValue = true
+                }
+                bigUnitMap.containsKey(c) -> {
+                    // 「二十一万」= 21 * 10000；前面没有数字的裸「万」按解析失败处理，
+                    // 静默给 0 会让金额错一个数量级
+                    if (!hasValue) {
+                        return null
+                    }
+                    total += (section + current) * bigUnitMap.getValue(c)
+                    section = 0L
+                    current = 0L
                 }
                 else -> {
                     // 遇到非中文数字字符即结束

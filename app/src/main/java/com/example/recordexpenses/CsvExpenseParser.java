@@ -135,8 +135,10 @@ public final class CsvExpenseParser {
             double amount = Double.parseDouble(cleanCell(values[schema.amountIndex]));
             String note = schema.noteIndex >= 0 && schema.noteIndex < values.length
                     ? cleanCell(values[schema.noteIndex]) : "";
-            if (category.isEmpty() || amount <= 0) {
-                return ParseOutcome.fail("分类为空或金额小于等于0");
+            // isFinite 拒绝 "NaN"/"Infinity"：parseDouble 均可解析成功且 Infinity>0，
+            // 一旦入库会让后续 SUM(amount) 统计全部失效
+            if (category.isEmpty() || !Double.isFinite(amount) || amount <= 0) {
+                return ParseOutcome.fail("分类为空或金额不合法");
             }
             return ParseOutcome.success(new ParsedRow(category, amount, type, date, note));
         } catch (Exception exception) {
@@ -168,6 +170,35 @@ public final class CsvExpenseParser {
         }
         values.add(current.toString());
         return values.toArray(new String[0]);
+    }
+
+    /**
+     * 按逻辑记录切分整段 CSV 内容：引号字段内的换行不会切断记录。
+     * 逐行 readLine 会把含换行的引号字段拆成两条脏数据，第三方账单导出常见。
+     */
+    public static List<String> splitCsvRecords(String content) {
+        List<String> records = new ArrayList<>();
+        StringBuilder current = new StringBuilder();
+        boolean inQuotes = false;
+        for (int i = 0; i < content.length(); i++) {
+            char c = content.charAt(i);
+            if (c == '"') {
+                inQuotes = !inQuotes;
+                current.append(c);
+            } else if ((c == '\n' || c == '\r') && !inQuotes) {
+                if (c == '\r' && i + 1 < content.length() && content.charAt(i + 1) == '\n') {
+                    i++;
+                }
+                records.add(current.toString());
+                current.setLength(0);
+            } else {
+                current.append(c);
+            }
+        }
+        if (current.length() > 0) {
+            records.add(current.toString());
+        }
+        return records;
     }
 
     private static Date parseDate(String raw) throws ParseException {

@@ -49,7 +49,9 @@ object AiEntryPolicy {
         val normalizedType = when (typeText?.trim()?.lowercase()) {
             "income", "收入", "收" -> 1
             "expense", "支出", "支" -> 0
-            else -> 0
+            // 类型无法识别时不默认记支出：收入单据会被记错方向，
+            // 返回 null 让调用方提示解析失败，由用户确认后手动记
+            else -> return null
         }
         val category = categoryText?.trim().orEmpty()
         val matchedCategory = if (category.isEmpty()) "" else {

@@ -85,6 +85,8 @@ dependencies {
     // ViewModel + 协程
     implementation 'androidx.lifecycle:lifecycle-viewmodel-ktx:2.6.2'
     implementation 'androidx.lifecycle:lifecycle-runtime-ktx:2.6.2'
+    // 进程级前台判定（启动密码闸门）
+    implementation 'androidx.lifecycle:lifecycle-process:2.6.2'
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3'
 
     // 提醒调度
@@ -96,7 +98,6 @@ dependencies {
     
     // Chart Library
     implementation 'com.github.PhilJay:MPAndroidChart:v3.1.0'
-    implementation 'net.sourceforge.jexcelapi:jxl:2.6.12'
     
     testImplementation 'junit:junit:4.13.2'
     // JVM 单测中使用真实 org.json（Android 桩类不可用）

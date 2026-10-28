@@ -65,4 +65,18 @@ class VoiceEntryPolicyTest {
         assertEquals(20.0, parsed.amount!!, 0.001)
         assertEquals("买菜 二十块", parsed.cleanedNote)
     }
+
+    @Test
+    fun parsesChineseNumberWithTenThousandUnit() {
+        // 「二十一万」应得 210000，而不是静默截断成 21
+        assertEquals(210000L, VoiceEntryPolicy.parseChineseNumber("二十一万"))
+        assertEquals(125000L, VoiceEntryPolicy.parseChineseNumber("十二万五千"))
+        assertEquals(1200000000L, VoiceEntryPolicy.parseChineseNumber("十二亿"))
+    }
+
+    @Test
+    fun bareBigUnitFailsInsteadOfZero() {
+        // 裸「万块」解析失败返回 null，交给用户确认，而不是给 0
+        assertNull(VoiceEntryPolicy.parseChineseNumber("万"))
+    }
 }

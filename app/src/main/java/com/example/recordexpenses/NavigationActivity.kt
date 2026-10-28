@@ -2,7 +2,6 @@ package com.example.recordexpenses
 
 import android.content.Intent
 import android.os.Bundle
-import android.widget.Toast
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -22,7 +21,7 @@ class NavigationActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // 启动密码校验统一由 RecordExpensesApp 的 LockGateLifecycleCallbacks 处理
+        // 启动密码校验统一由 RecordExpensesApp 的前台闸门处理
         // （冷启动与后台返回都会触发，此处不再自查避免双重跳转）
 
         setContentView(R.layout.activity_main_with_nav)
@@ -44,14 +43,26 @@ class NavigationActivity : AppCompatActivity() {
                     if (result.resultCode != RESULT_OK || result.data == null) {
                         return@registerForActivityResult
                     }
-                    if (result.data!!.getBooleanExtra("record_saved", false)) {
+                    if (result.data!!.getBooleanExtra(EXTRA_RECORD_SAVED, false)) {
                         selectTab(NavTab.DETAILS)
                     }
                 })
 
-        if (!handleOpenTabIntent(intent)) {
+        if (savedInstanceState != null) {
+            // 旋转重建：恢复选中 tab；容器内 Fragment 由 FragmentManager 自动还原，不重新 replace
+            currentTab = savedInstanceState.getSerializable(KEY_CURRENT_TAB) as? NavTab
+                    ?: NavTab.DETAILS
+            if (supportFragmentManager.findFragmentById(R.id.container) == null) {
+                selectTab(currentTab)
+            }
+        } else if (!handleOpenTabIntent(intent)) {
             selectTab(NavTab.DETAILS)
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putSerializable(KEY_CURRENT_TAB, currentTab)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -62,15 +73,22 @@ class NavigationActivity : AppCompatActivity() {
 
     /** 处理页内快捷入口（如明细页「图表」）的 tab 定向打开请求。 */
     private fun handleOpenTabIntent(intent: Intent?): Boolean {
-        if (intent == null || !intent.getBooleanExtra("open_tab_charts", false)) {
+        if (intent == null || !intent.getBooleanExtra(EXTRA_OPEN_TAB_CHARTS, false)) {
             return false
         }
+        // 消费掉 extra：旋转重建时会读到旧 intent，不清理会再次强制跳 CHARTS
+        intent.removeExtra(EXTRA_OPEN_TAB_CHARTS)
         selectTab(NavTab.CHARTS)
         return true
     }
 
     private fun selectTab(tab: NavTab) {
         currentTab = tab
+        val currentFragment = supportFragmentManager.findFragmentById(R.id.container)
+        if (currentFragment != null && fragmentClassFor(tab).isInstance(currentFragment)) {
+            // 同 tab 重复点击不重建，保留列表滚动/筛选状态
+            return
+        }
         val fragment: Fragment = when (tab) {
             NavTab.DETAILS -> DetailsFragment()
             NavTab.CHARTS -> ChartsFragment()
@@ -80,5 +98,19 @@ class NavigationActivity : AppCompatActivity() {
         supportFragmentManager.beginTransaction()
                 .replace(R.id.container, fragment)
                 .commit()
+    }
+
+    private fun fragmentClassFor(tab: NavTab): Class<out Fragment> = when (tab) {
+        NavTab.DETAILS -> DetailsFragment::class.java
+        NavTab.CHARTS -> ChartsFragment::class.java
+        NavTab.DISCOVER -> DiscoverFragment::class.java
+        NavTab.MY -> MyFragment::class.java
+    }
+
+    companion object {
+        /** 跨页面传递 key 收敛为常量，避免多处硬编码字符串 typo 后静默失效。 */
+        const val EXTRA_OPEN_TAB_CHARTS = "open_tab_charts"
+        const val EXTRA_RECORD_SAVED = "record_saved"
+        private const val KEY_CURRENT_TAB = "nav_current_tab"
     }
 }

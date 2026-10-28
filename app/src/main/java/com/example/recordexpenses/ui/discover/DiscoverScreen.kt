@@ -1,5 +1,7 @@
 package com.example.recordexpenses.ui.discover
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.widget.ImageView
 import androidx.compose.animation.animateColorAsState
@@ -55,6 +57,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,6 +79,9 @@ import com.example.recordexpenses.R
 import com.example.recordexpenses.model.Journal
 import com.example.recordexpenses.model.JournalImage
 import com.example.recordexpenses.ui.DailySummary
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
@@ -121,14 +127,11 @@ internal fun extractTime(dateTime: String?): String {
 
 internal fun formatWeekday(dateText: String?, mondayFirst: Boolean): String {
     return try {
-        val date = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).parse(dateText ?: "")
+        val date = SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(dateText ?: "")
                 ?: return ""
-        val calendar = Calendar.getInstance().apply { time = date }
-        if (mondayFirst) {
-            val shifted = ((calendar.get(Calendar.DAY_OF_WEEK) + 5) % 7) + 1
-            calendar.set(Calendar.DAY_OF_WEEK, shifted)
-        }
-        SimpleDateFormat("EEE", Locale.ENGLISH).format(calendar.time).uppercase(Locale.ENGLISH)
+        // 展示日期自身的星期与「周起始日」设置无关；
+        // 原实现随 mondayFirst 平移，导致标签显示成前一天
+        SimpleDateFormat("EEE", Locale.ENGLISH).format(date).uppercase(Locale.ENGLISH)
     } catch (_: Exception) {
         ""
     }
@@ -507,7 +510,12 @@ private fun ChatFlowList(
         if (items.isEmpty()) {
             return@LaunchedEffect
         }
-        if (currentTab == DiscoverTab.INSPIRE || scrollTick > 0) {
+        if (currentTab == DiscoverTab.ALL) {
+            // ALL 页按 updatedAt 降序合并（最新在顶部）：发送新内容或切页都回到顶部；
+            // 原实现滚到末尾（最旧一条），与排序方向相反
+            listState.scrollToItem(0)
+        } else if (currentTab == DiscoverTab.INSPIRE || scrollTick > 0) {
+            // 日记/灵感流按时间升序（最新在底部）：新内容发出后滚到底部
             listState.scrollToItem(items.size - 1)
         }
     }
@@ -1052,6 +1060,7 @@ internal fun UriImage(
         crop: Boolean = true,
         fallbackRes: Int = android.R.drawable.ic_menu_report_image
 ) {
+    val scope = rememberCoroutineScope()
     AndroidView(
             modifier = modifier.background(MaterialTheme.colorScheme.surfaceVariant),
             factory = { context ->
@@ -1064,18 +1073,67 @@ internal fun UriImage(
                 }
             },
             update = { imageView ->
-                var loaded = false
-                if (!uri.isNullOrEmpty()) {
-                    try {
-                        imageView.setImageURI(Uri.parse(uri))
-                        loaded = imageView.drawable != null
-                    } catch (_: Exception) {
-                        loaded = false
-                    }
+                val key = uri ?: ""
+                if (imageView.tag == key) {
+                    // 重组但 uri 未变时跳过，避免反复解码
+                    return@AndroidView
                 }
-                if (!loaded) {
+                imageView.tag = key
+                if (key.isEmpty()) {
                     imageView.setImageResource(fallbackRes)
+                    return@AndroidView
+                }
+                // IO 线程按视图尺寸降采样解码：原实现 setImageURI 在主线程
+                // 全尺寸同步解码且每次重组重复执行，照片流滚动必卡顿且易 OOM
+                val targetWidth = maxOf(imageView.width, 512)
+                val targetHeight = maxOf(imageView.height, 512)
+                val context = imageView.context
+                scope.launch(Dispatchers.IO) {
+                    val bitmap = decodeDownsampledBitmap(context, Uri.parse(key), targetWidth, targetHeight)
+                    withContext(Dispatchers.Main) {
+                        // 期间视图可能已被复用指向新 uri，过期结果直接丢弃
+                        if (imageView.tag == key) {
+                            if (bitmap != null) {
+                                imageView.setImageBitmap(bitmap)
+                            } else {
+                                imageView.setImageResource(fallbackRes)
+                            }
+                        }
+                    }
                 }
             }
     )
+}
+
+private fun decodeDownsampledBitmap(context: android.content.Context, uri: Uri,
+                                    targetWidth: Int, targetHeight: Int): Bitmap? {
+    return try {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, bounds)
+        } ?: return null
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, targetWidth, targetHeight)
+        }
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, options)
+        }
+    } catch (_: Exception) {
+        null
+    }
+}
+
+private fun calculateInSampleSize(width: Int, height: Int, reqWidth: Int, reqHeight: Int): Int {
+    if (width <= 0 || height <= 0 || reqWidth <= 0 || reqHeight <= 0) {
+        return 1
+    }
+    var sampleSize = 1
+    if (width > reqWidth || height > reqHeight) {
+        val halfWidth = width / 2
+        val halfHeight = height / 2
+        while (halfWidth / sampleSize >= reqWidth && halfHeight / sampleSize >= reqHeight) {
+            sampleSize *= 2
+        }
+    }
+    return sampleSize
 }

@@ -15,6 +15,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.example.recordexpenses.domain.AiEntryPolicy
 import com.example.recordexpenses.domain.AnomalyPolicy
 import com.example.recordexpenses.domain.PaymentNotificationPolicy
@@ -63,6 +67,10 @@ class RecordActivity : ComponentActivity() {
 
     private var lastSavedExpense: Expense? = null
     private var savedCount = 0
+
+    // 旋转恢复用：分类/账本异步加载完成后按名称/ID 回填选中项
+    private var pendingSelectedCategoryName: String? = null
+    private var pendingTargetLedgerId = -1L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -150,8 +158,43 @@ class RecordActivity : ComponentActivity() {
         }
         setContentView(composeView)
 
-        loadCategories()
+        if (savedInstanceState != null) {
+            restoreFormState(savedInstanceState)
+        } else {
+            loadCategories()
+        }
         applyPaymentNoticePrefill(savedInstanceState)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        // 记账表单旋转/进程恢复不清空：金额、备注、标签、票据、分类与转账目标全部持久化
+        outState.putInt(KEY_TYPE, currentType)
+        outState.putString(KEY_AMOUNT, amountText)
+        outState.putString(KEY_NOTE, noteText)
+        outState.putString(KEY_TAGS, tagsText)
+        outState.putStringArrayList(KEY_RECEIPTS, ArrayList(receiptUris))
+        outState.putString(KEY_CATEGORY, selectedCategory?.name)
+        outState.putString(KEY_CATEGORY_LABEL, selectedCategoryLabel)
+        outState.putLong(KEY_TARGET_LEDGER, selectedTargetLedger?.id ?: -1L)
+        outState.putBoolean(KEY_PANEL_VISIBLE, panelVisible)
+    }
+
+    private fun restoreFormState(state: Bundle) {
+        currentType = state.getInt(KEY_TYPE, 0)
+        amountText = state.getString(KEY_AMOUNT, "0") ?: "0"
+        noteText = state.getString(KEY_NOTE, "") ?: ""
+        tagsText = state.getString(KEY_TAGS, "") ?: ""
+        receiptUris = state.getStringArrayList(KEY_RECEIPTS) ?: emptyList()
+        selectedCategoryLabel = state.getString(KEY_CATEGORY_LABEL, "") ?: ""
+        panelVisible = state.getBoolean(KEY_PANEL_VISIBLE, false)
+        pendingSelectedCategoryName = state.getString(KEY_CATEGORY)
+        pendingTargetLedgerId = state.getLong(KEY_TARGET_LEDGER, -1L)
+        if (currentType == 2) {
+            loadTransferTargets()
+        } else {
+            loadCategories()
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -161,7 +204,15 @@ class RecordActivity : ComponentActivity() {
     }
 
     private fun onReceiptsPicked(uris: List<android.net.Uri>) {
-        receiptUris = uris.take(9).map { it.toString() }
+        // content:// 的临时读授权重启即失效，先拷进应用私有目录再入库
+        lifecycleScope.launch(Dispatchers.IO) {
+            val persisted = uris.take(9).mapNotNull { LocalImageStore.persist(applicationContext, it) }
+            withContext(Dispatchers.Main) {
+                if (persisted.isNotEmpty()) {
+                    receiptUris = persisted
+                }
+            }
+        }
     }
 
     private fun onVoiceResult(result: androidx.activity.result.ActivityResult) {
@@ -182,6 +233,13 @@ class RecordActivity : ComponentActivity() {
         val intent = getIntent()
         if (intent == null ||
                 !intent.getBooleanExtra(PaymentNotificationPolicy.EXTRA_FROM_PAYMENT, false)) {
+            return
+        }
+        // 本 Activity 已在栈顶时再点通知会走 onNewIntent：表单有草稿时不覆盖用户输入
+        val hasDraft = amountText != "0" || noteText.isNotEmpty() || tagsText.isNotEmpty()
+                || selectedCategory != null || receiptUris.isNotEmpty()
+        if (hasDraft) {
+            Toast.makeText(this, R.string.payment_notice_prefill_skipped, Toast.LENGTH_LONG).show()
             return
         }
         var type = intent.getIntExtra(PaymentNotificationPolicy.EXTRA_TYPE, 0)
@@ -221,6 +279,11 @@ class RecordActivity : ComponentActivity() {
     private fun loadTransferTargets() {
         viewModel?.loadTransferTargets({ targets ->
             transferTargets = targets
+            val pendingId = pendingTargetLedgerId
+            if (pendingId >= 0) {
+                selectedTargetLedger = targets.firstOrNull { it.id == pendingId }
+                pendingTargetLedgerId = -1L
+            }
         }, { error ->
             Log.e(TAG, "loadTransferTargets failed", error)
             Toast.makeText(this, "账本加载失败，请重试", Toast.LENGTH_SHORT).show()
@@ -230,6 +293,11 @@ class RecordActivity : ComponentActivity() {
     private fun loadCategories() {
         viewModel?.loadCategories(currentType, { loaded ->
             categories = loaded
+            val pendingName = pendingSelectedCategoryName
+            if (pendingName != null) {
+                selectedCategory = loaded.firstOrNull { it.name == pendingName }
+                pendingSelectedCategoryName = null
+            }
         }, { error ->
             Log.e(TAG, "loadCategories failed", error)
             Toast.makeText(this, "分类加载失败，请重试", Toast.LENGTH_SHORT).show()
@@ -254,10 +322,6 @@ class RecordActivity : ComponentActivity() {
             return
         }
         transferPickerVisible = true
-    }
-
-    private fun showNoteDialog() {
-        noteDialogVisible = true
     }
 
     /** 自动分类推荐（PRD V1.5）：备注确认后按历史推荐并自动选中，用户仍可手改。 */
@@ -465,15 +529,9 @@ class RecordActivity : ComponentActivity() {
         Toast.makeText(this, R.string.ai_draft_applied, Toast.LENGTH_SHORT).show()
     }
 
-    private fun resetEntryForNext() {
-        amountText = "0"
-        noteText = ""
-        tagsText = ""
-        receiptUris = emptyList()
-    }
     private fun finishWithResult() {
         if (savedCount > 0) {
-            setResult(RESULT_OK, Intent().putExtra("record_saved", true))
+            setResult(RESULT_OK, Intent().putExtra(NavigationActivity.EXTRA_RECORD_SAVED, true))
         }
         finish()
     }
@@ -499,5 +557,14 @@ class RecordActivity : ComponentActivity() {
 
     companion object {
         private const val TAG = "RecordActivity"
+        private const val KEY_TYPE = "record_type"
+        private const val KEY_AMOUNT = "record_amount"
+        private const val KEY_NOTE = "record_note"
+        private const val KEY_TAGS = "record_tags"
+        private const val KEY_RECEIPTS = "record_receipts"
+        private const val KEY_CATEGORY = "record_category"
+        private const val KEY_CATEGORY_LABEL = "record_category_label"
+        private const val KEY_TARGET_LEDGER = "record_target_ledger"
+        private const val KEY_PANEL_VISIBLE = "record_panel_visible"
     }
 }
