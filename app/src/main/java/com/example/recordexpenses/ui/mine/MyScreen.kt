@@ -99,52 +99,72 @@ fun MyScreen(
 
 @Composable
 private fun ProfileHeader(profile: ProfileStore.Profile, stats: UserStats?, onClick: () -> Unit) {
-    Surface(
-        color = MaterialTheme.colorScheme.primaryContainer,
+    Column(
         modifier = Modifier
             .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 16.dp)
             .clickable(onClick = onClick)
     ) {
-        Column(Modifier.padding(horizontal = 20.dp, vertical = 28.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surface,
-                    modifier = Modifier.size(56.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text(
-                            if (profile.nickname.isEmpty()) "我"
-                            else profile.nickname.substring(0, 1),
-                            fontSize = 24.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
-                Spacer(Modifier.size(14.dp))
-                Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier.size(56.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
                     Text(
-                        profile.nickname.ifEmpty { stringResource(R.string.default_nickname) },
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                    Text(
-                        "${stringResource(R.string.account_id)}  ${profile.accountId}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f)
+                        if (profile.nickname.isEmpty()) stringResource(R.string.default_nickname).substring(0, 1)
+                        else profile.nickname.substring(0, 1),
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                 }
             }
-            Spacer(Modifier.height(22.dp))
+            Spacer(Modifier.size(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    profile.nickname.ifEmpty { stringResource(R.string.default_nickname) },
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    "${stringResource(R.string.account_id)}  ${profile.accountId}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Icon(
+                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(22.dp)
+            )
+        }
+        Spacer(Modifier.height(16.dp))
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surface,
+            shadowElevation = 1.dp,
+            modifier = Modifier.fillMaxWidth()
+        ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 20.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly
             ) {
-                StatCell(stats?.recordsCount?.toString() ?: "0", stringResource(R.string.records_count))
-                StatCell(stats?.recordDays?.toString() ?: "0", stringResource(R.string.record_days))
                 StatCell(
-                    String.format("%.2f", stats?.totalAmount ?: 0.0),
+                    (stats?.recordsCount?.toString() ?: "0"),
+                    stringResource(R.string.records_count)
+                )
+                StatCell(
+                    (stats?.recordDays?.toString() ?: "0"),
+                    stringResource(R.string.record_days)
+                )
+                StatCell(
+                    "¥" + String.format("%,.2f", stats?.totalAmount ?: 0.0),
                     stringResource(R.string.total_amount)
                 )
             }
@@ -157,15 +177,15 @@ private fun StatCell(value: String, label: String) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
             value,
-            fontSize = 24.sp,
+            fontSize = 20.sp,
             fontWeight = FontWeight.Bold,
             fontFamily = AmountFontFamily,
-            color = MaterialTheme.colorScheme.onPrimaryContainer
+            color = MaterialTheme.colorScheme.onSurface
         )
         Text(
             label,
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f)
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }

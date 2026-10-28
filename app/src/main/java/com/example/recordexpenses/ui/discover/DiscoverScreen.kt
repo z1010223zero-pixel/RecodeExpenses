@@ -183,13 +183,12 @@ fun DiscoverScreen(
                     .background(MaterialTheme.colorScheme.background)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            DiscoverHeader(headerSubtitle)
-            DiscoverTabsRow(
-                    currentTab = currentTab,
-                    onTabSelected = onTabSelected,
+            DiscoverHeader(
+                    subtitle = headerSubtitle,
                     onOpenSearch = onOpenSearch,
                     onOpenSettings = onOpenSettings
             )
+            DiscoverTabsRow(currentTab = currentTab, onTabSelected = onTabSelected)
             if (currentTab != DiscoverTab.INSPIRE) {
                 MonthBar(
                         monthTitle = monthTitle,
@@ -285,63 +284,54 @@ fun DiscoverScreen(
 }
 
 @Composable
-private fun DiscoverHeader(subtitle: String) {
-    Surface(
-            color = MaterialTheme.colorScheme.primaryContainer,
-            shape = RoundedCornerShape(bottomStart = 26.dp, bottomEnd = 26.dp)
+private fun DiscoverHeader(subtitle: String, onOpenSearch: () -> Unit, onOpenSettings: () -> Unit) {
+    Column(
+            modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 16.dp)
     ) {
-        Row(
-                modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 18.dp, end = 18.dp, top = 20.dp, bottom = 18.dp),
-                verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                    modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.14f)),
-                    contentAlignment = Alignment.Center
-            ) {
-                Text(
-                        stringResource(R.string.discover_avatar_text),
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                    stringResource(R.string.discover),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.Bold
+            )
+            Spacer(Modifier.weight(1f))
+            IconButton(onClick = onOpenSearch) {
+                Icon(
+                        Icons.Outlined.Search,
+                        contentDescription = stringResource(R.string.discover_search_title),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                        stringResource(R.string.discover_header_title),
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.SemiBold
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                        subtitle,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+            IconButton(onClick = onOpenSettings) {
+                Icon(
+                        Icons.Outlined.Settings,
+                        contentDescription = stringResource(R.string.settings),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
+        Text(
+                subtitle,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
 @Composable
 private fun DiscoverTabsRow(
         currentTab: DiscoverTab,
-        onTabSelected: (DiscoverTab) -> Unit,
-        onOpenSearch: () -> Unit,
-        onOpenSettings: () -> Unit
+        onTabSelected: (DiscoverTab) -> Unit
 ) {
     Row(
             modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 18.dp, end = 8.dp, top = 12.dp, bottom = 4.dp),
+                    .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically
     ) {
         DiscoverTabLabel(stringResource(R.string.discover_tab_all), currentTab == DiscoverTab.ALL) {
@@ -354,21 +344,6 @@ private fun DiscoverTabsRow(
         Spacer(Modifier.width(20.dp))
         DiscoverTabLabel(stringResource(R.string.discover_tab_diary), currentTab == DiscoverTab.DIARY) {
             onTabSelected(DiscoverTab.DIARY)
-        }
-        Spacer(Modifier.weight(1f))
-        IconButton(onClick = onOpenSearch) {
-            Icon(
-                    Icons.Outlined.Search,
-                    contentDescription = stringResource(R.string.discover_search_title),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        IconButton(onClick = onOpenSettings) {
-            Icon(
-                    Icons.Outlined.Settings,
-                    contentDescription = stringResource(R.string.settings),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
         }
     }
 }

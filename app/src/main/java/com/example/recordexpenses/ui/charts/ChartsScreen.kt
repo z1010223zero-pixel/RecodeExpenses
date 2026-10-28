@@ -28,11 +28,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.example.recordexpenses.R
 import com.example.recordexpenses.ExpenseRepository
 import com.example.recordexpenses.ui.theme.AmountFontFamily
 import com.github.mikephil.charting.charts.LineChart
@@ -70,6 +72,14 @@ fun ChartsScreen(
         contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        item {
+            Text(
+                stringResource(R.string.charts),
+                color = MaterialTheme.colorScheme.onSurface,
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 typeTabLabels.forEach { (type, label) ->
@@ -148,7 +158,7 @@ private fun SummaryCard(currentType: Int, data: ExpenseRepository.ChartData) {
                     Text("总$typeLabel", style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(
-                        String.format("%.2f", data.totalAmount),
+                        "¥" + String.format("%,.2f", data.totalAmount),
                         fontSize = 22.sp,
                         fontWeight = FontWeight.Bold,
                         fontFamily = AmountFontFamily
@@ -158,7 +168,7 @@ private fun SummaryCard(currentType: Int, data: ExpenseRepository.ChartData) {
                     Text("平均值", style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(
-                        String.format("%.2f", data.averageAmount),
+                        "¥" + String.format("%,.2f", data.averageAmount),
                         fontSize = 22.sp,
                         fontWeight = FontWeight.Bold,
                         fontFamily = AmountFontFamily
@@ -276,7 +286,7 @@ private fun TopSpendDaysCard(data: ExpenseRepository.ChartData) {
                     ) {
                         Text(day.label, style = MaterialTheme.typography.bodyMedium)
                         Text(
-                            String.format("%.2f", day.amount),
+                            String.format("%,.2f", day.amount),
                             fontFamily = AmountFontFamily,
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold
@@ -315,14 +325,15 @@ private fun RankingCard(currentType: Int, data: ExpenseRepository.ChartData) {
                     ) {
                         Surface(
                             shape = CircleShape,
-                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            color = com.example.recordexpenses.ui.details.categoryColor(item.category),
                             modifier = Modifier.size(36.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
-                                androidx.compose.foundation.Image(
-                                    androidx.compose.ui.res.painterResource(item.iconResId),
+                                com.example.recordexpenses.ui.common.IconRes(
+                                    item.iconResId,
+                                    modifier = Modifier.size(18.dp),
                                     contentDescription = item.category,
-                                    modifier = Modifier.size(20.dp)
+                                    tint = Color.White
                                 )
                             }
                         }
@@ -330,7 +341,7 @@ private fun RankingCard(currentType: Int, data: ExpenseRepository.ChartData) {
                         Text(item.category, modifier = Modifier.weight(1f),
                                 style = MaterialTheme.typography.bodyLarge)
                         Text(
-                            "${index + 1}  " + String.format("%.2f", item.amount) +
+                            "${index + 1}  " + String.format("%,.2f", item.amount) +
                                     "  " + String.format("%.1f%%", item.percentage),
                             fontFamily = AmountFontFamily,
                             style = MaterialTheme.typography.bodyMedium,
