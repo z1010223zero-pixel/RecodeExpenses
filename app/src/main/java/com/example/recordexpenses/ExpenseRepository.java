@@ -27,6 +27,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.TreeMap;
 
 public class ExpenseRepository {
 
@@ -164,10 +165,13 @@ public class ExpenseRepository {
 
     public ChartData getChartData(int type, int period) {
         DateRange range = createRangeForPeriod(period);
+        DateRange previousRange = createPreviousRangeForPeriod(period);
         long ledgerId = resolveActiveLedgerId();
         List<Expense> expenses = expenseDao.getExpensesByLedgerTypeAndDateRange(ledgerId, type, range.start, range.end);
         List<CategoryStat> categoryStats = expenseDao.getCategoryStatsByLedgerAndType(ledgerId, type, range.start, range.end);
         List<Category> categories = getCategoriesByType(type);
+        double previousTotalAmount = valueOrZero(
+                expenseDao.getTotalAmountByLedgerAndType(ledgerId, type, previousRange.start, previousRange.end));
 
         double totalAmount = 0D;
         for (Expense expense : expenses) {
@@ -179,6 +183,8 @@ public class ExpenseRepository {
                 buildRankingItems(categoryStats, totalAmount, categories),
                 totalAmount,
                 expenses.isEmpty() ? 0D : totalAmount / expenses.size(),
+                previousTotalAmount,
+                buildTopSpendDays(ledgerId, range),
                 range
         );
     }
@@ -400,8 +406,30 @@ public class ExpenseRepository {
         return points;
     }
 
-    public static DateRange createRangeForPeriod(int period) {
+    /** 上期范围（环比用）：上周 / 上个月 / 去年。 */
+    public static DateRange createPreviousRangeForPeriod(int period) {
         Calendar calendar = Calendar.getInstance();
+        if (period == PERIOD_WEEK) {
+            calendar.set(Calendar.HOUR_OF_DAY, 0);
+            calendar.set(Calendar.MINUTE, 0);
+            calendar.set(Calendar.SECOND, 0);
+            calendar.set(Calendar.MILLISECOND, 0);
+            calendar.add(Calendar.DAY_OF_MONTH, -13);
+            Date start = calendar.getTime();
+            calendar.add(Calendar.DAY_OF_MONTH, 6);
+            calendar.set(Calendar.HOUR_OF_DAY, 23);
+            calendar.set(Calendar.MINUTE, 59);
+            calendar.set(Calendar.SECOND, 59);
+            return new DateRange(start, calendar.getTime());
+        }
+        if (period == PERIOD_YEAR) {
+            return createYearRange(Calendar.getInstance().get(Calendar.YEAR) - 1);
+        }
+        Calendar now = Calendar.getInstance();
+        return createMonthRange(now.get(Calendar.YEAR), now.get(Calendar.MONTH) - 1);
+    }
+
+    public static DateRange createRangeForPeriod(int period) {        Calendar calendar = Calendar.getInstance();
         if (period == PERIOD_WEEK) {
             calendar.set(Calendar.HOUR_OF_DAY, 0);
             calendar.set(Calendar.MINUTE, 0);
@@ -592,14 +620,19 @@ public class ExpenseRepository {
         public final List<RankingItemModel> rankings;
         public final double totalAmount;
         public final double averageAmount;
+        public final double previousTotalAmount;
+        public final List<DaySpend> topSpendDays;
         public final DateRange range;
 
         public ChartData(List<ChartPoint> points, List<RankingItemModel> rankings, double totalAmount,
-                         double averageAmount, DateRange range) {
+                         double averageAmount, double previousTotalAmount, List<DaySpend> topSpendDays,
+                         DateRange range) {
             this.points = points;
             this.rankings = rankings;
             this.totalAmount = totalAmount;
             this.averageAmount = averageAmount;
+            this.previousTotalAmount = previousTotalAmount;
+            this.topSpendDays = topSpendDays;
             this.range = range;
         }
     }
@@ -693,5 +726,38 @@ public class ExpenseRepository {
         );
         expense.setId(json.optLong("id", 0L));
         return expense;
+    }
+
+    /** 高消费日（PRD §5.4.4）：区间内支出口径按日聚合，取金额最高的前 5 天。 */
+    public List<DaySpend> buildTopSpendDays(long ledgerId, DateRange range) {
+        List<Expense> expenses = expenseDao.getExpensesByLedgerTypeAndDateRange(
+                ledgerId, TYPE_EXPENSE, range.start, range.end);
+        SimpleDateFormat dayKeyFormat = new SimpleDateFormat("MM-dd", Locale.US);
+        Map<String, Double> dailyTotals = new TreeMap<>();
+        for (Expense expense : expenses) {
+            if (expense.getDate() == null) {
+                continue;
+            }
+            String key = dayKeyFormat.format(expense.getDate());
+            dailyTotals.merge(key, expense.getAmount(), Double::sum);
+        }
+        List<DaySpend> days = new ArrayList<>();
+        for (Map.Entry<String, Double> entry : dailyTotals.entrySet()) {
+            days.add(new DaySpend(entry.getKey(), entry.getValue()));
+        }
+        days.sort((left, right) -> Double.compare(right.amount, left.amount));
+        return days.size() > TOP_SPEND_DAYS_LIMIT ? new ArrayList<>(days.subList(0, TOP_SPEND_DAYS_LIMIT)) : days;
+    }
+
+    private static final int TOP_SPEND_DAYS_LIMIT = 5;
+
+    public static class DaySpend {
+        public final String label;
+        public final double amount;
+
+        public DaySpend(String label, double amount) {
+            this.label = label;
+            this.amount = amount;
+        }
     }
 }

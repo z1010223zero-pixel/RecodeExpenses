@@ -40,6 +40,8 @@ public class ChartsScreenController {
     private final TextView tvAverageAmount;
     private final TextView tvRankingTitle;
     private final LineChart chart;
+    private TextView tvCompare;
+    private android.widget.LinearLayout layoutTopDays;
     private int currentType = ExpenseRepository.TYPE_EXPENSE;
     private int currentPeriod = ExpenseRepository.PERIOD_MONTH;
 
@@ -57,6 +59,8 @@ public class ChartsScreenController {
         tvAverageAmount = rootView.findViewById(R.id.tv_average_amount);
         tvRankingTitle = rootView.findViewById(R.id.tv_ranking_title);
         chart = rootView.findViewById(R.id.chart);
+        tvCompare = rootView.findViewById(R.id.tv_compare);
+        layoutTopDays = rootView.findViewById(R.id.layout_top_days);
         ListView lvRanking = rootView.findViewById(R.id.lv_ranking);
         adapter = new RankingAdapter(activity, rankingItems);
         lvRanking.setAdapter(adapter);
@@ -139,6 +143,8 @@ public class ChartsScreenController {
         tvTotalAmount.setText(String.format(Locale.getDefault(), "总%s: %.2f",
                 currentType == ExpenseRepository.TYPE_EXPENSE ? "支出" : "收入", data.totalAmount));
         tvAverageAmount.setText(String.format(Locale.getDefault(), "平均值: %.2f", data.averageAmount));
+        renderCompare(data);
+        renderTopSpendDays(data);
         tvRankingTitle.setText(currentType == ExpenseRepository.TYPE_EXPENSE ? "支出排行榜" : "收入排行榜");
 
         rankingItems.clear();
@@ -168,5 +174,48 @@ public class ChartsScreenController {
         chart.setData(new LineData(dataSet));
         chart.getXAxis().setValueFormatter(new IndexAxisValueFormatter(labels));
         chart.invalidate();
+    }
+
+    /** 环比（PRD §5.4.3）：本期总额 vs 上期同口径，涨红降绿；上期无数据则隐藏。 */
+    private void renderCompare(ExpenseRepository.ChartData data) {
+        if (data.previousTotalAmount <= 0) {
+            tvCompare.setVisibility(View.GONE);
+            return;
+        }
+        tvCompare.setVisibility(View.VISIBLE);
+        double change = data.totalAmount - data.previousTotalAmount;
+        double percent = change / data.previousTotalAmount * 100;
+        String direction = change >= 0 ? "↑" : "↓";
+        int color = ContextCompat.getColor(activity,
+                change >= 0 ? R.color.textExpense : R.color.textIncome);
+        tvCompare.setText(String.format(Locale.getDefault(),
+                "较上期 %s%.2f（%+.1f%%）", direction, Math.abs(change), percent));
+        tvCompare.setTextColor(color);
+    }
+
+    /** 高消费日（PRD §5.4.4）：Top5 支出日动态行。 */
+    private void renderTopSpendDays(ExpenseRepository.ChartData data) {
+        layoutTopDays.removeAllViews();
+        if (data.topSpendDays.isEmpty()) {
+            TextView empty = new TextView(activity);
+            empty.setText("暂无支出记录");
+            empty.setTextColor(ContextCompat.getColor(activity, R.color.textSecondary));
+            empty.setTextSize(13f);
+            empty.setPadding(0, dp4(), 0, dp4());
+            layoutTopDays.addView(empty);
+            return;
+        }
+        for (ExpenseRepository.DaySpend day : data.topSpendDays) {
+            TextView row = new TextView(activity);
+            row.setText(String.format(Locale.getDefault(), "%s    %.2f", day.label, day.amount));
+            row.setTextColor(ContextCompat.getColor(activity, R.color.textPrimary));
+            row.setTextSize(14f);
+            row.setPadding(0, dp4(), 0, dp4());
+            layoutTopDays.addView(row);
+        }
+    }
+
+    private int dp4() {
+        return Math.round(4 * activity.getResources().getDisplayMetrics().density);
     }
 }

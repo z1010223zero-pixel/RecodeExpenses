@@ -22,6 +22,7 @@
     <string name="week">周</string>
     <string name="year">年</string>
     <string name="expense_ranking">支出排行榜</string>
+    <string name="chart_top_spend_days">高消费日 Top 5</string>
     <string name="cancel">取消</string>
     <string name="back">返回</string>
     <string name="add_note_hint">备注：点击填写备注</string>

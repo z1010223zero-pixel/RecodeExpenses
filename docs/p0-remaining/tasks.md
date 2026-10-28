@@ -163,10 +163,10 @@
 ## P5 功能推进大纲（2026-10-28 起，V1.5 方向 + PRD §5.4 缺口，每步提交推送）
 
 ### P5-1 图表环比变化（PRD §5.4.3，当前缺失）
-- [ ] ExpenseRepository 取上期同口径数据；图表页展示「较上期 支出/收入 ±%」
+- [x] ExpenseRepository.createPreviousRangeForPeriod + ChartData.previousTotalAmount；图表页环比行（涨红降绿，上期无数据隐藏）
 
 ### P5-2 高消费日分布（PRD §5.4.4，当前缺失）
-- [ ] 月内每日支出 Top5 列表卡片（日期 + 金额 + 占比）
+- [x] 高消费日 Top5：buildTopSpendDays 按日聚合（固定支出口径），图表页动态行
 
 ### P5-3 自动分类推荐（PRD V1.5「自动分类学习」轻量落地）
 - [ ] CategoryLearningPolicy 纯逻辑：历史同备注最常用分类推荐 + JVM 单测
