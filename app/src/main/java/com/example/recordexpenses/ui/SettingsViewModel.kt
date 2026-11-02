@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import com.example.recordexpenses.CsvExpenseParser
+import com.example.recordexpenses.CsvRetryEngine
 import com.example.recordexpenses.DataTransferManager
 import com.example.recordexpenses.ExpenseRepository
 import java.util.function.Consumer
@@ -51,6 +52,19 @@ class SettingsViewModel(
         onError: Consumer<Throwable>
     ) {
         launchIo(onError, { dataTransferManager.retryFailedRows() }) { onResult.accept(it) }
+    }
+
+    /** 失败行快照（行号 + 原始行内容），供单行修正重试弹窗展示。 */
+    fun getFailedRows(): List<CsvRetryEngine.FailedRow> = dataTransferManager.failedRows
+
+    /** 单行修正重试：修正后仍失败时修正内容保留在失败列表里（引擎语义），成功后该行移除。 */
+    fun retryCorrectedRow(
+        lineNo: Int,
+        correctedLine: String,
+        onResult: Consumer<DataTransferManager.RetryResult>,
+        onError: Consumer<Throwable>
+    ) {
+        launchIo(onError, { dataTransferManager.retryCorrectedRow(lineNo, correctedLine) }) { onResult.accept(it) }
     }
 
     fun retryFromCorrectedFile(

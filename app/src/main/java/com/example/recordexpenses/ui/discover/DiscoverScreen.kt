@@ -37,6 +37,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.outlined.Close
@@ -1052,7 +1053,15 @@ private fun SearchResultsDialog(
     )
 }
 
-/** 内容 URI 图片（沿用原 bindImageUri 的 setImageURI 加载与占位回退逻辑）。 */
+/**
+ * 内容 URI 图片（沿用原 bindImageUri 的 setImageURI 加载与占位回退逻辑）。
+ *
+ * 解码失败时显示占位图 + 居中重试 chip，点 chip 按同一 uri 与尺寸重新解码
+ * （10-26 旧 View 版全屏页就有点击重试，10-28 Compose 迁移时丢了，这里补回）。
+ * 重试计数并入解码 tag：不换 tag 的话 update 会因 tag 相同直接 return，
+ * 点了也不会重新解码。chip 只占中间一小块，点图片其他区域仍走调用方
+ * 自己的 clickable（例如详情页点图进全屏）。
+ */
 @Composable
 internal fun UriImage(
         uri: String?,
@@ -1061,51 +1070,84 @@ internal fun UriImage(
         fallbackRes: Int = android.R.drawable.ic_menu_report_image
 ) {
     val scope = rememberCoroutineScope()
-    AndroidView(
-            modifier = modifier.background(MaterialTheme.colorScheme.surfaceVariant),
-            factory = { context ->
-                ImageView(context).apply {
-                    scaleType = if (crop) {
-                        ImageView.ScaleType.CENTER_CROP
-                    } else {
-                        ImageView.ScaleType.CENTER_INSIDE
+    var loadFailed by remember(uri) { mutableStateOf(false) }
+    var retryNonce by remember(uri) { mutableStateOf(0) }
+    Box(modifier = modifier) {
+        AndroidView(
+                modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceVariant),
+                factory = { context ->
+                    ImageView(context).apply {
+                        scaleType = if (crop) {
+                            ImageView.ScaleType.CENTER_CROP
+                        } else {
+                            ImageView.ScaleType.CENTER_INSIDE
+                        }
                     }
-                }
-            },
-            update = { imageView ->
-                // tag 同时记录 uri 与目标尺寸：首次 update 发生在布局前（宽高为 0，
-                // 走 512px 兜底），布局给出真实尺寸后需要按新尺寸重解码，
-                // 否则大图会一直停留在 512px 的模糊版本
-                val targetWidth = maxOf(imageView.width, 512)
-                val targetHeight = maxOf(imageView.height, 512)
-                val key = (uri ?: "") + "@" + targetWidth + "x" + targetHeight
-                if (imageView.tag == key) {
-                    // 重组但 uri/尺寸都未变时跳过，避免反复解码
-                    return@AndroidView
-                }
-                imageView.tag = key
-                if (uri.isNullOrEmpty()) {
-                    imageView.setImageResource(fallbackRes)
-                    return@AndroidView
-                }
-                // IO 线程按视图尺寸降采样解码：原实现 setImageURI 在主线程
-                // 全尺寸同步解码且每次重组重复执行，照片流滚动必卡顿且易 OOM
-                val context = imageView.context
-                scope.launch(Dispatchers.IO) {
-                    val bitmap = decodeDownsampledBitmap(context, Uri.parse(uri), targetWidth, targetHeight)
-                    withContext(Dispatchers.Main) {
-                        // 期间视图可能已被复用指向新 uri/尺寸，过期结果直接丢弃
-                        if (imageView.tag == key) {
-                            if (bitmap != null) {
-                                imageView.setImageBitmap(bitmap)
-                            } else {
-                                imageView.setImageResource(fallbackRes)
+                },
+                update = { imageView ->
+                    // tag 同时记录 uri、目标尺寸与重试计数：首次 update 发生在布局前（宽高为 0，
+                    // 走 512px 兜底），布局给出真实尺寸后需要按新尺寸重解码，
+                    // 否则大图会一直停留在 512px 的模糊版本
+                    val targetWidth = maxOf(imageView.width, 512)
+                    val targetHeight = maxOf(imageView.height, 512)
+                    val key = (uri ?: "") + "@" + targetWidth + "x" + targetHeight + "#" + retryNonce
+                    if (imageView.tag == key) {
+                        // 重组但 uri/尺寸/重试计数都未变时跳过，避免反复解码
+                        return@AndroidView
+                    }
+                    imageView.tag = key
+                    if (uri.isNullOrEmpty()) {
+                        imageView.setImageResource(fallbackRes)
+                        return@AndroidView
+                    }
+                    // IO 线程按视图尺寸降采样解码：原实现 setImageURI 在主线程
+                    // 全尺寸同步解码且每次重组重复执行，照片流滚动必卡顿且易 OOM
+                    val context = imageView.context
+                    scope.launch(Dispatchers.IO) {
+                        val bitmap = decodeDownsampledBitmap(context, Uri.parse(uri), targetWidth, targetHeight)
+                        withContext(Dispatchers.Main) {
+                            // 期间视图可能已被复用指向新 uri/尺寸，过期结果直接丢弃
+                            if (imageView.tag == key) {
+                                if (bitmap != null) {
+                                    imageView.setImageBitmap(bitmap)
+                                    loadFailed = false
+                                } else {
+                                    imageView.setImageResource(fallbackRes)
+                                    loadFailed = true
+                                }
                             }
                         }
                     }
                 }
+        )
+        if (loadFailed) {
+            Box(
+                    modifier = Modifier.align(Alignment.Center)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color.Black.copy(alpha = 0.6f))
+                            .clickable {
+                                loadFailed = false
+                                retryNonce++
+                            }
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                            Icons.Filled.Refresh,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                            stringResource(R.string.journal_image_load_failed),
+                            color = Color.White,
+                            fontSize = 12.sp
+                    )
+                }
             }
-    )
+        }
+    }
 }
 
 private fun decodeDownsampledBitmap(context: android.content.Context, uri: Uri,

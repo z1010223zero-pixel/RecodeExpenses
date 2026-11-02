@@ -78,7 +78,7 @@ fun PageHeader(
     }
 }
 
-/** 通用消息弹窗状态：标题/正文 + 最多三个按钮（正/负/中性），替代 AlertDialog.Builder。 */
+/** 通用消息弹窗状态：标题/正文 + 最多四个按钮（正/负/中性/附加），替代 AlertDialog.Builder。 */
 class MessageDialogState(
         val title: String,
         val message: String,
@@ -87,10 +87,12 @@ class MessageDialogState(
         val negative: String? = null,
         val onNegative: (() -> Unit)? = null,
         val neutral: String? = null,
-        val onNeutral: (() -> Unit)? = null
+        val onNeutral: (() -> Unit)? = null,
+        val extra: String? = null,
+        val onExtra: (() -> Unit)? = null
 )
 
-/** MessageDialogState 的 Compose 渲染（支持正/负/中性三按钮）。 */
+/** MessageDialogState 的 Compose 渲染（支持正/负/中性/附加四按钮）。 */
 @Composable
 fun MessageAlertDialog(state: MessageDialogState, onDismiss: () -> Unit) {
     androidx.compose.material3.AlertDialog(
@@ -106,6 +108,12 @@ fun MessageAlertDialog(state: MessageDialogState, onDismiss: () -> Unit) {
                                 onDismiss()
                                 state.onNeutral?.invoke()
                             }) { Text(state.neutral) }
+                        }
+                        if (state.extra != null) {
+                            androidx.compose.material3.TextButton(onClick = {
+                                onDismiss()
+                                state.onExtra?.invoke()
+                            }) { Text(state.extra) }
                         }
                         Spacer(Modifier.weight(1f))
                         if (state.negative != null) {
