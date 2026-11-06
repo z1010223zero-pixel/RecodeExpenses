@@ -24,4 +24,7 @@ public interface JournalImageDao {
 
     @Query("SELECT COALESCE(MAX(sortOrder), -1) FROM journal_images WHERE journalId = :journalId")
     int getMaxSortOrder(long journalId);
+
+    @Query("DELETE FROM journal_images WHERE journalId = :journalId")
+    void deleteByJournalId(long journalId);
 }

@@ -5,7 +5,6 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.widget.ImageView
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -40,6 +39,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Image
@@ -76,6 +76,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.example.recordexpenses.DiscoverFragment
 import com.example.recordexpenses.R
 import com.example.recordexpenses.model.Journal
 import com.example.recordexpenses.model.JournalImage
@@ -84,6 +85,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Locale
 
 /** 发现页 tab 类型。 */
@@ -95,8 +97,14 @@ sealed interface DiscoverItem {
     data class Entry(val journal: Journal) : DiscoverItem
 }
 
-/** 日条缩略图。 */
-data class DayStripItem(val day: Int, val label: String, val thumbUri: String?)
+/** 日条缩略图与日历格标记（含心情 Emoji 与含图标记）。 */
+data class DayStripItem(
+        val day: Int,
+        val label: String,
+        val thumbUri: String?,
+        val moodEmoji: String = "●",
+        val hasImages: Boolean = false
+)
 
 /** 手帐详情弹窗状态。 */
 data class JournalDetailUi(
@@ -135,13 +143,11 @@ internal fun formatWeekday(dateText: String?, mondayFirst: Boolean): String {
     }
 }
 
-/**
- * 发现页（现代轻手帐流升级版）：
- * 紧凑顶栏 + 分段胶囊 Tab + 月份/日条缩略图 + 纯白卡片手帐流/圆润灵感气泡 + 悬浮胶囊发送栏。
- */
 @Composable
 fun DiscoverScreen(
         currentTab: DiscoverTab,
+        year: Int = Calendar.getInstance().get(Calendar.YEAR),
+        monthZero: Int = Calendar.getInstance().get(Calendar.MONTH),
         monthTitle: String,
         headerSubtitle: String,
         mondayFirst: Boolean,
@@ -150,6 +156,7 @@ fun DiscoverScreen(
         dayStripItems: List<DayStripItem>,
         selectedDayFilter: Int?,
         selectedImageUris: List<String>,
+        selectedMood: String = "😊 开心",
         inputText: String,
         sending: Boolean,
         scrollTick: Int,
@@ -162,12 +169,15 @@ fun DiscoverScreen(
         onNextMonth: () -> Unit,
         onToggleWeekStart: () -> Unit,
         onDaySelected: (Int) -> Unit,
+        onCycleMood: () -> Unit = {},
         onPickImages: () -> Unit,
         onInputChange: (String) -> Unit,
         onSend: () -> Unit,
         onRemoveSelectedImage: (Int) -> Unit,
         onOpenDetail: (Journal) -> Unit,
         onDismissDetail: () -> Unit,
+        onUpdateJournal: (Long, String, String) -> Unit = { _, _, _ -> },
+        onDeleteJournal: (Long) -> Unit = {},
         onOpenFullscreen: (List<String>, Int) -> Unit,
         onOpenSearch: () -> Unit,
         onDismissSearch: () -> Unit,
@@ -178,6 +188,10 @@ fun DiscoverScreen(
         onOpenSettings: () -> Unit
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
+    var calendarExpanded by remember { mutableStateOf(false) }
+    var calendarWeekMode by remember { mutableStateOf(false) }
+    var editingJournal by remember { mutableStateOf<Journal?>(null) }
+
     Box(
             modifier = Modifier
                     .fillMaxSize()
@@ -194,11 +208,25 @@ fun DiscoverScreen(
                 MonthBar(
                         monthTitle = monthTitle,
                         mondayFirst = mondayFirst,
+                        calendarExpanded = calendarExpanded,
+                        calendarWeekMode = calendarWeekMode,
                         onPrevMonth = onPrevMonth,
                         onNextMonth = onNextMonth,
-                        onToggleWeekStart = onToggleWeekStart
+                        onToggleWeekStart = onToggleWeekStart,
+                        onToggleCalendarExpanded = { calendarExpanded = !calendarExpanded },
+                        onToggleCalendarWeekMode = { calendarWeekMode = !calendarWeekMode }
                 )
-                if (dayStripItems.isNotEmpty()) {
+                if (calendarExpanded) {
+                    CalendarGridCard(
+                            year = year,
+                            monthZero = monthZero,
+                            mondayFirst = mondayFirst,
+                            weekMode = calendarWeekMode,
+                            dayStripItems = dayStripItems,
+                            selectedDayFilter = selectedDayFilter,
+                            onDaySelected = onDaySelected
+                    )
+                } else if (dayStripItems.isNotEmpty()) {
                     DayStrip(
                             dayStripItems = dayStripItems,
                             selectedDayFilter = selectedDayFilter,
@@ -244,8 +272,10 @@ fun DiscoverScreen(
             }
             ComposerBar(
                     currentTab = currentTab,
+                    selectedMood = selectedMood,
                     inputText = inputText,
                     sending = sending,
+                    onCycleMood = onCycleMood,
                     onInputChange = onInputChange,
                     onPickImages = onPickImages,
                     onSend = {
@@ -262,7 +292,28 @@ fun DiscoverScreen(
         JournalDetailDialog(
                 detail = detail,
                 onDismiss = onDismissDetail,
+                onEdit = {
+                    val target = detail.journal
+                    onDismissDetail()
+                    editingJournal = target
+                },
+                onDelete = {
+                    val targetId = detail.journal.id
+                    onDeleteJournal(targetId)
+                },
                 onOpenFullscreen = onOpenFullscreen
+        )
+    }
+
+    editingJournal?.let { target ->
+        JournalEditDialog(
+                journal = target,
+                onDismiss = { editingJournal = null },
+                onConfirm = { newMood, newContent ->
+                    val id = target.id
+                    editingJournal = null
+                    onUpdateJournal(id, newMood, newContent)
+                }
         )
     }
 
@@ -417,9 +468,13 @@ private fun DiscoverTabLabel(
 private fun MonthBar(
         monthTitle: String,
         mondayFirst: Boolean,
+        calendarExpanded: Boolean,
+        calendarWeekMode: Boolean,
         onPrevMonth: () -> Unit,
         onNextMonth: () -> Unit,
-        onToggleWeekStart: () -> Unit
+        onToggleWeekStart: () -> Unit,
+        onToggleCalendarExpanded: () -> Unit,
+        onToggleCalendarWeekMode: () -> Unit
 ) {
     Row(
             modifier = Modifier
@@ -441,6 +496,67 @@ private fun MonthBar(
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Bold
         )
+        if (calendarExpanded) {
+            Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable(onClick = onToggleCalendarWeekMode)
+            ) {
+                Text(
+                        stringResource(
+                            if (calendarWeekMode) R.string.calendar_mode_week
+                            else R.string.calendar_mode_month
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                )
+            }
+            Spacer(Modifier.width(6.dp))
+        }
+        Surface(
+                shape = CircleShape,
+                color = if (calendarExpanded) {
+                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                } else {
+                    MaterialTheme.colorScheme.surface
+                },
+                border = BorderStroke(
+                    1.dp,
+                    if (calendarExpanded) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.outlineVariant
+                ),
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable(onClick = onToggleCalendarExpanded)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+            ) {
+                Icon(
+                    Icons.Outlined.CalendarMonth,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(13.dp)
+                )
+                Spacer(Modifier.width(3.dp))
+                Text(
+                        stringResource(
+                            if (calendarExpanded) R.string.calendar_collapse
+                            else R.string.calendar_expand
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+        Spacer(Modifier.width(6.dp))
         Surface(
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.surface,
@@ -454,16 +570,171 @@ private fun MonthBar(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
             )
         }
-        Spacer(Modifier.width(4.dp))
+        Spacer(Modifier.width(2.dp))
         IconButton(onClick = onNextMonth) {
             Icon(
                     Icons.AutoMirrored.Filled.KeyboardArrowRight,
                     contentDescription = stringResource(R.string.discover_next_month),
                     tint = MaterialTheme.colorScheme.onSurface
             )
+        }
+    }
+}
+
+/**
+ * 可展开月历 / 周历网格卡片（PRD §5.5.5）：
+ * 展示整月或当前选中周 7 列日历网格，标注每日手帐心情 Emoji 与图片图标（📷），点击任意有记录日期可快速筛选。
+ */
+@Composable
+private fun CalendarGridCard(
+        year: Int,
+        monthZero: Int,
+        mondayFirst: Boolean,
+        weekMode: Boolean,
+        dayStripItems: List<DayStripItem>,
+        selectedDayFilter: Int?,
+        onDaySelected: (Int) -> Unit
+) {
+    val markerMap = remember(dayStripItems) { dayStripItems.associateBy { it.day } }
+    val weekHeaders = if (mondayFirst) {
+        listOf("一", "二", "三", "四", "五", "六", "日")
+    } else {
+        listOf("日", "一", "二", "三", "四", "五", "六")
+    }
+
+    val (leadingBlanks, daysInMonth) = remember(year, monthZero, mondayFirst) {
+        val cal = Calendar.getInstance().apply {
+            set(year, monthZero, 1, 0, 0, 0)
+        }
+        val firstDow = cal.get(Calendar.DAY_OF_WEEK) // 1=Sun .. 7=Sat
+        val blanks = if (mondayFirst) {
+            (firstDow + 5) % 7
+        } else {
+            firstDow - 1
+        }
+        blanks to cal.getActualMaximum(Calendar.DAY_OF_MONTH)
+    }
+
+    val allWeeks = remember(leadingBlanks, daysInMonth) {
+        val cells = ArrayList<Int?>(leadingBlanks + daysInMonth + 7)
+        repeat(leadingBlanks) { cells.add(null) }
+        for (d in 1..daysInMonth) {
+            cells.add(d)
+        }
+        while (cells.size % 7 != 0) {
+            cells.add(null)
+        }
+        cells.chunked(7)
+    }
+
+    val displayedWeeks = remember(allWeeks, weekMode, selectedDayFilter, dayStripItems) {
+        if (!weekMode || allWeeks.isEmpty()) {
+            allWeeks
+        } else {
+            val focusDay = selectedDayFilter
+                    ?: dayStripItems.lastOrNull()?.day
+                    ?: 1
+            val weekRow = allWeeks.firstOrNull { row -> row.contains(focusDay) }
+                    ?: allWeeks.first()
+            listOf(weekRow)
+        }
+    }
+
+    Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+            shadowElevation = 1.dp,
+            modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)) {
+            Row(modifier = Modifier.fillMaxWidth()) {
+                weekHeaders.forEach { label ->
+                    Text(
+                            label,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            displayedWeeks.forEach { week ->
+                Row(
+                        modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    week.forEach { day ->
+                        if (day == null) {
+                            Spacer(
+                                    modifier = Modifier
+                                            .weight(1f)
+                                            .height(42.dp)
+                            )
+                        } else {
+                            val marker = markerMap[day]
+                            val isSelected = selectedDayFilter == day
+                            val hasEntry = marker != null
+                            Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = when {
+                                        isSelected -> MaterialTheme.colorScheme.primaryContainer
+                                        hasEntry -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                                        else -> Color.Transparent
+                                    },
+                                    border = if (isSelected) {
+                                        BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                                    } else {
+                                        null
+                                    },
+                                    modifier = Modifier
+                                            .weight(1f)
+                                            .height(42.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable(enabled = hasEntry || isSelected) {
+                                                onDaySelected(day)
+                                            }
+                            ) {
+                                Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center
+                                ) {
+                                    Text(
+                                            day.toString(),
+                                            color = if (hasEntry || isSelected) {
+                                                MaterialTheme.colorScheme.onSurface
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                                            },
+                                            fontSize = 12.sp,
+                                            fontWeight = if (hasEntry || isSelected) {
+                                                FontWeight.Bold
+                                            } else {
+                                                FontWeight.Normal
+                                            }
+                                    )
+                                    if (marker != null) {
+                                        Text(
+                                                marker.moodEmoji + if (marker.hasImages) "📷" else "",
+                                                fontSize = 9.sp,
+                                                maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -582,7 +853,11 @@ private fun ChatFlowList(
                 is DiscoverItem.Entry -> {
                     val journal = item.journal
                     if (Journal.KIND_INSPIRATION == journal.kind) {
-                        InspirationMessage(journal, imagesById[journal.id])
+                        InspirationMessage(
+                                journal = journal,
+                                images = imagesById[journal.id],
+                                onClick = { onOpenDetail(journal) }
+                        )
                     } else {
                         DiaryCard(
                                 journal = journal,
@@ -757,20 +1032,28 @@ private fun diaryMetaText(images: List<JournalImage>?, updatedAt: String?): Stri
 }
 
 @Composable
-private fun InspirationMessage(journal: Journal, images: List<JournalImage>?) {
+private fun InspirationMessage(
+        journal: Journal,
+        images: List<JournalImage>?,
+        onClick: () -> Unit
+) {
     Column(
             modifier = Modifier
                     .fillMaxWidth()
                     .padding(vertical = 4.dp)
     ) {
+        val shape = RoundedCornerShape(
+                topStart = 18.dp,
+                topEnd = 18.dp,
+                bottomStart = 18.dp,
+                bottomEnd = 4.dp
+        )
         Surface(
-                modifier = Modifier.align(Alignment.End),
-                shape = RoundedCornerShape(
-                    topStart = 18.dp,
-                    topEnd = 18.dp,
-                    bottomStart = 18.dp,
-                    bottomEnd = 4.dp
-                ),
+                modifier = Modifier
+                        .align(Alignment.End)
+                        .clip(shape)
+                        .clickable(onClick = onClick),
+                shape = shape,
                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
                 shadowElevation = 0.5.dp
         ) {
@@ -877,8 +1160,10 @@ private fun SelectedImageThumb(uri: String, onRemove: () -> Unit) {
 @Composable
 private fun ComposerBar(
         currentTab: DiscoverTab,
+        selectedMood: String,
         inputText: String,
         sending: Boolean,
+        onCycleMood: () -> Unit,
         onInputChange: (String) -> Unit,
         onPickImages: () -> Unit,
         onSend: () -> Unit
@@ -903,14 +1188,37 @@ private fun ComposerBar(
                         .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onPickImages) {
+            IconButton(
+                onClick = onPickImages,
+                modifier = Modifier.size(38.dp)
+            ) {
                 Icon(
                         Icons.Outlined.Image,
                         contentDescription = stringResource(R.string.journal_pick_image),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
                 )
             }
-            Spacer(Modifier.width(4.dp))
+            if (currentTab != DiscoverTab.INSPIRE) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(onClick = onCycleMood)
+                ) {
+                    Text(
+                        selectedMood,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                    )
+                }
+                Spacer(Modifier.width(6.dp))
+            } else {
+                Spacer(Modifier.width(4.dp))
+            }
             Box(modifier = Modifier.weight(1f)) {
                 if (inputText.isEmpty()) {
                     Text(
@@ -964,6 +1272,8 @@ private fun ComposerBar(
 private fun JournalDetailDialog(
         detail: JournalDetailUi,
         onDismiss: () -> Unit,
+        onEdit: () -> Unit,
+        onDelete: () -> Unit,
         onOpenFullscreen: (List<String>, Int) -> Unit
 ) {
     AlertDialog(
@@ -1038,8 +1348,115 @@ private fun JournalDetailDialog(
                     }
                 }
             },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = onDelete) {
+                        Text(
+                                stringResource(R.string.delete),
+                                color = MaterialTheme.colorScheme.error,
+                                fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    TextButton(onClick = onEdit) {
+                        Text("编辑", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            },
             confirmButton = {
                 TextButton(onClick = onDismiss) {
+                    Text(stringResource(R.string.confirm), fontWeight = FontWeight.Bold)
+                }
+            }
+    )
+}
+
+@Composable
+private fun JournalEditDialog(
+        journal: Journal,
+        onDismiss: () -> Unit,
+        onConfirm: (String, String) -> Unit
+) {
+    val isDiary = journal.kind != Journal.KIND_INSPIRATION
+    var mood by remember(journal) {
+        mutableStateOf(
+                safeText(journal.mood).ifEmpty { DiscoverFragment.MOOD_OPTIONS.first() }
+        )
+    }
+    var content by remember(journal) { mutableStateOf(safeText(journal.content)) }
+
+    AlertDialog(
+            onDismissRequest = onDismiss,
+            shape = RoundedCornerShape(24.dp),
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = {
+                Text(
+                        if (isDiary) "编辑手帐 · ${safeText(journal.journalDate)}"
+                        else "编辑灵感 · ${safeText(journal.journalDate)}",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 17.sp
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (isDiary) {
+                        Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.fillMaxWidth()
+                        ) {
+                            DiscoverFragment.MOOD_OPTIONS.forEach { option ->
+                                val selected = mood == option
+                                Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.primaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                                        },
+                                        border = if (selected) {
+                                            BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+                                        } else {
+                                            null
+                                        },
+                                        modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .clickable { mood = option }
+                                ) {
+                                    Text(
+                                            option.replace(" ", "\n"),
+                                            fontSize = 10.sp,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            textAlign = TextAlign.Center,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.padding(vertical = 6.dp, horizontal = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    OutlinedTextField(
+                            value = content,
+                            onValueChange = { content = it },
+                            placeholder = { Text(stringResource(R.string.journal_content_empty)) },
+                            minLines = 4,
+                            maxLines = 8,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismiss) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+            confirmButton = {
+                TextButton(
+                        enabled = content.isNotBlank(),
+                        onClick = {
+                            onConfirm(if (isDiary) mood else "", content.trim())
+                        }
+                ) {
                     Text(stringResource(R.string.confirm), fontWeight = FontWeight.Bold)
                 }
             }

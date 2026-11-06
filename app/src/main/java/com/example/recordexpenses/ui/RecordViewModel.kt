@@ -6,13 +6,12 @@ import androidx.lifecycle.viewModelScope
 import com.example.recordexpenses.ExpenseRepository
 import com.example.recordexpenses.domain.AnomalyPolicy
 import com.example.recordexpenses.domain.CategoryLearningPolicy
+import com.example.recordexpenses.domain.MoneyMath
 import com.example.recordexpenses.domain.RecordTransactionUseCase
 import com.example.recordexpenses.domain.SaveResult
 import com.example.recordexpenses.domain.TransactionDraft
 import com.example.recordexpenses.model.Category
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import com.example.recordexpenses.model.Expense
 import java.util.Calendar
 import java.util.Date
 import java.util.function.Consumer
@@ -37,8 +36,7 @@ class RecordViewModel(
         launchIo(onError, {
             val categories = repository.getCategoriesByType(type)
             val recent = repository.recentUsedCategories(
-                repository.resolveActiveLedgerId(), type, RECENT_CATEGORY_LIMIT)
-            // 稳定排序：最近用过的前置，其余保持原相对顺序（PRD §5.1.2.2）
+                repository.resolveWriteLedgerId(), type, RECENT_CATEGORY_LIMIT)
             if (recent.isEmpty()) categories else {
                 val recentOrder = recent.withIndex().associate { (index, name) -> name to index }
                 categories.sortedBy { recentOrder[it.getName()] ?: Int.MAX_VALUE }
@@ -51,7 +49,7 @@ class RecordViewModel(
         launchIo(Consumer { error ->
             Log.e("RecordViewModel", "recommendCategory failed", error)
         }, {
-            val ledgerId = repository.resolveActiveLedgerId()
+            val ledgerId = repository.resolveWriteLedgerId()
             val history = repository.recentNoteCategoryPairs(ledgerId, type, HISTORY_LIMIT)
                 .map { CategoryLearningPolicy.HistoryEntry(it.note, it.category) }
             CategoryLearningPolicy.recommendCategory(note, history)
@@ -72,6 +70,11 @@ class RecordViewModel(
         }
     }
 
+    /** 即时撤销已保存的账单（PRD §5.1.3.2）：移入 7 天回收站。 */
+    fun undoSave(expense: Expense, onDone: Runnable, onError: Consumer<Throwable>) {
+        launchIo(onError, { repository.deleteExpense(expense) }) { onDone.run() }
+    }
+
     /** 大模型自动记账（P6-2，DraftSource.AI_TEXT）：文本经 chat/completions 解析为草稿。 */
     fun aiDraft(
         endpoint: String,
@@ -83,7 +86,6 @@ class RecordViewModel(
         onError: Consumer<Throwable>
     ) {
         launchIo(onError, {
-            // 汇总支出与收入全量分类传给大模型，避免在支出 tab 粘贴收入账单时因候选分类缺失而无法匹配
             val expenseNames = repository.getCategoriesByType(ExpenseRepository.TYPE_EXPENSE).map { it.getName() }
             val incomeNames = repository.getCategoriesByType(ExpenseRepository.TYPE_INCOME).map { it.getName() }
             val categoryNames = (expenseNames + incomeNames).distinct()
@@ -96,7 +98,6 @@ class RecordViewModel(
                 ?: throw IllegalStateException("AI 返回内容无法解析")
             val rawDraft = com.example.recordexpenses.domain.AiEntryPolicy.extractDraftFromContent(content, categoryNames)
                 ?: return@launchIo null
-            // 按解析出的实际收支方向二次校验分类，确保落入对应类型的分类集合
             val targetCategories = if (rawDraft.type == ExpenseRepository.TYPE_INCOME) incomeNames else expenseNames
             com.example.recordexpenses.domain.AiEntryPolicy.normalizeDraft(
                 if (rawDraft.type == ExpenseRepository.TYPE_INCOME) "income" else "expense",
@@ -108,19 +109,15 @@ class RecordViewModel(
         }) { onResult.accept(it) }
     }
 
-    /** 转账可选的转入账本：当前活动账本之外的全部账本。 */
+    /** 转账可选的转入账本：当前写入账本之外的全部账本。 */
     fun loadTransferTargets(onLoaded: Consumer<List<com.example.recordexpenses.model.Ledger>>,
                             onError: Consumer<Throwable>) {
         launchIo(onError, {
-            val current = repository.resolveActiveLedgerId()
+            val current = repository.resolveWriteLedgerId()
             repository.getAllLedgers().filter { it.getId() != current }
         }) { onLoaded.accept(it) }
     }
 
-    /**
-     * 转账（PRD §2.1/§5.1.4）：type=2 单笔落库，从当前账本转入目标账本，
-     * 不计入任何收入/支出统计（现有汇总查询按 type 过滤天然排除）。
-     */
     fun saveTransfer(
         toLedgerId: Long,
         amount: Double,
@@ -128,17 +125,30 @@ class RecordViewModel(
         onResult: Consumer<SaveResult>,
         onError: Consumer<Throwable>
     ) {
+        saveTransfer(toLedgerId, amount, Date(), note, "", onResult, onError)
+    }
+
+    fun saveTransfer(
+        toLedgerId: Long,
+        amount: Double,
+        occurredAt: Date,
+        note: String,
+        accountName: String = "",
+        onResult: Consumer<SaveResult>,
+        onError: Consumer<Throwable>
+    ) {
         launchIo(onError, {
-            val fromLedgerId = repository.resolveActiveLedgerId()
+            val fromLedgerId = repository.resolveWriteLedgerId()
+            val exactAmount = MoneyMath.roundToCents(amount)
             when {
-                amount <= 0 -> SaveResult.Invalid("请补充：金额")
+                exactAmount <= 0 -> SaveResult.Invalid("请补充：金额")
                 toLedgerId == fromLedgerId -> SaveResult.Invalid("转入账本不能与当前账本相同")
                 else -> {
                     val now = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US)
                         .format(java.util.Date())
                     val expense = com.example.recordexpenses.model.Expense(
-                        fromLedgerId, "转账", amount, TYPE_TRANSFER, Date(), note,
-                        "", "manual", "confirmed", now, now
+                        fromLedgerId, "转账", exactAmount, TYPE_TRANSFER, occurredAt, note,
+                        accountName.trim(), "manual", "confirmed", now, now
                     )
                     expense.setToLedgerId(toLedgerId)
                     repository.insertExpense(expense)
@@ -157,9 +167,25 @@ class RecordViewModel(
         onResult: Consumer<SaveResult>,
         onError: Consumer<Throwable>
     ) {
+        save(type, amount, categoryName, Date(), note, tags, "", onResult, onError)
+    }
+
+    fun save(
+        type: Int,
+        amount: Double,
+        categoryName: String,
+        occurredAt: Date,
+        note: String,
+        tags: String,
+        accountName: String = "",
+        onResult: Consumer<SaveResult>,
+        onError: Consumer<Throwable>
+    ) {
         launchIo(onError, {
-            val ledgerId = repository.resolveActiveLedgerId()
-            val draft = TransactionDraft.manual(type, amount, categoryName, Date(), note, tags)
+            val ledgerId = repository.resolveWriteLedgerId()
+            val draft = TransactionDraft.manual(
+                type, amount, categoryName, occurredAt, note, tags, accountName
+            )
             recordTransaction.execute(draft, ledgerId)
         }) { onResult.accept(it) }
     }
@@ -172,7 +198,7 @@ class RecordViewModel(
         launchIo(Consumer { error ->
             Log.e("RecordViewModel", "checkAnomaly failed", error)
         }, {
-            val ledgerId = repository.resolveActiveLedgerId()
+            val ledgerId = repository.resolveWriteLedgerId()
             val dayStart = (Calendar.getInstance().apply {
                 set(Calendar.HOUR_OF_DAY, 0)
                 set(Calendar.MINUTE, 0)
@@ -191,7 +217,6 @@ class RecordViewModel(
                 ledgerId, ExpenseRepository.TYPE_EXPENSE, categoryName,
                 windowStart.time, dayEnd.time
             )
-            // 与策略判定共用同一日均口径，避免两处实现漂移
             val priorAvg = AnomalyPolicy.priorDailyAvg(windowTotal, todayTotal)
             val anomaly = AnomalyPolicy.isAnomaly(todayTotal, windowTotal, AnomalyPolicy.DEFAULT_THRESHOLD)
             AnomalyOutcome(anomaly, todayTotal, priorAvg)

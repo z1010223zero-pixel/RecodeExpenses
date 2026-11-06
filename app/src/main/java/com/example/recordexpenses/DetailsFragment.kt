@@ -11,12 +11,14 @@ import android.view.ViewGroup
 import android.widget.Toast
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.ViewModelProvider
 import com.example.recordexpenses.model.Expense
+import com.example.recordexpenses.model.Ledger
 import com.example.recordexpenses.ui.DetailsViewModel
 import com.example.recordexpenses.ui.details.DetailsScreen
 import com.example.recordexpenses.ui.details.ExpenseDetailUi
@@ -24,12 +26,13 @@ import com.example.recordexpenses.ui.details.ExpenseEditorState
 import com.example.recordexpenses.ui.details.groupDetailsRows
 import com.example.recordexpenses.ui.record.formatAmountTextForDisplay
 import com.example.recordexpenses.ui.theme.RecordExpensesTheme
+import com.example.recordexpenses.widget.QuickRecordWidgetProvider
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
-/** 明细 tab（Compose 迁移版）：Fragment 壳保留，原 DetailsScreenController 逻辑并入此处。 */
+/** 明细 tab（Compose 迁移版）：支持月度预算进度监控、一键切换账本/全账本汇总、实时搜索过滤、标签与支付账户编辑。 */
 class DetailsFragment : Fragment() {
 
     private var viewModel: DetailsViewModel? = null
@@ -41,15 +44,24 @@ class DetailsFragment : Fragment() {
 
     private var income by mutableStateOf(0.0)
     private var expense by mutableStateOf(0.0)
+    private var monthlyBudget by mutableStateOf(0.0)
     private var expenses by mutableStateOf<List<Expense>>(emptyList())
     private var amountsHidden by mutableStateOf(false)
+    private var activeLedgerId by mutableLongStateOf(1L)
+    private var activeLedgerName by mutableStateOf("个人账本")
+    private var ledgers by mutableStateOf<List<Ledger>>(emptyList())
 
-    // 弹窗状态
+    // 搜索与弹窗状态
+    private var searchVisible by mutableStateOf(false)
+    private var searchKeyword by mutableStateOf("")
+    private var ledgerPickerVisible by mutableStateOf(false)
+    private var budgetDialogVisible by mutableStateOf(false)
     private var editorState by mutableStateOf<ExpenseEditorState?>(null)
     private var detailState by mutableStateOf<ExpenseDetailUi?>(null)
     private var actionsExpense by mutableStateOf<Expense?>(null)
     private var deleteTarget by mutableStateOf<Expense?>(null)
     private var editorNoteVisible by mutableStateOf(false)
+    private var editorTagsVisible by mutableStateOf(false)
 
     override fun onCreateView(
             inflater: LayoutInflater,
@@ -66,6 +78,8 @@ class DetailsFragment : Fragment() {
         if (savedInstanceState != null) {
             selectedYear = savedInstanceState.getInt(KEY_SELECTED_YEAR, calendar.get(Calendar.YEAR))
             selectedMonth = savedInstanceState.getInt(KEY_SELECTED_MONTH, calendar.get(Calendar.MONTH))
+            searchVisible = savedInstanceState.getBoolean(KEY_SEARCH_VISIBLE, false)
+            searchKeyword = savedInstanceState.getString(KEY_SEARCH_KEYWORD, "") ?: ""
         } else {
             selectedYear = calendar.get(Calendar.YEAR)
             selectedMonth = calendar.get(Calendar.MONTH)
@@ -74,24 +88,54 @@ class DetailsFragment : Fragment() {
         return ComposeView(requireContext()).apply {
             setContent {
                 RecordExpensesTheme {
-                    // 分组计算 O(n)+日期格式化，只在账单列表变化时重算，
-                    // 避免任何弹窗开关/金额可见性切换都触发整表重建
-                    val groupedRows = androidx.compose.runtime.remember(expenses) {
-                        groupDetailsRows(expenses)
+                    val filteredExpenses = androidx.compose.runtime.remember(expenses, searchKeyword) {
+                        val kw = searchKeyword.trim().lowercase(Locale.getDefault())
+                        if (kw.isEmpty()) {
+                            expenses
+                        } else {
+                            expenses.filter { item ->
+                                item.category?.lowercase(Locale.getDefault())?.contains(kw) == true ||
+                                    item.note?.lowercase(Locale.getDefault())?.contains(kw) == true ||
+                                    item.tags?.lowercase(Locale.getDefault())?.contains(kw) == true ||
+                                    item.accountName?.lowercase(Locale.getDefault())?.contains(kw) == true
+                            }
+                        }
+                    }
+                    val groupedRows = androidx.compose.runtime.remember(filteredExpenses) {
+                        groupDetailsRows(filteredExpenses)
                     }
                     DetailsScreen(
                             year = selectedYear,
                             month = selectedMonth,
                             income = income,
                             expense = expense,
+                            monthlyBudget = monthlyBudget,
                             amountsHidden = amountsHidden,
+                            activeLedgerId = activeLedgerId,
+                            activeLedgerName = activeLedgerName,
+                            ledgers = ledgers,
+                            ledgerPickerVisible = ledgerPickerVisible,
+                            budgetDialogVisible = budgetDialogVisible,
+                            searchVisible = searchVisible,
+                            searchKeyword = searchKeyword,
                             rows = groupedRows,
                             editorState = editorState,
                             detail = detailState,
                             actionsExpense = actionsExpense,
                             deleteTarget = deleteTarget,
                             editorNoteVisible = editorNoteVisible,
+                            editorTagsVisible = editorTagsVisible,
                             onSelectMonth = ::showMonthPicker,
+                            onOpenLedgerPicker = { ledgerPickerVisible = true },
+                            onDismissLedgerPicker = { ledgerPickerVisible = false },
+                            onSwitchLedger = ::switchLedger,
+                            onOpenLedgerManage = {
+                                ledgerPickerVisible = false
+                                startActivity(Intent(requireContext(), LedgerManagementActivity::class.java))
+                            },
+                            onOpenBudgetDialog = { budgetDialogVisible = true },
+                            onDismissBudgetDialog = { budgetDialogVisible = false },
+                            onSaveBudget = ::saveMonthlyBudget,
                             onToggleVisibility = ::toggleAmountsHidden,
                             onOpenBill = { startActivity(Intent(requireContext(), BillActivity::class.java)) },
                             onOpenCharts = {
@@ -102,7 +146,13 @@ class DetailsFragment : Fragment() {
                                 startActivity(openCharts)
                             },
                             onOpenRecord = { startActivity(Intent(requireContext(), RecordActivity::class.java)) },
-                            onOpenMore = { startActivity(Intent(requireContext(), BillActivity::class.java)) },
+                            onToggleSearch = {
+                                searchVisible = !searchVisible
+                                if (!searchVisible) {
+                                    searchKeyword = ""
+                                }
+                            },
+                            onSearchKeywordChange = { searchKeyword = it },
                             onItemClick = ::showQuickAmountEditDialog,
                             onItemLongClick = { actionsExpense = it },
                             onSwipePreviousMonth = ::showPreviousMonth,
@@ -122,6 +172,12 @@ class DetailsFragment : Fragment() {
                                 editorNoteVisible = false
                             },
                             onEditorNoteDismiss = { editorNoteVisible = false },
+                            onEditorEditTags = { editorTagsVisible = true },
+                            onEditorTagsConfirm = { text ->
+                                editorState?.tags = text
+                                editorTagsVisible = false
+                            },
+                            onEditorTagsDismiss = { editorTagsVisible = false },
                             onEditorDone = ::onEditorDone,
                             onDetailDismiss = { detailState = null },
                             onActionsDismiss = { actionsExpense = null },
@@ -149,6 +205,8 @@ class DetailsFragment : Fragment() {
         super.onSaveInstanceState(outState)
         outState.putInt(KEY_SELECTED_YEAR, selectedYear)
         outState.putInt(KEY_SELECTED_MONTH, selectedMonth)
+        outState.putBoolean(KEY_SEARCH_VISIBLE, searchVisible)
+        outState.putString(KEY_SEARCH_KEYWORD, searchKeyword)
     }
 
     override fun onResume() {
@@ -157,7 +215,6 @@ class DetailsFragment : Fragment() {
     }
 
     private fun refresh() {
-        // 代际标记去重：快速连续切月时旧响应直接丢弃，避免旧数据覆盖新月份
         val generation = ++refreshGeneration
         viewModel?.loadMonth(selectedYear, selectedMonth, { overview ->
             if (generation != refreshGeneration) {
@@ -165,9 +222,45 @@ class DetailsFragment : Fragment() {
             }
             income = overview.income
             expense = overview.expense
+            monthlyBudget = overview.monthlyBudget
             expenses = overview.expenses
+            activeLedgerId = overview.activeLedgerId
+            activeLedgerName = overview.activeLedgerName
+            ledgers = overview.ledgers
+            if (isAdded) {
+                QuickRecordWidgetProvider.updateAllWidgets(requireContext().applicationContext)
+            }
         }, { error ->
             Log.e(TAG, "refresh failed", error)
+        })
+    }
+
+    private fun switchLedger(ledgerId: Long, ledgerLabel: String) {
+        ledgerPickerVisible = false
+        viewModel?.switchLedger(ledgerId, {
+            if (isAdded) {
+                Toast.makeText(
+                    requireContext(),
+                    getString(R.string.ledger_switch_success, ledgerLabel),
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+            refresh()
+        }, { error ->
+            Log.e(TAG, "switchLedger failed", error)
+        })
+    }
+
+    private fun saveMonthlyBudget(budgetAmount: Double) {
+        budgetDialogVisible = false
+        viewModel?.saveMonthlyBudget(activeLedgerId, budgetAmount, {
+            if (isAdded) {
+                val msg = if (budgetAmount <= 0.0) "月度预算已清除" else "月度预算已保存"
+                Toast.makeText(requireContext(), msg, Toast.LENGTH_SHORT).show()
+            }
+            refresh()
+        }, { error ->
+            Log.e(TAG, "saveMonthlyBudget failed", error)
         })
     }
 
@@ -207,8 +300,6 @@ class DetailsFragment : Fragment() {
         val calendar = Calendar.getInstance()
         calendar.set(selectedYear, selectedMonth, 1)
         calendar.add(Calendar.MONTH, 1)
-        // 只允许浏览到当前月为止，滑向未来月份一律拦截
-        // （原实现比较「恰好等于当前月」，导致从上月无法滑回本月、反而能滑进未来空月）
         val targetYear = calendar.get(Calendar.YEAR)
         val targetMonth = calendar.get(Calendar.MONTH)
         val now = Calendar.getInstance()
@@ -223,7 +314,6 @@ class DetailsFragment : Fragment() {
     }
 
     private fun showEditExpenseDialog(expense: Expense) {
-        // 转账记录无分类语义，编辑入口降级为快速金额编辑
         if (expense.type == ExpenseRepository.TYPE_TRANSFER) {
             showQuickAmountEditDialog(expense)
             return
@@ -258,7 +348,9 @@ class DetailsFragment : Fragment() {
                 initialCategory = expense.category,
                 initialAmount = ExpenseEditorState.normalizeAmountText(expense.amount),
                 initialDate = expense.date ?: Date(),
-                initialNote = expense.note ?: ""
+                initialNote = expense.note ?: "",
+                initialTags = expense.tags ?: "",
+                initialAccountName = expense.accountName?.takeIf { it.isNotBlank() } ?: "微信"
         )
     }
 
@@ -284,7 +376,15 @@ class DetailsFragment : Fragment() {
             return
         }
         editorState = null
-        saveEditedExpense(state.expense, state.categoryName, amount, state.date, state.note)
+        saveEditedExpense(
+                state.expense,
+                state.categoryName,
+                amount,
+                state.date,
+                state.note,
+                state.tags,
+                state.accountName
+        )
     }
 
     private fun pickEditorDateTime() {
@@ -320,12 +420,22 @@ class DetailsFragment : Fragment() {
         ).show()
     }
 
-    private fun saveEditedExpense(expense: Expense, categoryName: String, amount: Double, date: Date, note: String) {
+    private fun saveEditedExpense(
+        expense: Expense,
+        categoryName: String,
+        amount: Double,
+        date: Date,
+        note: String,
+        tags: String,
+        accountName: String
+    ) {
         val updatedExpense = copyExpense(expense)
         updatedExpense.setCategory(categoryName)
         updatedExpense.setAmount(amount)
         updatedExpense.setDate(date)
         updatedExpense.setNote(note)
+        updatedExpense.setTags(tags.trim())
+        updatedExpense.setAccountName(accountName.trim())
         updatedExpense.setUpdatedAt(
                 SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
         )
@@ -391,5 +501,7 @@ class DetailsFragment : Fragment() {
         private const val TAG = "DetailsScreen"
         private const val KEY_SELECTED_YEAR = "details_selected_year"
         private const val KEY_SELECTED_MONTH = "details_selected_month"
+        private const val KEY_SEARCH_VISIBLE = "details_search_visible"
+        private const val KEY_SEARCH_KEYWORD = "details_search_keyword"
     }
 }

@@ -122,3 +122,7 @@
 - 2026-10-28：合并 4 个远端分支（CSV 重试抽离、全屏图片兜底、迁移测试补强、记账链路分层），数据库升至 v6，明细编辑弹窗适配 ViewModel。
 
 - 2026-11-05：完成全量 Compose + Room v8 阶段代码复审与 6 项核心缺陷修复（票据图片主键回填、转账编辑与 `toLedgerId/tags` 保真、年账单排除转账、系统选择器返回免弹 PIN 锁、回收站票据快照恢复与转账渲染、AI 跨类型分类回填与页面旋转状态保持），同步刷新 `README.md` 与 `AGENT_GUIDE.md`。
+
+- 2026-11-06：完成全账本汇总视图与首页一键切账本（PRD §5.3.3）、记账页历史日期选择与「再记一笔 + 即时撤销 Snackbar」（PRD §5.1.2/§5.1.3）、首页明细实时搜索与标签编辑、图表页环形分类占比饼图（PRD §5.4.1）、发现页日记心情选择胶囊（PRD §5.5.2），以及 CSV 7 列账本/标签无损往返与 SHA-256 文件指纹防重复导入提醒。
+- 2026-11-06（阶段五）：完成按账本月度预算管理与三级超支预警（`BudgetPolicy` + 首页可视化预算进度条 + 日均剩余可用额度）、图表页历史周/月/年自由前后切换（`PeriodNavigatorBar` + `offset` 周期偏移与环比联动），以及发现页可展开 7 列月历/周历网格视图（`CalendarGridCard`，含心情 Emoji 与 `📷` 图片标记）。
+- 2026-11-06（阶段六、七、八）：完成按时间/账本筛选导出 CSV（`ExportCsvScopeDialog`）、手帐与灵感编辑及删除闭环（`JournalEditDialog`）、支付账户维度（`微信/支付宝/银行卡/现金`）、金额分（Cents）级定点化运算（`MoneyMath`）、小票票据文本智能识别（`ReceiptOcrPolicy`）、桌面快捷记账小组件（`QuickRecordWidgetProvider`）、全量带图 ZIP 备份与恢复（`BackupArchiveManager`），以及 `targetSdk 35` 与 `proguard-rules.pro` 构建加固。

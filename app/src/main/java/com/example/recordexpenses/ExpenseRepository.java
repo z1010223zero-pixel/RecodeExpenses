@@ -43,6 +43,8 @@ public class ExpenseRepository {
     public static final int PERIOD_WEEK = 0;
     public static final int PERIOD_MONTH = 1;
     public static final int PERIOD_YEAR = 2;
+    /** 全账本汇总视图标识（PRD §5.3.3：统计支持单账本与全账本切换）。 */
+    public static final long ALL_LEDGERS_ID = -1L;
 
     private final AppDatabase database;
     private final CategoryDao categoryDao;
@@ -93,8 +95,6 @@ public class ExpenseRepository {
         if (expense == null) {
             return;
         }
-        // 时间戳是机器格式，固定 Locale.US：部分 locale（如阿拉伯语）会输出非 ASCII 数字，
-        // 而过期清理用字符串比较，locale 一变字典序即失效
         SimpleDateFormat timestampFormat = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US);
         String deletedAt = timestampFormat.format(new Date());
         Calendar expireCalendar = Calendar.getInstance();
@@ -116,25 +116,60 @@ public class ExpenseRepository {
     public MonthOverview getMonthOverview(int year, int month) {
         DateRange range = createMonthRange(year, month);
         long ledgerId = resolveActiveLedgerId();
-        List<Expense> expenses = expenseDao.getExpensesByLedgerAndDateRange(ledgerId, range.start, range.end);
-        double income = valueOrZero(expenseDao.getTotalAmountByLedgerAndType(ledgerId, TYPE_INCOME, range.start, range.end));
-        double expense = valueOrZero(expenseDao.getTotalAmountByLedgerAndType(ledgerId, TYPE_EXPENSE, range.start, range.end));
-        Log.d(TAG, "getMonthOverview: year=" + year
-                + ", month=" + month
-                + ", ledgerId=" + ledgerId
-                + ", start=" + range.start.getTime()
-                + ", end=" + range.end.getTime()
-                + ", count=" + expenses.size()
-                + ", income=" + income
-                + ", expense=" + expense);
-        return new MonthOverview(expenses, income, expense, range);
+        List<Ledger> allLedgers = getAllLedgers();
+        List<Expense> expenses;
+        double income;
+        double expense;
+        String activeLedgerName;
+
+        if (ledgerId == ALL_LEDGERS_ID) {
+            expenses = expenseDao.getExpensesByDateRange(range.start, range.end);
+            income = valueOrZero(expenseDao.getTotalAmountByType(TYPE_INCOME, range.start, range.end));
+            expense = valueOrZero(expenseDao.getTotalAmountByType(TYPE_EXPENSE, range.start, range.end));
+            activeLedgerName = "全部账本";
+        } else {
+            expenses = expenseDao.getExpensesByLedgerAndDateRange(ledgerId, range.start, range.end);
+            income = valueOrZero(expenseDao.getTotalAmountByLedgerAndType(ledgerId, TYPE_INCOME, range.start, range.end));
+            expense = valueOrZero(expenseDao.getTotalAmountByLedgerAndType(ledgerId, TYPE_EXPENSE, range.start, range.end));
+            activeLedgerName = "个人账本";
+            for (Ledger ledger : allLedgers) {
+                if (ledger.getId() == ledgerId) {
+                    activeLedgerName = ledger.getName();
+                    break;
+                }
+            }
+        }
+        double monthlyBudget = resolveMonthlyBudget(ledgerId, allLedgers);
+        return new MonthOverview(expenses, income, expense, range, ledgerId, activeLedgerName, allLedgers, monthlyBudget);
+    }
+
+    /** 获取当前账本（或全账本汇总）的月度预算。 */
+    public double resolveMonthlyBudget(long ledgerId, List<Ledger> allLedgers) {
+        double explicit = profileStore.getMonthlyBudget(ledgerId);
+        if (explicit > 0D || ledgerId != ALL_LEDGERS_ID) {
+            return explicit;
+        }
+        // 全账本视图若未单独设总预算，自动汇总各分账本已设预算
+        double sum = 0D;
+        for (Ledger ledger : allLedgers) {
+            sum += profileStore.getMonthlyBudget(ledger.getId());
+        }
+        return sum;
+    }
+
+    public void setMonthlyBudget(long ledgerId, double amount) {
+        profileStore.setMonthlyBudget(ledgerId, amount);
     }
 
     public BillSummary getYearSummary(int year) {
         DateRange range = createYearRange(year);
         long ledgerId = resolveActiveLedgerId();
-        double income = valueOrZero(expenseDao.getTotalAmountByLedgerAndType(ledgerId, TYPE_INCOME, range.start, range.end));
-        double expense = valueOrZero(expenseDao.getTotalAmountByLedgerAndType(ledgerId, TYPE_EXPENSE, range.start, range.end));
+        double income = ledgerId == ALL_LEDGERS_ID
+                ? valueOrZero(expenseDao.getTotalAmountByType(TYPE_INCOME, range.start, range.end))
+                : valueOrZero(expenseDao.getTotalAmountByLedgerAndType(ledgerId, TYPE_INCOME, range.start, range.end));
+        double expense = ledgerId == ALL_LEDGERS_ID
+                ? valueOrZero(expenseDao.getTotalAmountByType(TYPE_EXPENSE, range.start, range.end))
+                : valueOrZero(expenseDao.getTotalAmountByLedgerAndType(ledgerId, TYPE_EXPENSE, range.start, range.end));
         return new BillSummary(income, expense);
     }
 
@@ -143,8 +178,12 @@ public class ExpenseRepository {
         long ledgerId = resolveActiveLedgerId();
         for (int month = 0; month <= endMonthInclusive; month++) {
             DateRange range = createMonthRange(year, month);
-            double income = valueOrZero(expenseDao.getTotalAmountByLedgerAndType(ledgerId, TYPE_INCOME, range.start, range.end));
-            double expense = valueOrZero(expenseDao.getTotalAmountByLedgerAndType(ledgerId, TYPE_EXPENSE, range.start, range.end));
+            double income = ledgerId == ALL_LEDGERS_ID
+                    ? valueOrZero(expenseDao.getTotalAmountByType(TYPE_INCOME, range.start, range.end))
+                    : valueOrZero(expenseDao.getTotalAmountByLedgerAndType(ledgerId, TYPE_INCOME, range.start, range.end));
+            double expense = ledgerId == ALL_LEDGERS_ID
+                    ? valueOrZero(expenseDao.getTotalAmountByType(TYPE_EXPENSE, range.start, range.end))
+                    : valueOrZero(expenseDao.getTotalAmountByLedgerAndType(ledgerId, TYPE_EXPENSE, range.start, range.end));
             rows.add(new BillRow((month + 1) + "月", income, expense));
         }
         Collections.reverse(rows);
@@ -152,15 +191,16 @@ public class ExpenseRepository {
     }
 
     public List<BillRow> getYearBillRows() {
-        List<Expense> allExpenses = expenseDao.getAllExpensesByLedger(resolveActiveLedgerId());
+        long ledgerId = resolveActiveLedgerId();
+        List<Expense> allExpenses = ledgerId == ALL_LEDGERS_ID
+                ? expenseDao.getAllExpenses()
+                : expenseDao.getAllExpensesByLedger(ledgerId);
         Map<Integer, BillAccumulator> yearlyData = new LinkedHashMap<>();
         for (Expense expense : allExpenses) {
             if (expense.getDate() == null) {
-                // date 列允许 NULL（历史脏数据），跳过避免 NPE 崩掉整个年账单页
                 continue;
             }
             if (expense.getType() != TYPE_INCOME && expense.getType() != TYPE_EXPENSE) {
-                // 转账（type=2）不计入收入/支出统计（PRD §5.1.4），避免与顶部汇总卡口径不一致
                 continue;
             }
             Calendar calendar = Calendar.getInstance();
@@ -187,14 +227,24 @@ public class ExpenseRepository {
     }
 
     public ChartData getChartData(int type, int period) {
-        DateRange range = createRangeForPeriod(period);
-        DateRange previousRange = createPreviousRangeForPeriod(period);
+        return getChartData(type, period, 0);
+    }
+
+    public ChartData getChartData(int type, int period, int offset) {
+        DateRange range = createRangeForPeriod(period, offset);
+        DateRange previousRange = createPreviousRangeForPeriod(period, offset);
+        String periodLabel = formatPeriodLabel(period, offset, range);
         long ledgerId = resolveActiveLedgerId();
-        List<Expense> expenses = expenseDao.getExpensesByLedgerTypeAndDateRange(ledgerId, type, range.start, range.end);
-        List<CategoryStat> categoryStats = expenseDao.getCategoryStatsByLedgerAndType(ledgerId, type, range.start, range.end);
+        List<Expense> expenses = ledgerId == ALL_LEDGERS_ID
+                ? expenseDao.getExpensesByTypeAndDateRange(type, range.start, range.end)
+                : expenseDao.getExpensesByLedgerTypeAndDateRange(ledgerId, type, range.start, range.end);
+        List<CategoryStat> categoryStats = ledgerId == ALL_LEDGERS_ID
+                ? expenseDao.getCategoryStatsByType(type, range.start, range.end)
+                : expenseDao.getCategoryStatsByLedgerAndType(ledgerId, type, range.start, range.end);
         List<Category> categories = getCategoriesByType(type);
-        double previousTotalAmount = valueOrZero(
-                expenseDao.getTotalAmountByLedgerAndType(ledgerId, type, previousRange.start, previousRange.end));
+        double previousTotalAmount = ledgerId == ALL_LEDGERS_ID
+                ? valueOrZero(expenseDao.getTotalAmountByType(type, previousRange.start, previousRange.end))
+                : valueOrZero(expenseDao.getTotalAmountByLedgerAndType(ledgerId, type, previousRange.start, previousRange.end));
 
         double totalAmount = 0D;
         for (Expense expense : expenses) {
@@ -208,12 +258,33 @@ public class ExpenseRepository {
                 expenses.isEmpty() ? 0D : totalAmount / expenses.size(),
                 previousTotalAmount,
                 buildTopSpendDays(ledgerId, range),
-                range
+                range,
+                periodLabel
         );
     }
 
+    private static String formatPeriodLabel(int period, int offset, DateRange range) {
+        if (period == PERIOD_YEAR) {
+            Calendar cal = Calendar.getInstance();
+            cal.setTime(range.start);
+            return cal.get(Calendar.YEAR) + "年" + (offset == 0 ? "（本年）" : "");
+        }
+        if (period == PERIOD_MONTH) {
+            Calendar cal = Calendar.getInstance();
+            cal.setTime(range.start);
+            return cal.get(Calendar.YEAR) + "年" + (cal.get(Calendar.MONTH) + 1) + "月"
+                    + (offset == 0 ? "（本月）" : "");
+        }
+        SimpleDateFormat fmt = new SimpleDateFormat("MM.dd", Locale.US);
+        return fmt.format(range.start) + " - " + fmt.format(range.end)
+                + (offset == 0 ? "（近7天）" : "");
+    }
+
     public UserStats getUserStats() {
-        List<Expense> allExpenses = expenseDao.getAllExpensesByLedger(resolveActiveLedgerId());
+        long ledgerId = resolveActiveLedgerId();
+        List<Expense> allExpenses = ledgerId == ALL_LEDGERS_ID
+                ? expenseDao.getAllExpenses()
+                : expenseDao.getAllExpensesByLedger(ledgerId);
         if (allExpenses.isEmpty()) {
             return new UserStats(0, 0, 0D);
         }
@@ -223,11 +294,9 @@ public class ExpenseRepository {
         long maxTime = Long.MIN_VALUE;
         for (Expense expense : allExpenses) {
             if (expense.getType() == TYPE_INCOME || expense.getType() == TYPE_EXPENSE) {
-                // 转账（type=2）不计入收支金额统计（PRD §5.1.4）
                 totalAmount += expense.getAmount();
             }
             if (expense.getDate() == null) {
-                // date 允许 NULL（历史脏数据）：金额照常计入，仅不参与天数统计
                 continue;
             }
             long time = expense.getDate().getTime();
@@ -253,7 +322,6 @@ public class ExpenseRepository {
             throw new IllegalArgumentException("分类名称不能为空");
         }
         ensureCategoriesSeeded();
-        // 查重、排序号计算与插入收敛进同一事务，避免并发插入重名分类
         database.runInTransaction(() -> {
             if (categoryDao.countByTypeAndNameExcludeId(type, normalizedName, 0L) > 0) {
                 throw new IllegalArgumentException("同类型下分类名称不能重复");
@@ -332,8 +400,8 @@ public class ExpenseRepository {
         });
     }
 
-
     public List<Ledger> getAllLedgers() {
+        ensureDefaultLedgerInTransaction();
         return ledgerDao.getAllLedgers();
     }
 
@@ -352,36 +420,40 @@ public class ExpenseRepository {
 
     public long resolveActiveLedgerId() {
         long ledgerId = profileStore.getActiveLedgerId();
-        Log.d(TAG, "resolveActiveLedgerId: storedLedgerId=" + ledgerId);
-        Ledger selected = null;
+        if (ledgerId == ALL_LEDGERS_ID) {
+            ensureDefaultLedgerInTransaction();
+            return ALL_LEDGERS_ID;
+        }
         List<Ledger> ledgers = ledgerDao.getAllLedgers();
-        Log.d(TAG, "resolveActiveLedgerId: ledgerCount=" + ledgers.size());
         for (Ledger ledger : ledgers) {
-            Log.d(TAG, "resolveActiveLedgerId: ledger candidate id=" + ledger.getId() + ", name=" + ledger.getName());
             if (ledger.getId() == ledgerId) {
-                selected = ledger;
-                break;
+                return ledgerId;
             }
         }
-        if (selected != null) {
-            Log.d(TAG, "resolveActiveLedgerId: using stored ledgerId=" + ledgerId);
-            return ledgerId;
-        }
-        // 兜底创建收敛进事务内原子「检查-插入」，与 DatabaseProvider 的种子线程互斥，
-        // 首启并发时不会插出两条默认账本
         long resolved = ensureDefaultLedgerInTransaction();
         profileStore.setActiveLedgerId(resolved);
-        Log.d(TAG, "resolveActiveLedgerId: fallback to default ledgerId=" + resolved);
         return resolved;
     }
 
-    /** 事务内返回默认账本 id，没有则原子创建；供 resolveActiveLedgerId 与种子逻辑共用语义。 */
+    public long resolveWriteLedgerId() {
+        long active = resolveActiveLedgerId();
+        if (active != ALL_LEDGERS_ID) {
+            return active;
+        }
+        return ensureDefaultLedgerInTransaction();
+    }
+
     private long ensureDefaultLedgerInTransaction() {
         final long[] result = new long[1];
         database.runInTransaction(() -> {
             Ledger defaultLedger = ledgerDao.getDefaultLedger();
             if (defaultLedger != null) {
                 result[0] = defaultLedger.getId();
+                return;
+            }
+            List<Ledger> all = ledgerDao.getAllLedgers();
+            if (!all.isEmpty()) {
+                result[0] = all.get(0).getId();
                 return;
             }
             String now = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date());
@@ -454,38 +526,26 @@ public class ExpenseRepository {
         return points;
     }
 
-    /** 上期范围（环比用）：上周 / 上个月 / 去年。 */
     public static DateRange createPreviousRangeForPeriod(int period) {
-        Calendar calendar = Calendar.getInstance();
-        if (period == PERIOD_WEEK) {
-            calendar.set(Calendar.HOUR_OF_DAY, 0);
-            calendar.set(Calendar.MINUTE, 0);
-            calendar.set(Calendar.SECOND, 0);
-            calendar.set(Calendar.MILLISECOND, 0);
-            calendar.add(Calendar.DAY_OF_MONTH, -13);
-            Date start = calendar.getTime();
-            calendar.add(Calendar.DAY_OF_MONTH, 6);
-            calendar.set(Calendar.HOUR_OF_DAY, 23);
-            calendar.set(Calendar.MINUTE, 59);
-            calendar.set(Calendar.SECOND, 59);
-            calendar.set(Calendar.MILLISECOND, 999);
-            return new DateRange(start, calendar.getTime());
-        }
-        if (period == PERIOD_YEAR) {
-            return createYearRange(Calendar.getInstance().get(Calendar.YEAR) - 1);
-        }
-        Calendar now = Calendar.getInstance();
-        return createMonthRange(now.get(Calendar.YEAR), now.get(Calendar.MONTH) - 1);
+        return createPreviousRangeForPeriod(period, 0);
+    }
+
+    public static DateRange createPreviousRangeForPeriod(int period, int offset) {
+        return createRangeForPeriod(period, offset - 1);
     }
 
     public static DateRange createRangeForPeriod(int period) {
+        return createRangeForPeriod(period, 0);
+    }
+
+    public static DateRange createRangeForPeriod(int period, int offset) {
         Calendar calendar = Calendar.getInstance();
         if (period == PERIOD_WEEK) {
             calendar.set(Calendar.HOUR_OF_DAY, 0);
             calendar.set(Calendar.MINUTE, 0);
             calendar.set(Calendar.SECOND, 0);
             calendar.set(Calendar.MILLISECOND, 0);
-            calendar.add(Calendar.DAY_OF_MONTH, -6);
+            calendar.add(Calendar.DAY_OF_MONTH, (offset * 7) - 6);
             Date start = calendar.getTime();
             calendar.add(Calendar.DAY_OF_MONTH, 6);
             calendar.set(Calendar.HOUR_OF_DAY, 23);
@@ -495,10 +555,12 @@ public class ExpenseRepository {
             return new DateRange(start, calendar.getTime());
         }
         if (period == PERIOD_YEAR) {
-            return createYearRange(Calendar.getInstance().get(Calendar.YEAR));
+            return createYearRange(Calendar.getInstance().get(Calendar.YEAR) + offset);
         }
-        Calendar now = Calendar.getInstance();
-        return createMonthRange(now.get(Calendar.YEAR), now.get(Calendar.MONTH));
+        Calendar target = Calendar.getInstance();
+        target.set(Calendar.DAY_OF_MONTH, 1);
+        target.add(Calendar.MONTH, offset);
+        return createMonthRange(target.get(Calendar.YEAR), target.get(Calendar.MONTH));
     }
 
     public static DateRange createMonthRange(int year, int month) {
@@ -510,8 +572,6 @@ public class ExpenseRepository {
         calendar.set(Calendar.HOUR_OF_DAY, 23);
         calendar.set(Calendar.MINUTE, 59);
         calendar.set(Calendar.SECOND, 59);
-        // 补齐毫秒位：date 列存毫秒，此前终点只到 23:59:59.000，
-        // 当天最后一秒内创建的记录会被 BETWEEN 漏掉
         calendar.set(Calendar.MILLISECOND, 999);
         return new DateRange(start, calendar.getTime());
     }
@@ -573,9 +633,6 @@ public class ExpenseRepository {
     }
 
     private String buildExpenseSnapshot(Expense expense, List<ExpenseImage> images) {
-        // 用 JSONObject 组装：手工拼接不会转义换行等控制字符，含换行备注的快照
-        // 不是合法 JSON，恢复时永远解析失败；同时补齐 toLedgerId/tags/accountName/receiptUris，
-        // 否则转账记录恢复后丢失转入账本、所有记录丢标签与票据图片
         try {
             JSONObject json = new JSONObject();
             json.put("id", expense.getId());
@@ -631,12 +688,31 @@ public class ExpenseRepository {
         public final double income;
         public final double expense;
         public final DateRange range;
+        public final long activeLedgerId;
+        public final String activeLedgerName;
+        public final List<Ledger> ledgers;
+        public final double monthlyBudget;
 
         public MonthOverview(List<Expense> expenses, double income, double expense, DateRange range) {
+            this(expenses, income, expense, range, 1L, "个人账本", Collections.emptyList(), 0D);
+        }
+
+        public MonthOverview(List<Expense> expenses, double income, double expense, DateRange range,
+                             long activeLedgerId, String activeLedgerName, List<Ledger> ledgers) {
+            this(expenses, income, expense, range, activeLedgerId, activeLedgerName, ledgers, 0D);
+        }
+
+        public MonthOverview(List<Expense> expenses, double income, double expense, DateRange range,
+                             long activeLedgerId, String activeLedgerName, List<Ledger> ledgers,
+                             double monthlyBudget) {
             this.expenses = expenses;
             this.income = income;
             this.expense = expense;
             this.range = range;
+            this.activeLedgerId = activeLedgerId;
+            this.activeLedgerName = activeLedgerName == null ? "个人账本" : activeLedgerName;
+            this.ledgers = ledgers == null ? Collections.emptyList() : ledgers;
+            this.monthlyBudget = monthlyBudget;
         }
     }
 
@@ -698,10 +774,17 @@ public class ExpenseRepository {
         public final double previousTotalAmount;
         public final List<DaySpend> topSpendDays;
         public final DateRange range;
+        public final String periodLabel;
 
         public ChartData(List<ChartPoint> points, List<RankingItemModel> rankings, double totalAmount,
                          double averageAmount, double previousTotalAmount, List<DaySpend> topSpendDays,
                          DateRange range) {
+            this(points, rankings, totalAmount, averageAmount, previousTotalAmount, topSpendDays, range, "");
+        }
+
+        public ChartData(List<ChartPoint> points, List<RankingItemModel> rankings, double totalAmount,
+                         double averageAmount, double previousTotalAmount, List<DaySpend> topSpendDays,
+                         DateRange range, String periodLabel) {
             this.points = points;
             this.rankings = rankings;
             this.totalAmount = totalAmount;
@@ -709,6 +792,7 @@ public class ExpenseRepository {
             this.previousTotalAmount = previousTotalAmount;
             this.topSpendDays = topSpendDays;
             this.range = range;
+            this.periodLabel = periodLabel == null ? "" : periodLabel;
         }
     }
 
@@ -724,38 +808,41 @@ public class ExpenseRepository {
         }
     }
 
-    /** 指定账本、类型与类目在日期区间内的支出/收入合计（异常消费检测用）。 */
     public double sumCategoryAmountInRange(long ledgerId, int type, String category, Date start, Date end) {
         return expenseDao.sumAmountByLedgerTypeAndCategory(ledgerId, type, category, start, end);
     }
 
-    /** 单日收支合计（手帐详情的当日收支摘要用），[0]=收入，[1]=支出。 */
     public double[] getDailyIncomeExpense(long ledgerId, Date dayStart, Date dayEnd) {
+        if (ledgerId == ALL_LEDGERS_ID) {
+            return new double[]{
+                    valueOrZero(expenseDao.getTotalAmountByType(TYPE_INCOME, dayStart, dayEnd)),
+                    valueOrZero(expenseDao.getTotalAmountByType(TYPE_EXPENSE, dayStart, dayEnd))
+            };
+        }
         return new double[]{
                 valueOrZero(expenseDao.getTotalAmountByLedgerAndType(ledgerId, TYPE_INCOME, dayStart, dayEnd)),
                 valueOrZero(expenseDao.getTotalAmountByLedgerAndType(ledgerId, TYPE_EXPENSE, dayStart, dayEnd))
         };
     }
 
-    /** 最近使用的类目名，按最近使用时间倒序（记账页「最近使用分类前置」）。 */
     public List<String> recentUsedCategories(long ledgerId, int type, int limit) {
+        long targetId = ledgerId == ALL_LEDGERS_ID ? resolveWriteLedgerId() : ledgerId;
         List<String> names = new ArrayList<>();
-        for (RecentCategoryUse use : expenseDao.recentCategoryNames(ledgerId, type, limit)) {
+        for (RecentCategoryUse use : expenseDao.recentCategoryNames(targetId, type, limit)) {
             names.add(use.category);
         }
         return names;
     }
 
-    /** 最近的历史「备注-分类」对（时间倒序，自动分类推荐用）。 */
     public List<NoteCategoryPair> recentNoteCategoryPairs(long ledgerId, int type, int limit) {
-        return expenseDao.recentNoteCategoryPairs(ledgerId, type, limit);
+        long targetId = ledgerId == ALL_LEDGERS_ID ? resolveWriteLedgerId() : ledgerId;
+        return expenseDao.recentNoteCategoryPairs(targetId, type, limit);
     }
 
     public List<DeletedTransaction> listRecycleBin() {
         return deletedTransactionDao.listAll();
     }
 
-    /** 从回收站恢复账单：按快照重建（保留原 id 与关联票据图片），成功后移除回收站记录。 */
     public void restoreExpense(long recycleBinId) throws Exception {
         DeletedTransaction record = findRecord(recycleBinId);
         if (record == null) {
@@ -774,12 +861,10 @@ public class ExpenseRepository {
         });
     }
 
-    /** 彻底删除回收站记录（不恢复）。 */
     public void purgeExpense(long recycleBinId) {
         deletedTransactionDao.deleteById(recycleBinId);
     }
 
-    /** 清理超过 7 天保留期的过期快照（数据库初始化时的例行清理）。 */
     public void purgeExpired() {
         String now = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date());
         deletedTransactionDao.deleteExpired(now);
@@ -789,7 +874,6 @@ public class ExpenseRepository {
         return deletedTransactionDao.getById(recycleBinId);
     }
 
-    /** 解析删除快照；未快照的字段（source/status 等）按建账单默认值还原。 */
     private Expense parseSnapshot(String snapshotJson) throws Exception {
         JSONObject json = new JSONObject(snapshotJson);
         Expense expense = new Expense(
@@ -815,7 +899,6 @@ public class ExpenseRepository {
         return expense;
     }
 
-    /** 提取删除快照中关联的票据图片 URI 列表（兼容无该字段的旧快照）。 */
     private List<String> extractSnapshotReceiptUris(String snapshotJson) {
         List<String> uris = new ArrayList<>();
         if (snapshotJson == null || snapshotJson.isEmpty()) {
@@ -838,10 +921,10 @@ public class ExpenseRepository {
         return uris;
     }
 
-    /** 高消费日（PRD §5.4.4）：区间内支出口径按日聚合，取金额最高的前 5 天。 */
     public List<DaySpend> buildTopSpendDays(long ledgerId, DateRange range) {
-        List<Expense> expenses = expenseDao.getExpensesByLedgerTypeAndDateRange(
-                ledgerId, TYPE_EXPENSE, range.start, range.end);
+        List<Expense> expenses = ledgerId == ALL_LEDGERS_ID
+                ? expenseDao.getExpensesByTypeAndDateRange(TYPE_EXPENSE, range.start, range.end)
+                : expenseDao.getExpensesByLedgerTypeAndDateRange(ledgerId, TYPE_EXPENSE, range.start, range.end);
         SimpleDateFormat dayKeyFormat = new SimpleDateFormat("MM-dd", Locale.US);
         Map<String, Double> dailyTotals = new TreeMap<>();
         for (Expense expense : expenses) {
@@ -871,7 +954,6 @@ public class ExpenseRepository {
         }
     }
 
-    /** 账单票据图片（P5-4）。 */
     public void saveExpenseImages(long expenseId, List<String> uris) {
         if (uris == null || uris.isEmpty()) {
             return;

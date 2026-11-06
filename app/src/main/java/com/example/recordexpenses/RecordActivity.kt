@@ -1,5 +1,7 @@
 package com.example.recordexpenses
 
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.os.Bundle
@@ -10,7 +12,12 @@ import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
@@ -22,6 +29,7 @@ import kotlinx.coroutines.withContext
 import com.example.recordexpenses.domain.AiEntryPolicy
 import com.example.recordexpenses.domain.AnomalyPolicy
 import com.example.recordexpenses.domain.PaymentNotificationPolicy
+import com.example.recordexpenses.domain.ReceiptOcrPolicy
 import com.example.recordexpenses.domain.SaveResult
 import com.example.recordexpenses.domain.VoiceEntryPolicy
 import com.example.recordexpenses.model.Category
@@ -33,17 +41,24 @@ import com.example.recordexpenses.ui.record.RecordScreen
 import com.example.recordexpenses.ui.record.appendAmountValue
 import com.example.recordexpenses.ui.record.deleteAmountCharacter
 import com.example.recordexpenses.ui.theme.RecordExpensesTheme
+import com.example.recordexpenses.widget.QuickRecordWidgetProvider
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
-/** 记账页（Compose 迁移版）：Activity 壳保留，分类宫格与金额面板均为 M3 实现。 */
+/**
+ * 记账页（Compose 升级版）：
+ * 支持历史日期补录、「再记一笔（保存并继续）」、保存后即时撤销 Snackbar、
+ * 支付账户选择（微信/支付宝/银行卡/现金）与小票票据智能识别（PRD V1.5）。
+ */
 class RecordActivity : ComponentActivity() {
 
     private var viewModel: RecordViewModel? = null
     private var profileStore: ProfileStore? = null
     private lateinit var receiptLauncher: ActivityResultLauncher<String>
     private lateinit var voiceLauncher: ActivityResultLauncher<Intent>
+    private val snackbarHostState = SnackbarHostState()
 
     // 可组合状态
     private var currentType by mutableStateOf(0) // 0: 支出, 1: 收入, 2: 转账
@@ -53,6 +68,8 @@ class RecordActivity : ComponentActivity() {
     private var amountText by mutableStateOf("0")
     private var noteText by mutableStateOf("")
     private var tagsText by mutableStateOf("")
+    private var accountIndex by mutableIntStateOf(0)
+    private var selectedDateMillis by mutableLongStateOf(System.currentTimeMillis())
     private var receiptUris by mutableStateOf<List<String>>(emptyList())
     private var panelVisible by mutableStateOf(false)
     private var transferTargets by mutableStateOf<List<Ledger>>(emptyList())
@@ -61,6 +78,7 @@ class RecordActivity : ComponentActivity() {
     // 弹窗状态
     private var noteDialogVisible by mutableStateOf(false)
     private var tagsDialogVisible by mutableStateOf(false)
+    private var receiptOcrDialogVisible by mutableStateOf(false)
     private var aiDialogVisible by mutableStateOf(false)
     private var aiDraft by mutableStateOf<AiEntryPolicy.AiDraft?>(null)
     private var transferPickerVisible by mutableStateOf(false)
@@ -99,10 +117,14 @@ class RecordActivity : ComponentActivity() {
                             amountText = amountText,
                             noteText = noteText,
                             tagsText = tagsText,
+                            accountName = ACCOUNT_OPTIONS[accountIndex],
+                            selectedDate = Date(selectedDateMillis),
                             receiptCount = receiptUris.size,
                             panelVisible = panelVisible,
+                            snackbarHostState = snackbarHostState,
                             noteDialogVisible = noteDialogVisible,
                             tagsDialogVisible = tagsDialogVisible,
+                            receiptOcrDialogVisible = receiptOcrDialogVisible,
                             aiDialogVisible = aiDialogVisible,
                             aiDraft = aiDraft,
                             transferPickerVisible = transferPickerVisible,
@@ -112,6 +134,11 @@ class RecordActivity : ComponentActivity() {
                             onCategoryClick = ::onCategoryClick,
                             onSelectedCategoryClick = ::showTransferTargetPicker,
                             onPanelBack = ::hideAmountPanel,
+                            onCycleAccount = {
+                                accountIndex = (accountIndex + 1) % ACCOUNT_OPTIONS.size
+                            },
+                            onPickDateTime = ::pickRecordDateTime,
+                            onSaveAndContinue = { saveCurrentExpense(finishAfterSave = false) },
                             onNoteClick = { noteDialogVisible = true },
                             onNoteConfirm = { text ->
                                 noteDialogVisible = false
@@ -129,6 +156,12 @@ class RecordActivity : ComponentActivity() {
                                 RecordExpensesApp.suppressNextForegroundLock(this@RecordActivity)
                                 receiptLauncher.launch("image/*")
                             },
+                            onReceiptOcrClick = { receiptOcrDialogVisible = true },
+                            onReceiptOcrConfirm = { ocrText ->
+                                receiptOcrDialogVisible = false
+                                applyReceiptOcrText(ocrText)
+                            },
+                            onReceiptOcrDismiss = { receiptOcrDialogVisible = false },
                             onVoiceClick = ::startVoiceRecognition,
                             onAiClick = { startAiParsing() },
                             onAiConfirm = { text ->
@@ -154,7 +187,7 @@ class RecordActivity : ComponentActivity() {
                             onKey = { value -> amountText = appendAmountValue(amountText, value) },
                             onClear = { amountText = "0" },
                             onDelete = { amountText = deleteAmountCharacter(amountText) },
-                            onDone = ::saveCurrentExpense
+                            onDone = { saveCurrentExpense(finishAfterSave = true) }
                     )
                 }
             }
@@ -167,15 +200,20 @@ class RecordActivity : ComponentActivity() {
             loadCategories()
         }
         applyPaymentNoticePrefill(savedInstanceState)
+        if (savedInstanceState == null && intent?.getBooleanExtra(EXTRA_START_VOICE, false) == true) {
+            intent.removeExtra(EXTRA_START_VOICE)
+            startVoiceRecognition()
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        // 记账表单旋转/进程恢复不清空：金额、备注、标签、票据、分类与转账目标全部持久化
         outState.putInt(KEY_TYPE, currentType)
         outState.putString(KEY_AMOUNT, amountText)
         outState.putString(KEY_NOTE, noteText)
         outState.putString(KEY_TAGS, tagsText)
+        outState.putInt(KEY_ACCOUNT_INDEX, accountIndex)
+        outState.putLong(KEY_DATE_MILLIS, selectedDateMillis)
         outState.putStringArrayList(KEY_RECEIPTS, ArrayList(receiptUris))
         outState.putString(KEY_CATEGORY, selectedCategory?.name)
         outState.putString(KEY_CATEGORY_LABEL, selectedCategoryLabel)
@@ -188,6 +226,8 @@ class RecordActivity : ComponentActivity() {
         amountText = state.getString(KEY_AMOUNT, "0") ?: "0"
         noteText = state.getString(KEY_NOTE, "") ?: ""
         tagsText = state.getString(KEY_TAGS, "") ?: ""
+        accountIndex = state.getInt(KEY_ACCOUNT_INDEX, 0).coerceIn(0, ACCOUNT_OPTIONS.lastIndex)
+        selectedDateMillis = state.getLong(KEY_DATE_MILLIS, System.currentTimeMillis())
         receiptUris = state.getStringArrayList(KEY_RECEIPTS) ?: emptyList()
         selectedCategoryLabel = state.getString(KEY_CATEGORY_LABEL, "") ?: ""
         panelVisible = state.getBoolean(KEY_PANEL_VISIBLE, false)
@@ -206,16 +246,80 @@ class RecordActivity : ComponentActivity() {
         applyPaymentNoticePrefill(null)
     }
 
+    /** 记账日期/时间选择（支持通勤补录昨日或历史任意时刻账单，PRD §3.2.2 / §5.1.4）。 */
+    private fun pickRecordDateTime() {
+        val calendar = Calendar.getInstance().apply { timeInMillis = selectedDateMillis }
+        DatePickerDialog(
+            this,
+            { _, year, month, dayOfMonth ->
+                TimePickerDialog(
+                    this,
+                    { _, hourOfDay, minute ->
+                        val picked = Calendar.getInstance().apply {
+                            set(Calendar.YEAR, year)
+                            set(Calendar.MONTH, month)
+                            set(Calendar.DAY_OF_MONTH, dayOfMonth)
+                            set(Calendar.HOUR_OF_DAY, hourOfDay)
+                            set(Calendar.MINUTE, minute)
+                            set(Calendar.SECOND, 0)
+                            set(Calendar.MILLISECOND, 0)
+                        }
+                        selectedDateMillis = picked.timeInMillis
+                    },
+                    calendar.get(Calendar.HOUR_OF_DAY),
+                    calendar.get(Calendar.MINUTE),
+                    true
+                ).show()
+            },
+            calendar.get(Calendar.YEAR),
+            calendar.get(Calendar.MONTH),
+            calendar.get(Calendar.DAY_OF_MONTH)
+        ).show()
+    }
+
     private fun onReceiptsPicked(uris: List<android.net.Uri>) {
-        // content:// 的临时读授权重启即失效，先拷进应用私有目录再入库
         lifecycleScope.launch(Dispatchers.IO) {
             val persisted = uris.take(9).mapNotNull { LocalImageStore.persist(applicationContext, it) }
             withContext(Dispatchers.Main) {
                 if (persisted.isNotEmpty()) {
                     receiptUris = persisted
+                    receiptOcrDialogVisible = true
                 }
             }
         }
+    }
+
+    /** 票据小票智能识别（PRD V1.5）：从票据文本提取金额、商户备注、支付方式与推荐分类。 */
+    private fun applyReceiptOcrText(rawText: String) {
+        if (rawText.isBlank()) {
+            return
+        }
+        val categoryNames = categories.map { it.name }
+        val draft = ReceiptOcrPolicy.parse(rawText, categoryNames)
+        draft.amount?.let { amt ->
+            if (amt > 0) {
+                amountText = if (amt % 1 == 0.0) amt.toLong().toString() else amt.toString()
+            }
+        }
+        draft.category?.let { catName ->
+            val match = categories.firstOrNull { it.name == catName }
+            if (match != null) {
+                selectedCategory = match
+                selectedCategoryLabel = match.name
+            }
+        }
+        val matchedAccIndex = ACCOUNT_OPTIONS.indexOfFirst { it == draft.accountName }
+        if (matchedAccIndex >= 0) {
+            accountIndex = matchedAccIndex
+        }
+        if (draft.note.isNotEmpty()) {
+            noteText = draft.note
+            if (selectedCategory == null) {
+                applyCategoryRecommendation(draft.note)
+            }
+        }
+        panelVisible = true
+        Toast.makeText(this, "已根据小票信息自动填充草稿", Toast.LENGTH_SHORT).show()
     }
 
     private fun onVoiceResult(result: androidx.activity.result.ActivityResult) {
@@ -228,7 +332,6 @@ class RecordActivity : ComponentActivity() {
         }
     }
 
-    /** 支付通知监听（P6-3）：通知点击带入金额/类型/备注，仅在首次创建时预填一次。 */
     private fun applyPaymentNoticePrefill(savedInstanceState: Bundle?) {
         if (savedInstanceState != null) {
             return
@@ -238,7 +341,6 @@ class RecordActivity : ComponentActivity() {
                 !intent.getBooleanExtra(PaymentNotificationPolicy.EXTRA_FROM_PAYMENT, false)) {
             return
         }
-        // 本 Activity 已在栈顶时再点通知会走 onNewIntent：表单有草稿时不覆盖用户输入
         val hasDraft = amountText != "0" || noteText.isNotEmpty() || tagsText.isNotEmpty()
                 || selectedCategory != null || receiptUris.isNotEmpty()
         if (hasDraft) {
@@ -257,6 +359,13 @@ class RecordActivity : ComponentActivity() {
         val note = intent.getStringExtra(PaymentNotificationPolicy.EXTRA_NOTE)
         if (!note.isNullOrBlank()) {
             noteText = note.trim()
+            if (note.contains("支付宝")) {
+                accountIndex = ACCOUNT_OPTIONS.indexOf("支付宝").coerceAtLeast(0)
+            } else if (note.contains("云闪付") || note.contains("银行")) {
+                accountIndex = ACCOUNT_OPTIONS.indexOf("银行卡").coerceAtLeast(0)
+            } else if (note.contains("微信")) {
+                accountIndex = ACCOUNT_OPTIONS.indexOf("微信").coerceAtLeast(0)
+            }
             applyCategoryRecommendation(noteText)
         }
         panelVisible = true
@@ -332,7 +441,6 @@ class RecordActivity : ComponentActivity() {
         transferPickerVisible = true
     }
 
-    /** 自动分类推荐（PRD V1.5）：备注确认后按历史推荐并自动选中，用户仍可手改。 */
     private fun applyCategoryRecommendation(note: String) {
         if (currentType == 2) {
             return
@@ -350,9 +458,9 @@ class RecordActivity : ComponentActivity() {
         })
     }
 
-    private fun saveCurrentExpense() {
+    private fun saveCurrentExpense(finishAfterSave: Boolean) {
         if (currentType == 2) {
-            saveCurrentTransfer()
+            saveCurrentTransfer(finishAfterSave)
             return
         }
         val category = selectedCategory
@@ -370,27 +478,36 @@ class RecordActivity : ComponentActivity() {
             Toast.makeText(this, "金额必须大于 0", Toast.LENGTH_SHORT).show()
             return
         }
-        saveExpense(category, amount)
+        saveExpense(category, amount, finishAfterSave)
     }
 
-    private fun saveExpense(category: Category, amount: Double) {
-        viewModel?.save(currentType, amount, category.name, noteText, tagsText,
+    private fun saveExpense(category: Category, amount: Double, finishAfterSave: Boolean) {
+        val occurredAt = Date(selectedDateMillis)
+        val pendingReceipts = ArrayList(receiptUris)
+        val accountName = ACCOUNT_OPTIONS[accountIndex]
+        viewModel?.save(currentType, amount, category.name, occurredAt, noteText, tagsText, accountName,
                 { result ->
                     if (result is SaveResult.Success) {
-                        lastSavedExpense = result.expense
+                        val saved = result.expense
+                        lastSavedExpense = saved
                         savedCount++
-                        if (receiptUris.isNotEmpty() && lastSavedExpense != null && lastSavedExpense!!.id > 0L) {
-                            viewModel?.saveReceipts(lastSavedExpense!!.id,
-                                    ArrayList(receiptUris), { }, { error ->
+                        if (pendingReceipts.isNotEmpty() && saved.id > 0L) {
+                            viewModel?.saveReceipts(saved.id,
+                                    pendingReceipts, { }, { error ->
                                         Log.e(TAG, "saveReceipts failed", error)
                                     })
                         }
-                        // 记账成功即返回首页（明细页），用户可直接看到新账单
                         checkAnomalyQuietly(category.name)
-                        Toast.makeText(this,
-                                getString(R.string.record_saved_snackbar, category.name),
-                                Toast.LENGTH_SHORT).show()
-                        finishWithResult()
+                        QuickRecordWidgetProvider.updateAllWidgets(applicationContext)
+                        if (finishAfterSave) {
+                            Toast.makeText(this,
+                                    getString(R.string.record_saved_snackbar, category.name),
+                                    Toast.LENGTH_SHORT).show()
+                            finishWithResult()
+                        } else {
+                            resetFormForNextEntry()
+                            showUndoSnackbar(saved, getString(R.string.record_saved_snackbar, category.name))
+                        }
                         return@save
                     }
                     if (result is SaveResult.Invalid) {
@@ -403,8 +520,7 @@ class RecordActivity : ComponentActivity() {
                 })
     }
 
-    /** 转账保存（PRD §5.1.4）：不计入收支统计，撤销链路与普通记账一致。 */
-    private fun saveCurrentTransfer() {
+    private fun saveCurrentTransfer(finishAfterSave: Boolean) {
         val target = selectedTargetLedger
         if (target == null) {
             Toast.makeText(this, R.string.transfer_pick_required, Toast.LENGTH_SHORT).show()
@@ -420,13 +536,22 @@ class RecordActivity : ComponentActivity() {
             Toast.makeText(this, "金额必须大于 0", Toast.LENGTH_SHORT).show()
             return
         }
-        viewModel?.saveTransfer(target.id, amount, noteText,
+        val occurredAt = Date(selectedDateMillis)
+        val accountName = ACCOUNT_OPTIONS[accountIndex]
+        viewModel?.saveTransfer(target.id, amount, occurredAt, noteText, accountName,
                 { result ->
                     if (result is SaveResult.Success) {
-                        lastSavedExpense = result.expense
+                        val saved = result.expense
+                        lastSavedExpense = saved
                         savedCount++
-                        Toast.makeText(this, getString(R.string.transfer_saved_toast), Toast.LENGTH_SHORT).show()
-                        finishWithResult()
+                        QuickRecordWidgetProvider.updateAllWidgets(applicationContext)
+                        if (finishAfterSave) {
+                            Toast.makeText(this, getString(R.string.transfer_saved_toast), Toast.LENGTH_SHORT).show()
+                            finishWithResult()
+                        } else {
+                            resetFormForNextEntry()
+                            showUndoSnackbar(saved, getString(R.string.transfer_saved_toast))
+                        }
                         return@saveTransfer
                     }
                     if (result is SaveResult.Invalid) {
@@ -439,7 +564,38 @@ class RecordActivity : ComponentActivity() {
                 })
     }
 
-    /** 语音记账（PRD V2）：系统识别 → VoiceEntryPolicy 解析 → 自动填金额/分类/备注。 */
+    /** 「再记一笔」清空当前金额/备注/标签/票据，保留当前所选分类与日期，方便连续快速录入。 */
+    private fun resetFormForNextEntry() {
+        amountText = "0"
+        noteText = ""
+        tagsText = ""
+        receiptUris = emptyList()
+        if (currentType != 2) {
+            loadCategories()
+        }
+    }
+
+    /** 保存后即时撤销提示（PRD §5.1.3.2）：点「撤销」将刚记的账单移入回收站。 */
+    private fun showUndoSnackbar(savedExpense: Expense, message: String) {
+        val undoLabel = getString(R.string.undo)
+        val undoneToast = getString(R.string.record_undo_done)
+        lifecycleScope.launch {
+            val result = snackbarHostState.showSnackbar(
+                message = message,
+                actionLabel = undoLabel,
+                duration = SnackbarDuration.Short
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                viewModel?.undoSave(savedExpense, {
+                    QuickRecordWidgetProvider.updateAllWidgets(applicationContext)
+                    Toast.makeText(this@RecordActivity, undoneToast, Toast.LENGTH_SHORT).show()
+                }, { error ->
+                    Log.e(TAG, "undoSave failed", error)
+                })
+            }
+        }
+    }
+
     private fun startVoiceRecognition() {
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
         intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,
@@ -490,7 +646,6 @@ class RecordActivity : ComponentActivity() {
                 Toast.LENGTH_LONG).show()
     }
 
-    /** 大模型自动记账（PRD V2）：粘贴账单文本 → AI 解析草稿 → 确认后填表单。 */
     private fun startAiParsing() {
         val store = profileStore
         if (store == null || !store.isAiConfigured()) {
@@ -524,7 +679,6 @@ class RecordActivity : ComponentActivity() {
 
     private fun applyAiDraft(draft: AiEntryPolicy.AiDraft) {
         val sameType = (draft.type == currentType)
-        // 先设置 pendingSelectedCategoryName，确保跨收支类型切换触发异步 loadCategories 后能准确回填
         pendingSelectedCategoryName = draft.category.ifEmpty { null }
         switchType(draft.type)
         val amount = draft.amount
@@ -552,7 +706,6 @@ class RecordActivity : ComponentActivity() {
         finish()
     }
 
-    /** 记账成功后的异常消费检测：静默失败、同日同类只提醒一次（PRD §5.4）。 */
     private fun checkAnomalyQuietly(categoryName: String) {
         viewModel?.checkAnomaly(categoryName, { outcome ->
             if (!outcome.anomaly) {
@@ -573,10 +726,14 @@ class RecordActivity : ComponentActivity() {
 
     companion object {
         private const val TAG = "RecordActivity"
+        const val EXTRA_START_VOICE = "extra_start_voice"
+        val ACCOUNT_OPTIONS = listOf("微信", "支付宝", "银行卡", "现金")
         private const val KEY_TYPE = "record_type"
         private const val KEY_AMOUNT = "record_amount"
         private const val KEY_NOTE = "record_note"
         private const val KEY_TAGS = "record_tags"
+        private const val KEY_ACCOUNT_INDEX = "record_account_index"
+        private const val KEY_DATE_MILLIS = "record_date_millis"
         private const val KEY_RECEIPTS = "record_receipts"
         private const val KEY_CATEGORY = "record_category"
         private const val KEY_CATEGORY_LABEL = "record_category_label"

@@ -20,7 +20,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -29,6 +34,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -46,37 +52,51 @@ import com.example.recordexpenses.ui.theme.AmountFontFamily
 import com.example.recordexpenses.ui.theme.ExpenseRed
 import com.example.recordexpenses.ui.theme.IncomeGreen
 import com.github.mikephil.charting.charts.LineChart
+import com.github.mikephil.charting.charts.PieChart
 import com.github.mikephil.charting.components.Legend
 import com.github.mikephil.charting.components.XAxis
 import com.github.mikephil.charting.data.Entry
 import com.github.mikephil.charting.data.LineData
 import com.github.mikephil.charting.data.LineDataSet
+import com.github.mikephil.charting.data.PieData
+import com.github.mikephil.charting.data.PieDataSet
+import com.github.mikephil.charting.data.PieEntry
 import com.github.mikephil.charting.formatter.IndexAxisValueFormatter
+import com.github.mikephil.charting.formatter.PercentFormatter
 
 private val ChartExpenseColor = Color(0xFFF59E0B)
 private val ChartExpensePointColor = Color(0xFFD97706)
 private val ChartIncomeColor = Color(0xFF10B981)
 private val ChartIncomePointColor = Color(0xFF059669)
 
-private val typeTabLabels = listOf(0 to "支出分析", 1 to "收入分析")
-private val periodTabLabels = listOf(
-        ExpenseRepository.PERIOD_WEEK to "本周",
-        ExpenseRepository.PERIOD_MONTH to "本月",
-        ExpenseRepository.PERIOD_YEAR to "本年"
+private val PieSlicePalette = listOf(
+    Color(0xFFD97706),
+    Color(0xFF2563EB),
+    Color(0xFF059669),
+    Color(0xFFE11D48),
+    Color(0xFF7C3AED),
+    Color(0xFF0891B2),
+    Color(0xFF64748B)
 )
 
-/**
- * 图表页（现代数据看板升级版）：
- * 分段胶囊筛选器 + 环比徽标总览卡 + 渐变填充折线图 + 排名徽标 Top5 + 带彩色进度条的分类排行榜。
- */
+private val typeTabLabels = listOf(0 to "支出分析", 1 to "收入分析")
+private val periodTabLabels = listOf(
+        ExpenseRepository.PERIOD_WEEK to "按周",
+        ExpenseRepository.PERIOD_MONTH to "按月",
+        ExpenseRepository.PERIOD_YEAR to "按年"
+)
+
 @Composable
 fun ChartsScreen(
     currentType: Int,
     currentPeriod: Int,
+    periodOffset: Int = 0,
     chartData: ExpenseRepository.ChartData?,
     errorText: String?,
     onSwitchType: (Int) -> Unit,
-    onSwitchPeriod: (Int) -> Unit
+    onSwitchPeriod: (Int) -> Unit,
+    onPreviousPeriod: () -> Unit = {},
+    onNextPeriod: () -> Unit = {}
 ) {
     LazyColumn(
         modifier = Modifier
@@ -97,7 +117,6 @@ fun ChartsScreen(
                     fontWeight = FontWeight.ExtraBold,
                     modifier = Modifier.weight(1f)
                 )
-                // 收支分段胶囊
                 SegmentedRow(
                     options = typeTabLabels,
                     selectedKey = currentType,
@@ -112,6 +131,14 @@ fun ChartsScreen(
                 selectedKey = currentPeriod,
                 onSelect = onSwitchPeriod,
                 modifier = Modifier.fillMaxWidth()
+            )
+        }
+        item {
+            PeriodNavigatorBar(
+                periodLabel = chartData?.periodLabel?.ifEmpty { "当前周期" } ?: "加载中…",
+                canGoNext = periodOffset < 0,
+                onPrevious = onPreviousPeriod,
+                onNext = onNextPeriod
             )
         }
         if (errorText != null) {
@@ -132,11 +159,68 @@ fun ChartsScreen(
         }
         chartData?.let { data ->
             item { SummaryCard(currentType, data) }
+            if (data.rankings.isNotEmpty()) {
+                item { PieChartCard(currentType, data) }
+            }
             item { TrendChartCard(currentType, data) }
             if (currentType == ExpenseRepository.TYPE_EXPENSE) {
                 item { TopSpendDaysCard(data) }
             }
             item { RankingCard(currentType, data) }
+        }
+    }
+}
+
+@Composable
+private fun PeriodNavigatorBar(
+    periodLabel: String,
+    canGoNext: Boolean,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(
+                onClick = onPrevious,
+                modifier = Modifier.size(36.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                    contentDescription = "上一期",
+                    tint = MaterialTheme.colorScheme.onSurface
+                )
+            }
+            Text(
+                periodLabel,
+                modifier = Modifier.weight(1f),
+                textAlign = TextAlign.Center,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            IconButton(
+                onClick = onNext,
+                enabled = canGoNext,
+                modifier = Modifier
+                    .size(36.dp)
+                    .alpha(if (canGoNext) 1f else 0.3f)
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = "下一期",
+                    tint = MaterialTheme.colorScheme.onSurface
+                )
+            }
         }
     }
 }
@@ -241,7 +325,6 @@ private fun SummaryCard(currentType: Int, data: ExpenseRepository.ChartData) {
                 Spacer(Modifier.height(12.dp))
                 val change = data.totalAmount - data.previousTotalAmount
                 val percent = change / data.previousTotalAmount * 100
-                // 颜色按方向语义区分：支出增加或收入减少才是坏消息（红），反之绿色
                 val isBadNews = if (currentType == ExpenseRepository.TYPE_INCOME) {
                     change < 0
                 } else {
@@ -274,6 +357,88 @@ private fun SummaryCard(currentType: Int, data: ExpenseRepository.ChartData) {
 }
 
 @Composable
+private fun PieChartCard(currentType: Int, data: ExpenseRepository.ChartData) {
+    val isExpense = currentType == ExpenseRepository.TYPE_EXPENSE
+    val onSurfaceArgb = MaterialTheme.colorScheme.onSurface.toArgb()
+    val labelArgb = MaterialTheme.colorScheme.onSurfaceVariant.toArgb()
+    val surfaceArgb = MaterialTheme.colorScheme.surface.toArgb()
+
+    val pieData = remember(data.rankings, currentType) {
+        val topItems = data.rankings.take(6)
+        val restAmount = data.rankings.drop(6).sumOf { it.amount }
+        val entries = ArrayList<PieEntry>()
+        val colors = ArrayList<Int>()
+        topItems.forEachIndexed { idx, item ->
+            entries.add(PieEntry(item.amount.toFloat(), item.category))
+            colors.add(PieSlicePalette[idx % PieSlicePalette.size].toArgb())
+        }
+        if (restAmount > 0.0) {
+            entries.add(PieEntry(restAmount.toFloat(), "其他"))
+            colors.add(PieSlicePalette.last().toArgb())
+        }
+        val dataSet = PieDataSet(entries, "").apply {
+            this.colors = colors
+            sliceSpace = 2.5f
+            valueTextColor = Color.White.toArgb()
+            valueTextSize = 11f
+        }
+        PieData(dataSet).apply {
+            setValueFormatter(PercentFormatter())
+        }
+    }
+    val centerTitle = remember(data.totalAmount, currentType) {
+        (if (isExpense) "总支出\n¥" else "总收入\n¥") + String.format("%,.0f", data.totalAmount)
+    }
+
+    ChartCardContainer {
+        Column(Modifier.padding(18.dp)) {
+            Text(
+                if (isExpense) "支出结构占比" else "收入结构占比",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Spacer(Modifier.height(8.dp))
+            AndroidView(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(210.dp),
+                factory = { context ->
+                    PieChart(context).apply {
+                        description.isEnabled = false
+                        setUsePercentValues(true)
+                        isDrawHoleEnabled = true
+                        setHoleColor(surfaceArgb)
+                        holeRadius = 60f
+                        transparentCircleRadius = 64f
+                        setDrawCenterText(true)
+                        setCenterTextSize(13f)
+                        setCenterTextColor(onSurfaceArgb)
+                        setDrawEntryLabels(false)
+                        legend.verticalAlignment = Legend.LegendVerticalAlignment.CENTER
+                        legend.horizontalAlignment = Legend.LegendHorizontalAlignment.RIGHT
+                        legend.orientation = Legend.LegendOrientation.VERTICAL
+                        legend.setDrawInside(false)
+                        legend.textColor = labelArgb
+                        legend.textSize = 11.5f
+                    }
+                },
+                update = { chart ->
+                    chart.setHoleColor(surfaceArgb)
+                    chart.setCenterTextColor(onSurfaceArgb)
+                    chart.legend.textColor = labelArgb
+                    chart.centerText = centerTitle
+                    if (chart.data !== pieData) {
+                        chart.data = pieData
+                        chart.invalidate()
+                    }
+                }
+            )
+        }
+    }
+}
+
+@Composable
 private fun TrendChartCard(currentType: Int, data: ExpenseRepository.ChartData) {
     val isExpense = currentType == ExpenseRepository.TYPE_EXPENSE
     val chartLineColor = if (isExpense) ChartExpenseColor else ChartIncomeColor
@@ -281,7 +446,6 @@ private fun TrendChartCard(currentType: Int, data: ExpenseRepository.ChartData) 
     val labelColor = MaterialTheme.colorScheme.onSurfaceVariant.toArgb()
     val gridColor = MaterialTheme.colorScheme.outlineVariant.toArgb()
 
-    // DataSet 只在数据/类型变化时重建：AndroidView.update 每次重组都会进
     val lineData = remember(data.points, currentType) {
         val entries = data.points.mapIndexed { index, point ->
             Entry(index.toFloat(), point.amount.toFloat())
@@ -441,7 +605,7 @@ private fun RankingCard(currentType: Int, data: ExpenseRepository.ChartData) {
     ChartCardContainer {
         Column(Modifier.padding(18.dp)) {
             Text(
-                if (currentType == ExpenseRepository.TYPE_EXPENSE) "支出分类占比" else "收入分类占比",
+                if (currentType == ExpenseRepository.TYPE_EXPENSE) "支出分类排行榜" else "收入分类排行榜",
                 fontSize = 16.sp,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface

@@ -17,6 +17,14 @@ class DetailsViewModel(private val repository: ExpenseRepository) : ViewModel() 
         launchIo(onError, { repository.getMonthOverview(year, month) }) { onLoaded.accept(it) }
     }
 
+    fun switchLedger(ledgerId: Long, onDone: Runnable, onError: Consumer<Throwable>) {
+        launchIo(onError, { repository.setActiveLedger(ledgerId) }) { onDone.run() }
+    }
+
+    fun saveMonthlyBudget(ledgerId: Long, budget: Double, onDone: Runnable, onError: Consumer<Throwable>) {
+        launchIo(onError, { repository.setMonthlyBudget(ledgerId, budget) }) { onDone.run() }
+    }
+
     fun loadCategories(
         type: Int,
         onLoaded: Consumer<List<Category>>,

@@ -10,11 +10,10 @@ import java.util.Locale;
 /**
  * CSV 记账行解析器：不依赖 Android 框架，可在本地单元测试中直接覆盖。
  *
- * 解析规则与 DataTransferManager 的历史行为保持一致：
- * 5 列按 日期/分类/类型/金额/备注 映射，6 列及以上按第三方账单结构
- * 日期/类型/分类/金额/备注 映射；支持 yyyy-MM-dd、yyyy-MM-dd HH:mm:ss
- * 以及 yyyy年M月d日（含时分秒）四种日期格式；类型文本含“支”判支出、
- * 含“收”判收入。
+ * 解析规则：
+ * 1. 5 列本机历史格式：日期 / 分类 / 类型 / 金额 / 备注
+ * 2. 6-7 列本机增强格式（第 4 列为数值金额）：日期 / 分类 / 类型 / 金额 / 备注 / 账本 / 标签
+ * 3. 6 列及以上第三方账单格式（第 5 列为数值金额）：日期 / 类型 / 分类 / 账户 / 金额 / 备注
  */
 public final class CsvExpenseParser {
 
@@ -35,13 +34,22 @@ public final class CsvExpenseParser {
         public final int type;
         public final Date date;
         public final String note;
+        public final String ledgerName;
+        public final String tags;
 
         public ParsedRow(String category, double amount, int type, Date date, String note) {
+            this(category, amount, type, date, note, "", "");
+        }
+
+        public ParsedRow(String category, double amount, int type, Date date, String note,
+                         String ledgerName, String tags) {
             this.category = category;
             this.amount = amount;
             this.type = type;
             this.date = date;
             this.note = note;
+            this.ledgerName = ledgerName == null ? "" : ledgerName;
+            this.tags = tags == null ? "" : tags;
         }
     }
 
@@ -65,20 +73,29 @@ public final class CsvExpenseParser {
         }
     }
 
-    /** 导入预览统计：数据行的总数 / 可导入数 / 失败数与日期范围（不含表头行）。 */
+    /** 导入预览统计：数据行的总数 / 可导入数 / 失败数、日期范围与重复文件指纹预警。 */
     public static final class ImportStats {
         public final int totalLines;
         public final int validCount;
         public final int failedCount;
         public final Date minDate;
         public final Date maxDate;
+        public final String fileHash;
+        public final boolean duplicateFile;
 
         public ImportStats(int totalLines, int validCount, int failedCount, Date minDate, Date maxDate) {
+            this(totalLines, validCount, failedCount, minDate, maxDate, "", false);
+        }
+
+        public ImportStats(int totalLines, int validCount, int failedCount, Date minDate, Date maxDate,
+                           String fileHash, boolean duplicateFile) {
             this.totalLines = totalLines;
             this.validCount = validCount;
             this.failedCount = failedCount;
             this.minDate = minDate;
             this.maxDate = maxDate;
+            this.fileHash = fileHash == null ? "" : fileHash;
+            this.duplicateFile = duplicateFile;
         }
     }
 
@@ -135,12 +152,16 @@ public final class CsvExpenseParser {
             double amount = Double.parseDouble(cleanCell(values[schema.amountIndex]));
             String note = schema.noteIndex >= 0 && schema.noteIndex < values.length
                     ? cleanCell(values[schema.noteIndex]) : "";
+            String ledgerName = schema.ledgerIndex >= 0 && schema.ledgerIndex < values.length
+                    ? cleanCell(values[schema.ledgerIndex]) : "";
+            String tags = schema.tagsIndex >= 0 && schema.tagsIndex < values.length
+                    ? cleanCell(values[schema.tagsIndex]) : "";
             // isFinite 拒绝 "NaN"/"Infinity"：parseDouble 均可解析成功且 Infinity>0，
             // 一旦入库会让后续 SUM(amount) 统计全部失效
             if (category.isEmpty() || !Double.isFinite(amount) || amount <= 0) {
                 return ParseOutcome.fail("分类为空或金额不合法");
             }
-            return ParseOutcome.success(new ParsedRow(category, amount, type, date, note));
+            return ParseOutcome.success(new ParsedRow(category, amount, type, date, note, ledgerName, tags));
         } catch (Exception exception) {
             return ParseOutcome.fail("字段格式不合法");
         }
@@ -261,11 +282,36 @@ public final class CsvExpenseParser {
         return normalized;
     }
 
+    private static boolean isNumericAmountCell(String raw) {
+        String text = cleanCell(raw);
+        if (text.isEmpty()) {
+            return false;
+        }
+        try {
+            double v = Double.parseDouble(text);
+            return Double.isFinite(v);
+        } catch (NumberFormatException ignored) {
+            return false;
+        }
+    }
+
+    private static boolean isRecognizedTypeCell(String raw) {
+        String normalized = normalizeTypeText(raw);
+        return TYPE_EXPENSE_TEXT.equals(normalized)
+                || TYPE_INCOME_TEXT.equals(normalized)
+                || TYPE_TRANSFER_TEXT.equals(normalized);
+    }
+
     private static CsvSchema detectSchema(String[] values) {
         if (values.length >= 6) {
-            return new CsvSchema(0, 2, 1, 4, 5);
+            // 本机扩展格式（6/7列：日期,分类,类型,金额,备注[,账本,标签]）：第 3 列(index=2)为类型且第 4 列(index=3)为金额；
+            // 第三方 6 列格式（日期,类型,分类,账户,金额,备注）：第 2 列(index=1)为类型且第 5 列(index=4)为金额。
+            if (isRecognizedTypeCell(values[2]) && isNumericAmountCell(values[3])) {
+                return new CsvSchema(0, 1, 2, 3, 4, 5, values.length >= 7 ? 6 : -1);
+            }
+            return new CsvSchema(0, 2, 1, 4, 5, -1, -1);
         }
-        return new CsvSchema(0, 1, 2, 3, 4);
+        return new CsvSchema(0, 1, 2, 3, 4, -1, -1);
     }
 
     private static final class CsvSchema {
@@ -274,13 +320,18 @@ public final class CsvExpenseParser {
         final int typeIndex;
         final int amountIndex;
         final int noteIndex;
+        final int ledgerIndex;
+        final int tagsIndex;
 
-        CsvSchema(int dateIndex, int categoryIndex, int typeIndex, int amountIndex, int noteIndex) {
+        CsvSchema(int dateIndex, int categoryIndex, int typeIndex, int amountIndex,
+                  int noteIndex, int ledgerIndex, int tagsIndex) {
             this.dateIndex = dateIndex;
             this.categoryIndex = categoryIndex;
             this.typeIndex = typeIndex;
             this.amountIndex = amountIndex;
             this.noteIndex = noteIndex;
+            this.ledgerIndex = ledgerIndex;
+            this.tagsIndex = tagsIndex;
         }
     }
 }

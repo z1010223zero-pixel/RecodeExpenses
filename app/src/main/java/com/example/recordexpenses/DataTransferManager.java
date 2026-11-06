@@ -14,20 +14,28 @@ import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Calendar;
+import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 
 public class DataTransferManager {
 
-    private static final String[] HEADERS = {"日期", "分类", "类型", "金额", "备注"};
+    public static final int SCOPE_ALL_TIME = 0;
+    public static final int SCOPE_CURRENT_MONTH = 1;
+    public static final int SCOPE_CURRENT_YEAR = 2;
+
+    private static final String[] HEADERS = {"日期", "分类", "类型", "金额", "备注", "账本", "标签"};
     private static final String TYPE_EXPENSE = "支出";
     private static final String TYPE_INCOME = "收入";
     private static final Charset CHARSET_GBK = Charset.forName("GBK");
 
     private final Context context;
     private final ExpenseRepository expenseRepository;
+    private final ProfileStore profileStore;
     /** 导入/导出失败记录的可变状态，可能被不同 IO 协程线程访问，统一加锁。 */
     private final Object importLock = new Object();
     private final List<String> lastImportErrors = new ArrayList<>();
@@ -46,34 +54,109 @@ public class DataTransferManager {
     public DataTransferManager(Context context) {
         this.context = context.getApplicationContext();
         this.expenseRepository = new ExpenseRepository(this.context);
+        this.profileStore = new ProfileStore(this.context);
     }
 
-    // 为兼容现有调用，方法名保留，但实现改为 CSV。
+    // 为兼容现有调用，方法名保留，默认导出全部时间与全部账本。
     public void exportToExcel(Uri uri) throws Exception {
-        List<Expense> expenses = DatabaseProvider.getDatabase(context).expenseDao().getAllExpenses();
+        exportToExcel(uri, SCOPE_ALL_TIME, false);
+    }
+
+    /**
+     * 按时间范围（全部 / 本月 / 本年）与账本范围（全部账本 / 当前账本）筛选导出 CSV（PRD §5.6.1）。
+     *
+     * @return 实际导出的账单条数
+     */
+    public int exportToExcel(Uri uri, int timeScope, boolean currentLedgerOnly) throws Exception {
+        List<Expense> filtered = queryFilteredExpenses(timeScope, currentLedgerOnly);
         OutputStream outputStream = context.getContentResolver().openOutputStream(uri);
         if (outputStream == null) {
             throw new IllegalStateException("Output stream unavailable");
         }
-        // 机器格式固定 Locale.US，避免阿拉伯语等 locale 输出非 ASCII 数字导致无法回导
         SimpleDateFormat dateFormat = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US);
 
+        int count = 0;
         try (BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(outputStream, StandardCharsets.UTF_8))) {
             writer.write(String.join(",", HEADERS));
             writer.newLine();
-            for (Expense expense : expenses) {
+            for (Expense expense : filtered) {
                 if (expense.getDate() == null) {
-                    // date 列允许 NULL（历史脏数据），无日期无法导出，跳过
                     continue;
                 }
                 writer.write(exportLine(expense, dateFormat));
                 writer.newLine();
+                count++;
             }
             writer.flush();
         }
+        return count;
     }
 
-    /** 单行序列化；转账行类型写「转账」，转入账本以「转入:账本名」编码在备注列。 */
+    /** 生成全量 CSV 文本（供整包 ZIP 备份复用）。 */
+    public String buildFullCsvString() {
+        List<Expense> expenses = DatabaseProvider.getDatabase(context).expenseDao().getAllExpenses();
+        SimpleDateFormat dateFormat = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US);
+        StringBuilder sb = new StringBuilder();
+        sb.append(String.join(",", HEADERS)).append("\n");
+        for (Expense expense : expenses) {
+            if (expense.getDate() == null) {
+                continue;
+            }
+            sb.append(exportLine(expense, dateFormat)).append("\n");
+        }
+        return sb.toString();
+    }
+
+    private List<Expense> queryFilteredExpenses(int timeScope, boolean currentLedgerOnly) {
+        List<Expense> all = DatabaseProvider.getDatabase(context).expenseDao().getAllExpenses();
+        long targetLedgerId = currentLedgerOnly
+                ? expenseRepository.resolveWriteLedgerId()
+                : ExpenseRepository.ALL_LEDGERS_ID;
+
+        Date start = null;
+        Date end = null;
+        Calendar now = Calendar.getInstance();
+        if (timeScope == SCOPE_CURRENT_MONTH) {
+            Calendar s = Calendar.getInstance();
+            s.set(now.get(Calendar.YEAR), now.get(Calendar.MONTH), 1, 0, 0, 0);
+            s.set(Calendar.MILLISECOND, 0);
+            Calendar e = (Calendar) s.clone();
+            e.set(Calendar.DAY_OF_MONTH, e.getActualMaximum(Calendar.DAY_OF_MONTH));
+            e.set(Calendar.HOUR_OF_DAY, 23);
+            e.set(Calendar.MINUTE, 59);
+            e.set(Calendar.SECOND, 59);
+            e.set(Calendar.MILLISECOND, 999);
+            start = s.getTime();
+            end = e.getTime();
+        } else if (timeScope == SCOPE_CURRENT_YEAR) {
+            Calendar s = Calendar.getInstance();
+            s.set(now.get(Calendar.YEAR), Calendar.JANUARY, 1, 0, 0, 0);
+            s.set(Calendar.MILLISECOND, 0);
+            Calendar e = Calendar.getInstance();
+            e.set(now.get(Calendar.YEAR), Calendar.DECEMBER, 31, 23, 59, 59);
+            e.set(Calendar.MILLISECOND, 999);
+            start = s.getTime();
+            end = e.getTime();
+        }
+
+        List<Expense> result = new ArrayList<>();
+        for (Expense expense : all) {
+            Date d = expense.getDate();
+            if (d == null) {
+                continue;
+            }
+            if (targetLedgerId != ExpenseRepository.ALL_LEDGERS_ID && expense.getLedgerId() != targetLedgerId) {
+                continue;
+            }
+            if (start != null && end != null && (d.before(start) || d.after(end))) {
+                continue;
+            }
+            result.add(expense);
+        }
+        return result;
+    }
+
+    /** 单行序列化：输出 7 列（日期,分类,类型,金额,备注,账本,标签）。 */
     private String exportLine(Expense expense, SimpleDateFormat dateFormat) {
         String category = escapeCsv(expense.getCategory());
         String type;
@@ -93,8 +176,11 @@ public class DataTransferManager {
             type = TYPE_EXPENSE;
             note = escapeCsv(note);
         }
+        String ledgerName = ledgerNameById(expense.getLedgerId());
+        String escapedLedger = escapeCsv(ledgerName == null ? "" : ledgerName);
+        String escapedTags = escapeCsv(expense.getTags() == null ? "" : expense.getTags());
         return dateFormat.format(expense.getDate()) + "," + category + "," + type + ","
-                + expense.getAmount() + "," + note;
+                + expense.getAmount() + "," + note + "," + escapedLedger + "," + escapedTags;
     }
 
     private String ledgerNameById(Long ledgerId) {
@@ -119,6 +205,21 @@ public class DataTransferManager {
             }
         }
         return null;
+    }
+
+    private long resolveOrCreateLedgerByName(String name, long fallbackLedgerId) {
+        if (name == null || name.trim().isEmpty()) {
+            return fallbackLedgerId;
+        }
+        Long existing = findLedgerIdByName(name.trim());
+        if (existing != null) {
+            return existing;
+        }
+        try {
+            return expenseRepository.createLedger(name.trim());
+        } catch (Exception ignored) {
+            return fallbackLedgerId;
+        }
     }
 
     public List<String> getLastImportErrors() {
@@ -146,8 +247,6 @@ public class DataTransferManager {
         }
     }
 
-    // 单行修正重试：按原始行号定位失败行，用修正后的内容重新解析并写入。
-    // 修正后仍失败时保留修正后的内容，成功后该行从失败列表中移除。
     public RetryResult retryCorrectedRow(int lineNo, String correctedLine) {
         synchronized (importLock) {
             CsvRetryEngine.RetryOutcome outcome = CsvRetryEngine.retrySingleRow(
@@ -173,12 +272,11 @@ public class DataTransferManager {
     }
 
     private CsvRetryEngine.RowSink createRowSink() {
-        final long activeLedgerId = expenseRepository.resolveActiveLedgerId();
+        final long fallbackLedgerId = expenseRepository.resolveWriteLedgerId();
         return new CsvRetryEngine.RowSink() {
             @Override
             public void insert(CsvExpenseParser.ParsedRow row) throws Exception {
-                // 重试必须与首次导入走同一条组装逻辑，否则转账行会被写成普通支出
-                Expense expense = buildExpenseForInsert(row, activeLedgerId);
+                Expense expense = buildExpenseForInsert(row, fallbackLedgerId);
                 if (expense == null) {
                     throw new IllegalStateException("转账行缺少有效的「转入:账本名」标记");
                 }
@@ -187,13 +285,21 @@ public class DataTransferManager {
         };
     }
 
-    /** 首次导入与重试共用的行组装：转账行走转账分支，其余按收入/支出映射。 */
-    private Expense buildExpenseForInsert(CsvExpenseParser.ParsedRow row, long activeLedgerId) {
+    /** 首次导入与重试共用的行组装：支持行内指定账本名与标签，未指定时归入当前写入账本。 */
+    private Expense buildExpenseForInsert(CsvExpenseParser.ParsedRow row, long fallbackLedgerId) {
+        long targetLedgerId = resolveOrCreateLedgerByName(row.ledgerName, fallbackLedgerId);
         if (row.type == CsvExpenseParser.TYPE_TRANSFER) {
-            return buildTransferExpense(row, activeLedgerId);
+            Expense transfer = buildTransferExpense(row, targetLedgerId);
+            if (transfer != null && row.tags != null && !row.tags.isEmpty()) {
+                transfer.setTags(row.tags);
+            }
+            return transfer;
         }
         Expense expense = toExpense(row);
-        expense.setLedgerId(activeLedgerId);
+        expense.setLedgerId(targetLedgerId);
+        if (row.tags != null && !row.tags.isEmpty()) {
+            expense.setTags(row.tags);
+        }
         return expense;
     }
 
@@ -209,17 +315,12 @@ public class DataTransferManager {
         failedImportRows.add(new CsvRetryEngine.FailedRow(lineNo, line));
     }
 
-    /**
-     * 解析转账行：备注格式「转入:账本名 [原备注]」；转入账本不存在等
-     * 异常返回 null，由调用方记为失败行。
-     */
     private Expense buildTransferExpense(CsvExpenseParser.ParsedRow row, long activeLedgerId) {
         String note = row.note == null ? "" : row.note.trim();
         if (!note.startsWith(CsvExpenseParser.TRANSFER_NOTE_PREFIX)) {
             return null;
         }
         String rest = note.substring(CsvExpenseParser.TRANSFER_NOTE_PREFIX.length()).trim();
-        // 先把整段当作账本名匹配（兼容账本名本身含空格），失败再按第一个空格拆出备注
         Long toLedgerId = findLedgerIdByName(rest);
         String remainNote = "";
         if (toLedgerId == null) {
@@ -239,40 +340,39 @@ public class DataTransferManager {
         return expense;
     }
 
-    // 为兼容现有调用，方法名保留，但实现改为 CSV。
-
-    /** 导入预览：只读解析，不写库；统计行数与日期范围供用户确认。 */
+    /** 导入预览：只读解析，统计行数、日期范围并比对 SHA-256 文件指纹判断是否重复导入。 */
     public CsvExpenseParser.ImportStats analyzeImport(Uri uri) throws Exception {
-        InputStream inputStream = context.getContentResolver().openInputStream(uri);
-        if (inputStream == null) {
-            throw new IllegalStateException("Input stream unavailable");
-        }
-        String content;
-        try (InputStream stream = inputStream) {
-            content = decodeCsv(stream);
-        }
+        byte[] bytes = readAllBytes(uri);
+        String fileHash = sha256Hex(bytes);
+        boolean isDuplicate = profileStore.hasImportedCsvHash(fileHash);
+        String content = decodeCsvBytes(bytes);
         List<String> records = CsvExpenseParser.splitCsvRecords(content);
-        // 去掉表头行后交给预览统计
-        return CsvExpenseParser.analyzeLines(
+        CsvExpenseParser.ImportStats base = CsvExpenseParser.analyzeLines(
                 records.subList(records.isEmpty() ? 0 : 1, records.size()));
+        return new CsvExpenseParser.ImportStats(
+                base.totalLines,
+                base.validCount,
+                base.failedCount,
+                base.minDate,
+                base.maxDate,
+                fileHash,
+                isDuplicate
+        );
     }
 
     public int importFromExcel(Uri uri) throws Exception {
-        InputStream inputStream = context.getContentResolver().openInputStream(uri);
-        if (inputStream == null) {
-            throw new IllegalStateException("Input stream unavailable");
-        }
+        byte[] bytes = readAllBytes(uri);
+        return importFromCsvBytes(bytes);
+    }
+
+    public int importFromCsvBytes(byte[] bytes) {
+        String fileHash = sha256Hex(bytes);
         synchronized (importLock) {
-            String content;
-            try (InputStream stream = inputStream) {
-                content = decodeCsv(stream);
-            }
-            long activeLedgerId = expenseRepository.resolveActiveLedgerId();
+            String content = decodeCsvBytes(bytes);
+            long fallbackLedgerId = expenseRepository.resolveWriteLedgerId();
             lastImportErrors.clear();
             failedImportRows.clear();
 
-            // 先解析并收集全部可写入的行，再在单个事务里落库：
-            // 中途失败/进程被杀不会留下半截数据，也避免逐行提交的性能损失
             List<Expense> toInsert = new ArrayList<>();
             List<String> records = CsvExpenseParser.splitCsvRecords(content);
             int lineNo = 0;
@@ -286,7 +386,7 @@ public class DataTransferManager {
                     recordFailedLine(lineNo, line, parseResult.errorMessage);
                     continue;
                 }
-                Expense expense = buildExpenseForInsert(parseResult.row, activeLedgerId);
+                Expense expense = buildExpenseForInsert(parseResult.row, fallbackLedgerId);
                 if (expense == null) {
                     recordFailedLine(lineNo, line, "转账行缺少有效的「转入:账本名」标记");
                     continue;
@@ -300,19 +400,29 @@ public class DataTransferManager {
                         DatabaseProvider.getDatabase(context).expenseDao().insertExpense(expense);
                     }
                 });
+                profileStore.recordImportedCsvHash(fileHash);
             }
             return toInsert.size();
         }
     }
 
-    private String decodeCsv(InputStream inputStream) throws Exception {
-        ByteArrayOutputStream output = new ByteArrayOutputStream();
-        byte[] buffer = new byte[4096];
-        int read;
-        while ((read = inputStream.read(buffer)) != -1) {
-            output.write(buffer, 0, read);
+    private byte[] readAllBytes(Uri uri) throws Exception {
+        InputStream inputStream = context.getContentResolver().openInputStream(uri);
+        if (inputStream == null) {
+            throw new IllegalStateException("Input stream unavailable");
         }
-        byte[] bytes = output.toByteArray();
+        try (InputStream stream = inputStream) {
+            ByteArrayOutputStream output = new ByteArrayOutputStream();
+            byte[] buffer = new byte[4096];
+            int read;
+            while ((read = stream.read(buffer)) != -1) {
+                output.write(buffer, 0, read);
+            }
+            return output.toByteArray();
+        }
+    }
+
+    private String decodeCsvBytes(byte[] bytes) {
         String utf8 = new String(bytes, StandardCharsets.UTF_8);
         if (looksReadableCsv(utf8)) {
             return stripBom(utf8);
@@ -320,9 +430,23 @@ public class DataTransferManager {
         return stripBom(new String(bytes, CHARSET_GBK));
     }
 
+    private String sha256Hex(byte[] bytes) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] hash = digest.digest(bytes);
+            StringBuilder hex = new StringBuilder(hash.length * 2);
+            for (byte b : hash) {
+                hex.append(String.format(Locale.US, "%02x", b & 0xff));
+            }
+            return hex.toString();
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
     private boolean looksReadableCsv(String text) {
         String normalized = stripBom(text);
-        if (normalized.contains("�")) {
+        if (normalized.contains("")) {
             return false;
         }
         return normalized.contains("日期") || normalized.contains("收支") || normalized.contains("分类");
@@ -335,10 +459,6 @@ public class DataTransferManager {
         return text;
     }
 
-    /**
-     * 标准 CSV 转义：含逗号/引号/换行的字段整体加双引号，内部引号翻倍。
-     * 此前把逗号替换成全角、换行替换成空格会静默篡改内容，导致往返导入后与原文不一致。
-     */
     private String escapeCsv(String value) {
         if (value == null) {
             return "";

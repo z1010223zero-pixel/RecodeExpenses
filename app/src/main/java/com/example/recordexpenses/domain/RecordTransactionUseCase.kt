@@ -18,11 +18,12 @@ class RecordTransactionUseCase(
 
     fun execute(draft: TransactionDraft, ledgerId: Long): SaveResult {
         val missing = draft.missingFields()
-        val amount = draft.amount
+        val rawAmount = draft.amount
+        val exactAmount = if (rawAmount != null) MoneyMath.roundToCents(rawAmount) else null
         val category = draft.category?.trim()
         val occurredAt = draft.occurredAt
         if (missing.isNotEmpty()
-            || amount == null || amount <= 0
+            || exactAmount == null || exactAmount <= 0
             || category.isNullOrBlank() || occurredAt == null
         ) {
             return SaveResult.Invalid("请补充：" + missing.joinToString("、"))
@@ -32,17 +33,17 @@ class RecordTransactionUseCase(
         val expense = Expense(
             ledgerId,
             category,
-            amount,
+            exactAmount,
             draft.type.dbValue,
             occurredAt,
             draft.note.trim(),
-            "",
+            draft.accountName.trim(),
             draft.source.wireValue,
             STATUS_CONFIRMED,
             timestamp,
             timestamp
         )
-        expense.setTags(draft.tags)
+        expense.setTags(draft.tags.trim())
         store.insert(expense)
         return SaveResult.Success(expense)
     }

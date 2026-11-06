@@ -55,8 +55,18 @@ class DiscoverViewModel(
         onDone: Runnable,
         onError: Consumer<Throwable>
     ) {
+        saveDiary("", content, imageUris, onDone, onError)
+    }
+
+    fun saveDiary(
+        mood: String,
+        content: String,
+        imageUris: List<String>,
+        onDone: Runnable,
+        onError: Consumer<Throwable>
+    ) {
         launchIo(onError, {
-            repository.saveDiaryEntryToday("", content, imageUris.toList())
+            repository.saveDiaryEntryToday(mood, content, imageUris.toList())
         }) { onDone.run() }
     }
 
@@ -68,6 +78,28 @@ class DiscoverViewModel(
     ) {
         launchIo(onError, {
             repository.saveInspirationMessage(content, imageUris.toList())
+        }) { onDone.run() }
+    }
+
+    fun updateJournal(
+        journalId: Long,
+        mood: String,
+        content: String,
+        onDone: Runnable,
+        onError: Consumer<Throwable>
+    ) {
+        launchIo(onError, {
+            repository.updateJournalEntry(journalId, mood, content)
+        }) { onDone.run() }
+    }
+
+    fun deleteJournal(
+        journalId: Long,
+        onDone: Runnable,
+        onError: Consumer<Throwable>
+    ) {
+        launchIo(onError, {
+            repository.deleteJournalEntry(journalId)
         }) { onDone.run() }
     }
 
@@ -87,7 +119,8 @@ class DiscoverViewModel(
         }) { onResult.accept(it) }
     }
 
-    fun loadDailySummary(journalDate: String, onResult: Consumer<DailySummary>, onError: Consumer<Throwable>) {        launchIo(onError, {
+    fun loadDailySummary(journalDate: String, onResult: Consumer<DailySummary>, onError: Consumer<Throwable>) {
+        launchIo(onError, {
             val dayFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US)
             val parsed = dayFormat.parse(journalDate) ?: throw IllegalArgumentException("bad journalDate")
             val dayStart = Calendar.getInstance().apply {

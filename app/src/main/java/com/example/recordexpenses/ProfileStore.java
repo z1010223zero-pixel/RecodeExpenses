@@ -3,7 +3,9 @@ package com.example.recordexpenses;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import java.util.HashSet;
 import java.util.Locale;
+import java.util.Set;
 
 public class ProfileStore {
 
@@ -26,6 +28,8 @@ public class ProfileStore {
     private static final String KEY_AI_API_KEY = "ai_api_key";
     private static final String KEY_ACTIVE_LEDGER_ID = "active_ledger_id";
     private static final String KEY_DETAILS_AMOUNT_HIDDEN = "details_amount_hidden";
+    private static final String KEY_IMPORTED_CSV_HASHES = "imported_csv_hashes";
+    private static final String KEY_MONTHLY_BUDGET_PREFIX = "monthly_budget_";
 
     private final SharedPreferences preferences;
     private final SharedPreferences securePreferences;
@@ -39,7 +43,6 @@ public class ProfileStore {
         ensureDefaults();
     }
 
-    /** 一次性迁移：把历史版本存在 profile_prefs 里的敏感字段搬到 secure_prefs 并从旧文件清除。 */
     private void migrateSecretsToSecurePrefs() {
         if (preferences.contains(KEY_PIN_HASH) || preferences.contains(KEY_AI_API_KEY)) {
             SharedPreferences.Editor secureEdit = securePreferences.edit();
@@ -91,7 +94,6 @@ public class ProfileStore {
         preferences.edit().putBoolean(KEY_REMINDER_ENABLED, enabled).apply();
     }
 
-    /** 每日提醒时刻，"HH:mm"；未设置或非法时由调用方回退默认值。 */
     public String getReminderTime() {
         return preferences.getString(KEY_REMINDER_TIME, null);
     }
@@ -112,6 +114,32 @@ public class ProfileStore {
         preferences.edit().putLong(KEY_ACTIVE_LEDGER_ID, ledgerId).apply();
     }
 
+    /** 获取指定账本（或 ALL_LEDGERS_ID = -1L）的月度预算，未设置返回 0.0。 */
+    public double getMonthlyBudget(long ledgerId) {
+        String raw = preferences.getString(KEY_MONTHLY_BUDGET_PREFIX + ledgerId, "0");
+        if (raw == null || raw.isEmpty()) {
+            return 0D;
+        }
+        try {
+            double val = Double.parseDouble(raw);
+            return (Double.isFinite(val) && val > 0D) ? val : 0D;
+        } catch (NumberFormatException ignored) {
+            return 0D;
+        }
+    }
+
+    /** 设置指定账本的月度预算（传 <= 0 表示清除预算）。 */
+    public void setMonthlyBudget(long ledgerId, double amount) {
+        String key = KEY_MONTHLY_BUDGET_PREFIX + ledgerId;
+        if (!Double.isFinite(amount) || amount <= 0D) {
+            preferences.edit().remove(key).apply();
+        } else {
+            preferences.edit()
+                    .putString(key, String.format(Locale.US, "%.2f", amount))
+                    .apply();
+        }
+    }
+
     public boolean isDetailsAmountHidden() {
         return preferences.getBoolean(KEY_DETAILS_AMOUNT_HIDDEN, false);
     }
@@ -124,7 +152,6 @@ public class ProfileStore {
         preferences.edit().putBoolean(KEY_SECURITY_ENABLED, enabled).apply();
     }
 
-    /** 启动密码的摘要（v2 加盐或历史无盐 SHA-256）；null 表示未设置。 */
     public String getPinHash() {
         return securePreferences.getString(KEY_PIN_HASH, null);
     }
@@ -133,7 +160,6 @@ public class ProfileStore {
         securePreferences.edit().putString(KEY_PIN_HASH, pinHash).apply();
     }
 
-    /** PIN 连续失败次数（用于退避锁定），验证成功时清零。 */
     public int getPinFailCount() {
         return securePreferences.getInt(KEY_PIN_FAIL_COUNT, 0);
     }
@@ -142,7 +168,6 @@ public class ProfileStore {
         securePreferences.edit().putInt(KEY_PIN_FAIL_COUNT, count).apply();
     }
 
-    /** PIN 退避锁定截止时间戳（epoch 毫秒），0 表示未锁定。 */
     public long getPinLockoutUntil() {
         return securePreferences.getLong(KEY_PIN_LOCKOUT_UNTIL, 0L);
     }
@@ -151,7 +176,6 @@ public class ProfileStore {
         securePreferences.edit().putLong(KEY_PIN_LOCKOUT_UNTIL, lockoutUntil).apply();
     }
 
-    /** AI 记账服务配置（P6-2，OpenAI 兼容 chat/completions）；endpoint 为空视为未配置。 */
     public String getAiEndpoint() {
         return preferences.getString(KEY_AI_ENDPOINT, "");
     }
@@ -178,7 +202,6 @@ public class ProfileStore {
         return !getAiEndpoint().isEmpty() && !getAiModel().isEmpty();
     }
 
-    /** 一次性事件标记（如当日异常消费已提醒过），key 会带日期等上下文由调用方拼装。 */
     public boolean hasFlag(String key) {
         return preferences.getBoolean("flag_" + key, false);
     }
@@ -187,7 +210,24 @@ public class ProfileStore {
         preferences.edit().putBoolean("flag_" + key, true).apply();
     }
 
-    /** 退出登录时重置个人资料字段；账号 ID 与账单/账本数据保留。 */
+    public boolean hasImportedCsvHash(String sha256) {
+        if (sha256 == null || sha256.isEmpty()) {
+            return false;
+        }
+        Set<String> existing = preferences.getStringSet(KEY_IMPORTED_CSV_HASHES, null);
+        return existing != null && existing.contains(sha256);
+    }
+
+    public void recordImportedCsvHash(String sha256) {
+        if (sha256 == null || sha256.isEmpty()) {
+            return;
+        }
+        Set<String> existing = preferences.getStringSet(KEY_IMPORTED_CSV_HASHES, null);
+        Set<String> updated = existing == null ? new HashSet<>() : new HashSet<>(existing);
+        updated.add(sha256);
+        preferences.edit().putStringSet(KEY_IMPORTED_CSV_HASHES, updated).apply();
+    }
+
     public void resetProfile() {
         preferences.edit()
                 .putString(KEY_NICKNAME, context.getString(R.string.default_nickname))

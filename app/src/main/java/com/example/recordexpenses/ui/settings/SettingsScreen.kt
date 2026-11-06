@@ -35,6 +35,7 @@ import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -45,14 +46,16 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.recordexpenses.DataTransferManager
 import com.example.recordexpenses.R
 import com.example.recordexpenses.domain.PinLockPolicy
 import com.example.recordexpenses.ui.common.PageHeader
 import com.example.recordexpenses.ui.theme.IncomeGreen
 
-/** 设置页（现代分组卡片升级版）：统一 PageHeader + 纯白圆角分组卡 + 细腻分割线与右侧箭头。 */
+/** 设置页（现代分组卡片升级版）：统一 PageHeader + 纯白圆角分组卡 + 筛选导出 CSV 弹窗 + 整包 ZIP 备份恢复。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
@@ -72,8 +75,11 @@ fun SettingsScreen(
     onSetPin: (String) -> Unit,
     onDisablePin: (String) -> Unit,
     onSaveAiConfig: (String, String, String) -> Unit,
-    onExportClick: () -> Unit,
+    onExportClick: () -> Unit = {},
+    onExportScoped: (Int, Boolean) -> Unit = { _, _ -> onExportClick() },
     onImportClick: () -> Unit,
+    onExportBackupZipClick: () -> Unit = {},
+    onRestoreBackupZipClick: () -> Unit = {},
     onRecycleBinClick: () -> Unit,
     onCycleRemindersClick: () -> Unit,
     onAiConfigClick: () -> Unit,
@@ -87,6 +93,7 @@ fun SettingsScreen(
     var showDisablePinDialog by remember { mutableStateOf(false) }
     var showAiDialog by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
+    var showExportScopeDialog by remember { mutableStateOf(false) }
     val pinFormatError = stringResource(R.string.lock_pin_format_error)
     val pinMismatch = stringResource(R.string.lock_pin_mismatch)
 
@@ -111,14 +118,26 @@ fun SettingsScreen(
             SectionCard(title = stringResource(R.string.import_export)) {
                 SettingsRow(
                     title = stringResource(R.string.export_excel),
-                    subtitle = stringResource(R.string.export_desc),
-                    onClick = onExportClick
+                    subtitle = "支持按本月 / 本年 / 全部时间及账本范围筛选导出 CSV",
+                    onClick = { showExportScopeDialog = true }
                 )
                 RowDivider()
                 SettingsRow(
                     title = stringResource(R.string.import_excel),
                     subtitle = stringResource(R.string.import_desc),
                     onClick = onImportClick
+                )
+                RowDivider()
+                SettingsRow(
+                    title = "导出全量备份包（ZIP）",
+                    subtitle = "打包全部账单、手帐记录及票据/手帐图片，适合跨机完整迁移",
+                    onClick = onExportBackupZipClick
+                )
+                RowDivider()
+                SettingsRow(
+                    title = "从全量备份包恢复（ZIP）",
+                    subtitle = "一键导入备份包中的账单、手帐与本地图片附件",
+                    onClick = onRestoreBackupZipClick
                 )
                 RowDivider()
                 SettingsRow(
@@ -220,6 +239,16 @@ fun SettingsScreen(
         }
     }
 
+    if (showExportScopeDialog) {
+        ExportCsvScopeDialog(
+            onDismiss = { showExportScopeDialog = false },
+            onConfirm = { timeScope, currentLedgerOnly ->
+                showExportScopeDialog = false
+                onExportScoped(timeScope, currentLedgerOnly)
+            }
+        )
+    }
+
     if (showTimePicker) {
         val initial = reminderTime.split(":")
         val timePickerState = rememberTimePickerState(
@@ -309,6 +338,118 @@ fun SettingsScreen(
             }
         )
     }
+}
+
+@Composable
+private fun ExportCsvScopeDialog(
+    onDismiss: () -> Unit,
+    onConfirm: (Int, Boolean) -> Unit
+) {
+    var timeScope by remember { mutableIntStateOf(DataTransferManager.SCOPE_ALL_TIME) }
+    var currentLedgerOnly by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(24.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = {
+            Text(
+                "选择 CSV 导出范围",
+                fontWeight = FontWeight.Bold,
+                fontSize = 18.sp
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    "时间范围",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    val timeOptions = listOf(
+                        DataTransferManager.SCOPE_CURRENT_MONTH to "本月账单",
+                        DataTransferManager.SCOPE_CURRENT_YEAR to "本年账单",
+                        DataTransferManager.SCOPE_ALL_TIME to "全部时间"
+                    )
+                    timeOptions.forEach { (scopeVal, label) ->
+                        val selected = timeScope == scopeVal
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (selected) MaterialTheme.colorScheme.primaryContainer
+                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                            border = if (selected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { timeScope = scopeVal }
+                        ) {
+                            Text(
+                                label,
+                                fontSize = 12.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                textAlign = TextAlign.Center,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(vertical = 10.dp)
+                            )
+                        }
+                    }
+                }
+
+                Text(
+                    "账本范围",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    val ledgerOptions = listOf(
+                        false to "全部账本",
+                        true to "仅当前账本"
+                    )
+                    ledgerOptions.forEach { (onlyCurrent, label) ->
+                        val selected = currentLedgerOnly == onlyCurrent
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (selected) MaterialTheme.colorScheme.primaryContainer
+                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                            border = if (selected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { currentLedgerOnly = onlyCurrent }
+                        ) {
+                            Text(
+                                label,
+                                fontSize = 12.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                textAlign = TextAlign.Center,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(vertical = 10.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.cancel))
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(timeScope, currentLedgerOnly) }) {
+                Text("开始导出", fontWeight = FontWeight.Bold)
+            }
+        }
+    )
 }
 
 @Composable

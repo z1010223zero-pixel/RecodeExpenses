@@ -1,9 +1,9 @@
 package com.example.recordexpenses.ui.details
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -27,22 +28,26 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.ArrowDropDown
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.PieChart
 import androidx.compose.material.icons.outlined.Receipt
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -67,6 +72,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
@@ -75,10 +81,15 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.recordexpenses.CategoryCatalog
+import com.example.recordexpenses.ExpenseRepository
 import com.example.recordexpenses.R
+import com.example.recordexpenses.RecordActivity
+import com.example.recordexpenses.domain.BudgetPolicy
+import com.example.recordexpenses.domain.MoneyMath
 import com.example.recordexpenses.model.Category
 import com.example.recordexpenses.model.Expense
 import com.example.recordexpenses.model.ExpenseImage
+import com.example.recordexpenses.model.Ledger
 import com.example.recordexpenses.ui.common.CategoryBadge
 import com.example.recordexpenses.ui.common.resolveCategoryVisual
 import com.example.recordexpenses.ui.discover.UriImage
@@ -93,13 +104,11 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** 明细列表行：日分组头或账单条目。 */
 sealed interface DetailsRow {
     data class GroupHeader(val date: Date, val incomeTotal: Double, val expenseTotal: Double) : DetailsRow
     data class Entry(val expense: Expense) : DetailsRow
 }
 
-/** 账单编辑弹窗状态（字段可观察，供系统日期/时间选择器回写）。 */
 class ExpenseEditorState(
         val expense: Expense,
         val categories: List<Category>,
@@ -107,15 +116,24 @@ class ExpenseEditorState(
         initialCategory: String,
         initialAmount: String,
         initialDate: Date,
-        initialNote: String
+        initialNote: String,
+        initialTags: String = "",
+        initialAccountName: String = "微信"
 ) {
     var categoryName by mutableStateOf(initialCategory)
     var amountText by mutableStateOf(initialAmount)
     var date by mutableStateOf(initialDate)
     var note by mutableStateOf(initialNote)
+    var tags by mutableStateOf(initialTags)
+    var accountName by mutableStateOf(initialAccountName)
+
+    fun cycleAccount() {
+        val options = RecordActivity.ACCOUNT_OPTIONS
+        val currentIdx = options.indexOf(accountName)
+        accountName = options[(currentIdx + 1) % options.size]
+    }
 
     companion object {
-        /** 金额转可编辑文本（去掉多余的 0）。 */
         fun normalizeAmountText(amount: Double): String {
             var value = String.format(Locale.US, "%.2f", amount)
             while (value.contains(".") && (value.endsWith("0") || value.endsWith("."))) {
@@ -130,10 +148,8 @@ class ExpenseEditorState(
     }
 }
 
-/** 账单明细弹窗状态（票据异步加载后更新）。 */
 data class ExpenseDetailUi(val expense: Expense, val receipts: List<ExpenseImage>)
 
-/** 按日分组：转账（type=2）不计入日收支合计（PRD §5.1.4）。 */
 fun groupDetailsRows(expenses: List<Expense>): List<DetailsRow> {
     if (expenses.isEmpty()) {
         return emptyList()
@@ -141,8 +157,8 @@ fun groupDetailsRows(expenses: List<Expense>): List<DetailsRow> {
     val keyFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US)
     class DayBucket(val date: Date) {
         val items = ArrayList<Expense>()
-        var incomeTotal = 0.0
-        var expenseTotal = 0.0
+        var incomeCents = 0L
+        var expenseCents = 0L
     }
     val buckets = LinkedHashMap<String, DayBucket>()
     for (expense in expenses) {
@@ -151,13 +167,19 @@ fun groupDetailsRows(expenses: List<Expense>): List<DetailsRow> {
         val bucket = buckets.getOrPut(key) { DayBucket(date) }
         bucket.items.add(expense)
         when (expense.type) {
-            0 -> bucket.expenseTotal += expense.amount
-            1 -> bucket.incomeTotal += expense.amount
+            0 -> bucket.expenseCents += MoneyMath.toCents(expense.amount)
+            1 -> bucket.incomeCents += MoneyMath.toCents(expense.amount)
         }
     }
     val rows = ArrayList<DetailsRow>()
     for (bucket in buckets.values) {
-        rows.add(DetailsRow.GroupHeader(bucket.date, bucket.incomeTotal, bucket.expenseTotal))
+        rows.add(
+            DetailsRow.GroupHeader(
+                bucket.date,
+                MoneyMath.fromCents(bucket.incomeCents),
+                MoneyMath.fromCents(bucket.expenseCents)
+            )
+        )
         for (expense in bucket.items) {
             rows.add(DetailsRow.Entry(expense))
         }
@@ -165,36 +187,47 @@ fun groupDetailsRows(expenses: List<Expense>): List<DetailsRow> {
     return rows
 }
 
-/** 千分位金额（结余卡/列表金额用，对齐 ¥1,240.00 样式）。 */
 fun formatAmountWithComma(amount: Double): String =
         String.format(Locale.getDefault(), "%,.2f", amount)
 
-/** 兼容旧调用的分类主色查询。 */
 fun categoryColor(name: String): Color = resolveCategoryVisual(name).containerColor
 
-/**
- * 明细页（现代卡片式升级版）：
- * 紧凑品牌顶栏 + 双栏收支对比结余大卡 + 矢量图标快捷胶囊 + 独立圆角白卡账单列表。
- */
 @Composable
 fun DetailsScreen(
         year: Int,
         month: Int,
         income: Double,
         expense: Double,
+        monthlyBudget: Double = 0.0,
         amountsHidden: Boolean,
+        activeLedgerId: Long = 1L,
+        activeLedgerName: String = "个人账本",
+        ledgers: List<Ledger> = emptyList(),
+        ledgerPickerVisible: Boolean = false,
+        budgetDialogVisible: Boolean = false,
+        searchVisible: Boolean = false,
+        searchKeyword: String = "",
         rows: List<DetailsRow>,
         editorState: ExpenseEditorState?,
         detail: ExpenseDetailUi?,
         actionsExpense: Expense?,
         deleteTarget: Expense?,
         editorNoteVisible: Boolean,
+        editorTagsVisible: Boolean = false,
         onSelectMonth: () -> Unit,
+        onOpenLedgerPicker: () -> Unit = {},
+        onDismissLedgerPicker: () -> Unit = {},
+        onSwitchLedger: (Long, String) -> Unit = { _, _ -> },
+        onOpenLedgerManage: () -> Unit = {},
+        onOpenBudgetDialog: () -> Unit = {},
+        onDismissBudgetDialog: () -> Unit = {},
+        onSaveBudget: (Double) -> Unit = {},
         onToggleVisibility: () -> Unit,
         onOpenBill: () -> Unit,
         onOpenCharts: () -> Unit,
         onOpenRecord: () -> Unit,
-        onOpenMore: () -> Unit,
+        onToggleSearch: () -> Unit = {},
+        onSearchKeywordChange: (String) -> Unit = {},
         onItemClick: (Expense) -> Unit,
         onItemLongClick: (Expense) -> Unit,
         onSwipePreviousMonth: () -> Unit,
@@ -206,6 +239,9 @@ fun DetailsScreen(
         onEditorEditNote: () -> Unit,
         onEditorNoteConfirm: (String) -> Unit,
         onEditorNoteDismiss: () -> Unit,
+        onEditorEditTags: () -> Unit = {},
+        onEditorTagsConfirm: (String) -> Unit = {},
+        onEditorTagsDismiss: () -> Unit = {},
         onEditorDone: (ExpenseEditorState) -> Unit,
         onDetailDismiss: () -> Unit,
         onActionsDismiss: () -> Unit,
@@ -223,17 +259,27 @@ fun DetailsScreen(
                 month = month,
                 income = income,
                 expense = expense,
+                monthlyBudget = monthlyBudget,
                 amountsHidden = amountsHidden,
+                activeLedgerName = activeLedgerName,
+                searchVisible = searchVisible,
+                searchKeyword = searchKeyword,
                 onSelectMonth = onSelectMonth,
+                onOpenLedgerPicker = onOpenLedgerPicker,
+                onOpenBudgetDialog = onOpenBudgetDialog,
                 onToggleVisibility = onToggleVisibility,
                 onOpenBill = onOpenBill,
                 onOpenCharts = onOpenCharts,
                 onOpenRecord = onOpenRecord,
-                onOpenMore = onOpenMore
+                onToggleSearch = onToggleSearch,
+                onSearchKeywordChange = onSearchKeywordChange
         )
         Box(modifier = Modifier.weight(1f)) {
             if (rows.isEmpty()) {
-                EmptyListView(onOpenRecord = onOpenRecord)
+                EmptyListView(
+                    isSearching = searchKeyword.isNotBlank(),
+                    onOpenRecord = onOpenRecord
+                )
             } else {
                 DetailsList(
                         rows = rows,
@@ -248,6 +294,25 @@ fun DetailsScreen(
         }
     }
 
+    if (ledgerPickerVisible) {
+        LedgerQuickPickerDialog(
+            activeLedgerId = activeLedgerId,
+            ledgers = ledgers,
+            onDismiss = onDismissLedgerPicker,
+            onSelectLedger = onSwitchLedger,
+            onOpenManage = onOpenLedgerManage
+        )
+    }
+
+    if (budgetDialogVisible) {
+        BudgetConfigDialog(
+            ledgerName = activeLedgerName,
+            initialBudget = monthlyBudget,
+            onDismiss = onDismissBudgetDialog,
+            onConfirm = onSaveBudget
+        )
+    }
+
     editorState?.let { state ->
         ExpenseEditorDialog(
                 state = state,
@@ -255,6 +320,7 @@ fun DetailsScreen(
                 onCategoryClick = onEditorCategoryClick,
                 onPickTime = onEditorPickTime,
                 onEditNote = onEditorEditNote,
+                onEditTags = onEditorEditTags,
                 onDone = { onEditorDone(state) }
         )
     }
@@ -266,6 +332,16 @@ fun DetailsScreen(
                 placeholder = stringResource(R.string.note_hint),
                 onDismiss = onEditorNoteDismiss,
                 onConfirm = onEditorNoteConfirm
+        )
+    }
+
+    if (editorTagsVisible && editorState != null) {
+        TextInputDialog(
+                title = stringResource(R.string.tags_title),
+                initialValue = editorState.tags,
+                placeholder = stringResource(R.string.tags_hint),
+                onDismiss = onEditorTagsDismiss,
+                onConfirm = onEditorTagsConfirm
         )
     }
 
@@ -361,32 +437,73 @@ private fun DetailsHeader(
         month: Int,
         income: Double,
         expense: Double,
+        monthlyBudget: Double,
         amountsHidden: Boolean,
+        activeLedgerName: String,
+        searchVisible: Boolean,
+        searchKeyword: String,
         onSelectMonth: () -> Unit,
+        onOpenLedgerPicker: () -> Unit,
+        onOpenBudgetDialog: () -> Unit,
         onToggleVisibility: () -> Unit,
         onOpenBill: () -> Unit,
         onOpenCharts: () -> Unit,
         onOpenRecord: () -> Unit,
-        onOpenMore: () -> Unit
+        onToggleSearch: () -> Unit,
+        onSearchKeywordChange: (String) -> Unit
 ) {
     Column(
             modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 12.dp)
     ) {
-        // 顶部标题与月份切换胶囊
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                        stringResource(R.string.app_name),
+            Text(
+                    stringResource(R.string.app_name),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontSize = 21.sp,
+                    fontWeight = FontWeight.ExtraBold
+            )
+            Spacer(Modifier.width(8.dp))
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable(onClick = onOpenLedgerPicker)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.AccountBalanceWallet,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        activeLedgerName,
                         color = MaterialTheme.colorScheme.onSurface,
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.ExtraBold
-                )
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Icon(
+                        imageVector = Icons.Outlined.ArrowDropDown,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
             }
+            Spacer(Modifier.weight(1f))
             Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.primaryContainer,
@@ -396,35 +513,35 @@ private fun DetailsHeader(
                         .clickable(onClick = onSelectMonth)
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.DateRange,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(15.dp)
                     )
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(5.dp))
                     Text(
                             stringResource(R.string.details_month_title, year, month + 1),
                             color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            fontSize = 14.sp,
+                            fontSize = 13.sp,
                             fontWeight = FontWeight.Bold
                     )
                     Icon(
                         imageVector = Icons.Outlined.ArrowDropDown,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(17.dp)
                     )
                 }
             }
         }
 
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(12.dp))
 
-        // 核心结余大卡（纯白表面 + 细腻边框 + 收支双栏小卡）
+        // 核心结余大卡（内嵌月度预算进度监控条）
         Surface(
                 shape = RoundedCornerShape(24.dp),
                 color = MaterialTheme.colorScheme.surface,
@@ -439,10 +556,10 @@ private fun DetailsHeader(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                            stringResource(R.string.details_balance_title),
+                            stringResource(R.string.details_balance_title) + " · $activeLedgerName",
                             modifier = Modifier.weight(1f),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = 13.sp,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.Medium
                     )
                     Surface(
@@ -465,9 +582,7 @@ private fun DetailsHeader(
                     }
                 }
                 Spacer(Modifier.height(4.dp))
-                val balance = income - expense
-                // 浮点累加误差会让收支相抵显示成 "-¥0.00"，小于半分即视为 0
-                val displayBalance = if (Math.abs(balance) < 0.005) 0.0 else balance
+                val displayBalance = MoneyMath.subtractExact(income, expense)
                 Text(
                         if (amountsHidden) stringResource(R.string.amount_hidden_mask)
                         else (if (displayBalance < 0) "-" else "") + "¥" + formatAmountWithComma(Math.abs(displayBalance)),
@@ -498,12 +613,20 @@ private fun DetailsHeader(
                         modifier = Modifier.weight(1f)
                     )
                 }
+                Spacer(Modifier.height(12.dp))
+                MonthlyBudgetStrip(
+                    year = year,
+                    month = month,
+                    monthlyBudget = monthlyBudget,
+                    spent = expense,
+                    amountsHidden = amountsHidden,
+                    onClick = onOpenBudgetDialog
+                )
             }
         }
 
         Spacer(Modifier.height(12.dp))
 
-        // 四个快捷功能入口胶囊（带矢量图标）
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             HeaderPill(
                 label = stringResource(R.string.details_action_bill),
@@ -525,13 +648,326 @@ private fun DetailsHeader(
                 onClick = onOpenRecord
             )
             HeaderPill(
-                label = stringResource(R.string.details_action_more),
-                icon = Icons.Outlined.MoreHoriz,
+                label = if (searchVisible) "收起" else "搜索",
+                icon = Icons.Outlined.Search,
+                highlighted = searchVisible,
                 modifier = Modifier.weight(1f),
-                onClick = onOpenMore
+                onClick = onToggleSearch
+            )
+        }
+
+        AnimatedVisibility(visible = searchVisible) {
+            OutlinedTextField(
+                value = searchKeyword,
+                onValueChange = onSearchKeywordChange,
+                placeholder = { Text("搜分类、备注、账户或 #标签…", fontSize = 13.sp) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Outlined.Search,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
+                trailingIcon = {
+                    if (searchKeyword.isNotEmpty()) {
+                        IconButton(onClick = { onSearchKeywordChange("") }) {
+                            Icon(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp)
             )
         }
     }
+}
+
+/** 结余卡底部的月度预算进度监控条（支持点击设置预算，按 80%/100% 变色预警）。 */
+@Composable
+private fun MonthlyBudgetStrip(
+    year: Int,
+    month: Int,
+    monthlyBudget: Double,
+    spent: Double,
+    amountsHidden: Boolean,
+    onClick: () -> Unit
+) {
+    val remainDays = remember(year, month) { BudgetPolicy.remainingDaysInMonth(year, month) }
+    val status = remember(monthlyBudget, spent, remainDays) {
+        BudgetPolicy.evaluate(monthlyBudget, spent, remainDays)
+    }
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+    ) {
+        if (status.level == BudgetPolicy.BudgetLevel.UNSET) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "🎯 点击设置本月支出预算，实时掌控消费进度",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    "去设置 ›",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+        } else {
+            val barColor = when (status.level) {
+                BudgetPolicy.BudgetLevel.OVER_BUDGET -> ExpenseRed
+                BudgetPolicy.BudgetLevel.WARNING -> Color(0xFFD97706)
+                else -> IncomeGreen
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val title = if (amountsHidden) {
+                        "本月预算：****"
+                    } else if (status.remaining >= 0) {
+                        "预算剩余 ¥${formatAmountWithComma(status.remaining)}"
+                    } else {
+                        "已超支 ¥${formatAmountWithComma(Math.abs(status.remaining))}"
+                    }
+                    Text(
+                        title,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (status.level == BudgetPolicy.BudgetLevel.OVER_BUDGET) ExpenseRed
+                        else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f)
+                    )
+                    val rightLabel = if (amountsHidden) {
+                        "****"
+                    } else if (status.dailyAllowance > 0.0) {
+                        String.format(Locale.getDefault(), "已用 %.0f%% · 日均可花 ¥%,.0f",
+                            status.usedPercent, status.dailyAllowance)
+                    } else {
+                        String.format(Locale.getDefault(), "总预算 ¥%,.0f（%.0f%%）",
+                            status.budget, status.usedPercent)
+                    }
+                    Text(
+                        rightLabel,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(status.usedRatio.coerceAtLeast(0.03f))
+                            .fillMaxHeight()
+                            .clip(CircleShape)
+                            .background(barColor)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BudgetConfigDialog(
+    ledgerName: String,
+    initialBudget: Double,
+    onDismiss: () -> Unit,
+    onConfirm: (Double) -> Unit
+) {
+    var text by remember(initialBudget) {
+        mutableStateOf(
+            if (initialBudget > 0.0) ExpenseEditorState.normalizeAmountText(initialBudget) else ""
+        )
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(24.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = {
+            Text(
+                "设置月度预算 · $ledgerName",
+                fontWeight = FontWeight.Bold,
+                fontSize = 18.sp
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "输入每月支出预算上限（元），留空或填 0 可清除预算。",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it.filter { ch -> ch.isDigit() || ch == '.' }.take(12) },
+                    placeholder = { Text("例如：3000") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        dismissButton = {
+            Row {
+                if (initialBudget > 0.0) {
+                    TextButton(onClick = { onConfirm(0.0) }) {
+                        Text("清除预算", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+                TextButton(onClick = onDismiss) {
+                    Text(stringResource(R.string.cancel))
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val parsed = text.trim().toDoubleOrNull() ?: 0.0
+                onConfirm(parsed)
+            }) {
+                Text(stringResource(R.string.confirm), fontWeight = FontWeight.Bold)
+            }
+        }
+    )
+}
+
+@Composable
+private fun LedgerQuickPickerDialog(
+    activeLedgerId: Long,
+    ledgers: List<Ledger>,
+    onDismiss: () -> Unit,
+    onSelectLedger: (Long, String) -> Unit,
+    onOpenManage: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(24.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = {
+            Text(
+                "切换统计账本",
+                fontWeight = FontWeight.Bold,
+                fontSize = 18.sp
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                val isAllSelected = activeLedgerId == ExpenseRepository.ALL_LEDGERS_ID
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (isAllSelected) MaterialTheme.colorScheme.primaryContainer
+                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { onSelectLedger(ExpenseRepository.ALL_LEDGERS_ID, "全部账本") }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "全部账本（汇总视图）",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                "汇总展示名下所有账本的收入与支出",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (isAllSelected) {
+                            Text(
+                                "当前",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+                ledgers.forEach { ledger ->
+                    val selected = ledger.id == activeLedgerId
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (selected) MaterialTheme.colorScheme.primaryContainer
+                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { onSelectLedger(ledger.id, ledger.name) }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                ledger.name,
+                                modifier = Modifier.weight(1f),
+                                fontSize = 15.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            if (selected) {
+                                Text(
+                                    "当前",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onOpenManage) {
+                Text("管理/新建账本", fontWeight = FontWeight.SemiBold)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.cancel))
+            }
+        }
+    )
 }
 
 @Composable
@@ -787,6 +1223,7 @@ private fun ExpenseRow(
     onLongClick: () -> Unit
 ) {
     val note = expense.note?.trim().orEmpty()
+    val account = expense.accountName?.trim().orEmpty()
     val timeText = expense.date?.let { SimpleDateFormat("HH:mm", Locale.getDefault()).format(it) }.orEmpty()
     val tags = expense.tags
         ?.split(",")
@@ -850,6 +1287,20 @@ private fun ExpenseRow(
                                 fontSize = 12.sp
                         )
                     }
+                    if (account.isNotEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                        ) {
+                            Text(
+                                account,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
                     tags.take(3).forEach { tag ->
                         Surface(
                             shape = RoundedCornerShape(6.dp),
@@ -888,7 +1339,6 @@ private fun ExpenseRow(
     }
 }
 
-/** combinedClickable 需要 ExperimentalFoundationApi，统一封装减少注解散布。 */
 @OptIn(ExperimentalFoundationApi::class)
 private fun Modifier.combinedClickableCompatible(
         onClick: () -> Unit,
@@ -896,7 +1346,7 @@ private fun Modifier.combinedClickableCompatible(
 ): Modifier = this.combinedClickable(onClick = onClick, onLongClick = onLongClick)
 
 @Composable
-private fun EmptyListView(onOpenRecord: () -> Unit) {
+private fun EmptyListView(isSearching: Boolean = false, onOpenRecord: () -> Unit) {
     Column(
             modifier = Modifier
                     .fillMaxSize()
@@ -911,7 +1361,7 @@ private fun EmptyListView(onOpenRecord: () -> Unit) {
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
-                    imageVector = Icons.Outlined.Receipt,
+                    imageVector = if (isSearching) Icons.Outlined.Search else Icons.Outlined.Receipt,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(34.dp)
@@ -920,44 +1370,47 @@ private fun EmptyListView(onOpenRecord: () -> Unit) {
         }
         Spacer(Modifier.height(14.dp))
         Text(
-                stringResource(R.string.details_empty_hint),
+                if (isSearching) "没有找到匹配的账单" else stringResource(R.string.details_empty_hint),
                 color = MaterialTheme.colorScheme.onSurface,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold
         )
         Spacer(Modifier.height(6.dp))
         Text(
-                "轻点下方按钮，5 秒快速记下一笔收支",
+                if (isSearching) "试试更换分类、备注或标签关键字"
+                else "轻点下方按钮，5 秒快速记下一笔收支",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 12.sp,
                 textAlign = TextAlign.Center
         )
-        Spacer(Modifier.height(16.dp))
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.primaryContainer,
-            shadowElevation = 2.dp,
-            modifier = Modifier
-                .clip(RoundedCornerShape(20.dp))
-                .clickable(onClick = onOpenRecord)
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
+        if (!isSearching) {
+            Spacer(Modifier.height(16.dp))
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.primaryContainer,
+                shadowElevation = 2.dp,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(20.dp))
+                    .clickable(onClick = onOpenRecord)
             ) {
-                Icon(
-                    imageVector = Icons.Filled.Add,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    stringResource(R.string.details_action_record),
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold
-                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Add,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        stringResource(R.string.details_action_record),
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
         }
     }
@@ -970,9 +1423,10 @@ private fun ExpenseEditorDialog(
         onCategoryClick: (Category) -> Unit,
         onPickTime: () -> Unit,
         onEditNote: () -> Unit,
+        onEditTags: () -> Unit,
         onDone: () -> Unit
 ) {
-    val timeFormat = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()) }
+    val timeFormat = remember { SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()) }
     Dialog(
             onDismissRequest = onDismiss,
             properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -1021,22 +1475,39 @@ private fun ExpenseEditorDialog(
                     Row(
                             modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    .padding(horizontal = 14.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant,
                             modifier = Modifier
-                                .weight(1f)
+                                .weight(1.05f)
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable(onClick = onPickTime)
                         ) {
                             Text(
                                     "🕒 " + timeFormat.format(state.date),
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 9.dp),
                                     color = MaterialTheme.colorScheme.onSurface,
-                                    fontSize = 12.sp,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier
+                                .weight(0.9f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { state.cycleAccount() }
+                        ) {
+                            Text(
+                                    "💳 " + state.accountName,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 9.dp),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontSize = 11.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                             )
@@ -1050,11 +1521,29 @@ private fun ExpenseEditorDialog(
                                 .clickable(onClick = onEditNote)
                         ) {
                             Text(
-                                    if (state.note.isBlank()) "✏️ " + stringResource(R.string.add_note_hint)
+                                    if (state.note.isBlank()) "✏️ 备注"
                                     else "✏️ " + state.note.trim(),
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 9.dp),
                                     color = MaterialTheme.colorScheme.onSurface,
-                                    fontSize = 12.sp,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier
+                                .weight(0.9f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable(onClick = onEditTags)
+                        ) {
+                            Text(
+                                    if (state.tags.isBlank()) "🏷️ 标签"
+                                    else "🏷️ #" + state.tags.trim(),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 9.dp),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontSize = 11.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                             )
@@ -1105,7 +1594,7 @@ private fun CategoryCell(category: Category, selected: Boolean, onClick: () -> U
             categoryName = category.name,
             iconResId = category.iconResId,
             size = 50.dp,
-            iconSize = 24.dp,
+            iconResId.let { 24.dp },
             selected = selected
         )
         Spacer(Modifier.height(6.dp))
@@ -1158,6 +1647,11 @@ private fun ExpenseDetailDialog(detail: ExpenseDetailUi, onDismiss: () -> Unit) 
                     DetailMetricRow("类型", typeLabel)
                     DetailMetricRow("类目", expense.category ?: "-")
                     DetailMetricRow("金额", "¥" + String.format(Locale.getDefault(), "%,.2f", expense.amount))
+                    DetailMetricRow(
+                        "支付账户",
+                        expense.accountName?.trim()?.ifEmpty { stringResource(R.string.common_none) }
+                            ?: stringResource(R.string.common_none)
+                    )
                     DetailMetricRow("时间", dateFormat.format(expense.date ?: Date()))
                     DetailMetricRow(
                         "备注",

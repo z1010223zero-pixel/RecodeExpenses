@@ -25,6 +25,19 @@ public class CsvExpenseParserTest {
     }
 
     @Test
+    public void parseSevenColumnNativeRowWithLedgerAndTags() {
+        CsvExpenseParser.ParseOutcome outcome =
+                CsvExpenseParser.parse("2026-04-01 12:00:00,餐饮,支出,32.0,工作餐,旅行账本,\"报销,午餐\"");
+        Assert.assertTrue(outcome.success);
+        Assert.assertEquals("餐饮", outcome.row.category);
+        Assert.assertEquals(CsvExpenseParser.TYPE_EXPENSE, outcome.row.type);
+        Assert.assertEquals(32.0, outcome.row.amount, 0.001);
+        Assert.assertEquals("工作餐", outcome.row.note);
+        Assert.assertEquals("旅行账本", outcome.row.ledgerName);
+        Assert.assertEquals("报销,午餐", outcome.row.tags);
+    }
+
+    @Test
     public void parseSixColumnThirdPartyRow() {
         CsvExpenseParser.ParseOutcome outcome =
                 CsvExpenseParser.parse("2026-04-01,支出,餐饮,支付宝,12.5,地铁");
@@ -78,7 +91,6 @@ public class CsvExpenseParserTest {
         CsvExpenseParser.ParseOutcome outcome =
                 CsvExpenseParser.parse(",餐饮,支出,18.5,午饭");
         Assert.assertTrue(outcome.success);
-        // 空日期回退为导入时刻，只允许测试执行本身的耗时偏差。
         long skewMs = Math.abs(System.currentTimeMillis() - outcome.row.date.getTime());
         Assert.assertTrue("空日期应回退为当前时间，实际偏移 " + skewMs + "ms", skewMs < 60_000);
     }
@@ -149,7 +161,6 @@ public class CsvExpenseParserTest {
 
     @Test
     public void parseNonFiniteAmountFails() {
-        // parseDouble 可解析 NaN/Infinity，一旦入库 SUM(amount) 统计全部失效
         CsvExpenseParser.ParseOutcome nan =
                 CsvExpenseParser.parse("2026-04-01,餐饮,支出,NaN,午饭");
         Assert.assertFalse(nan.success);
@@ -173,7 +184,6 @@ public class CsvExpenseParserTest {
 
     @Test
     public void parseTransferRowWithEncodedTarget() {
-        // 导出格式：转账行类型列「转账」，转入账本编码在备注「转入:账本名 [原备注]」
         CsvExpenseParser.ParseOutcome outcome =
                 CsvExpenseParser.parse("2026-04-01,转账,转账,500.0,转入:家庭 积蓄搬家");
         Assert.assertTrue(outcome.success);
@@ -236,7 +246,6 @@ public class CsvExpenseParserTest {
 
     @Test
     public void splitCsvRecordsKeepsEmptyMiddleLines() {
-        // 空行保留为空记录，导入路径按「字段数量不足」记为失败行
         java.util.List<String> records = CsvExpenseParser.splitCsvRecords("a,b\n\nc,d");
         Assert.assertEquals(3, records.size());
         Assert.assertEquals("", records.get(1));
@@ -251,7 +260,6 @@ public class CsvExpenseParserTest {
     @Test
     public void splitCsvRecordsEmptyContentGivesEmptyList() {
         Assert.assertTrue(CsvExpenseParser.splitCsvRecords("").isEmpty());
-        // 只有换行：一条空记录
         Assert.assertEquals(1, CsvExpenseParser.splitCsvRecords("\n").size());
     }
 }

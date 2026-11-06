@@ -3,6 +3,7 @@ package com.example.recordexpenses.ui
 import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.ViewModel
+import com.example.recordexpenses.BackupArchiveManager
 import com.example.recordexpenses.CsvExpenseParser
 import com.example.recordexpenses.DataTransferManager
 import com.example.recordexpenses.ExpenseRepository
@@ -17,10 +18,44 @@ class SettingsViewModel(
     private val expenseRepository: ExpenseRepository
 ) : ViewModel() {
 
+    private val backupArchiveManager = BackupArchiveManager(appContext)
+
     fun exportToExcel(uri: Uri, onDone: Runnable, onError: Consumer<Throwable>) {
         launchIo(onError, {
             dataTransferManager.exportToExcel(uri)
         }) { onDone.run() }
+    }
+
+    fun exportToExcelScoped(
+        uri: Uri,
+        timeScope: Int,
+        currentLedgerOnly: Boolean,
+        onResult: Consumer<Int>,
+        onError: Consumer<Throwable>
+    ) {
+        launchIo(onError, {
+            dataTransferManager.exportToExcel(uri, timeScope, currentLedgerOnly)
+        }) { onResult.accept(it) }
+    }
+
+    fun exportBackupZip(
+        uri: Uri,
+        onResult: Consumer<BackupArchiveManager.BackupRestoreSummary>,
+        onError: Consumer<Throwable>
+    ) {
+        launchIo(onError, {
+            backupArchiveManager.exportBackupZip(uri)
+        }) { onResult.accept(it) }
+    }
+
+    fun restoreBackupZip(
+        uri: Uri,
+        onResult: Consumer<BackupArchiveManager.BackupRestoreSummary>,
+        onError: Consumer<Throwable>
+    ) {
+        launchIo(onError, {
+            backupArchiveManager.restoreBackupZip(uri)
+        }) { onResult.accept(it) }
     }
 
     fun analyzeImport(
@@ -34,14 +69,14 @@ class SettingsViewModel(
     fun importFromExcel(uri: Uri, onResult: Consumer<ImportOutcome>, onError: Consumer<Throwable>) {
         launchIo(onError, {
             val count = dataTransferManager.importFromExcel(uri)
-            val ledgerName = resolveActiveLedgerName()
+            val ledgerName = resolveWriteLedgerName()
             ImportOutcome(count, dataTransferManager.getLastImportErrors(), ledgerName)
         }) { onResult.accept(it) }
     }
 
-    /** 导入写入的是活动账本，反馈里带账本名，避免"导入了但不知道去哪了"。 */
-    private fun resolveActiveLedgerName(): String {
-        val ledgerId = expenseRepository.resolveActiveLedgerId()
+    /** 导入默认写入的是有效写入账本（即便当前统计视图处于「全部账本」模式）。 */
+    private fun resolveWriteLedgerName(): String {
+        val ledgerId = expenseRepository.resolveWriteLedgerId()
         val match = expenseRepository.getAllLedgers().firstOrNull { it.id == ledgerId }
         return match?.name ?: ledgerId.toString()
     }

@@ -12,6 +12,16 @@ class ChartsViewModel(private val repository: ExpenseRepository) : ViewModel() {
         onLoaded: Consumer<ExpenseRepository.ChartData>,
         onError: Consumer<Throwable>
     ) {
-        launchIo(onError, { repository.getChartData(type, period) }) { onLoaded.accept(it) }
+        loadChart(type, period, 0, onLoaded, onError)
+    }
+
+    fun loadChart(
+        type: Int,
+        period: Int,
+        offset: Int,
+        onLoaded: Consumer<ExpenseRepository.ChartData>,
+        onError: Consumer<Throwable>
+    ) {
+        launchIo(onError, { repository.getChartData(type, period, offset) }) { onLoaded.accept(it) }
     }
 }

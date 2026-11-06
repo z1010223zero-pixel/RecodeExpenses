@@ -11,6 +11,7 @@ import android.widget.Toast
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
@@ -20,10 +21,10 @@ import androidx.lifecycle.lifecycleScope
 import com.example.recordexpenses.model.Journal
 import com.example.recordexpenses.model.JournalImage
 import com.example.recordexpenses.ui.DiscoverViewModel
+import com.example.recordexpenses.ui.discover.DayStripItem
 import com.example.recordexpenses.ui.discover.DiscoverItem
 import com.example.recordexpenses.ui.discover.DiscoverScreen
 import com.example.recordexpenses.ui.discover.DiscoverTab
-import com.example.recordexpenses.ui.discover.DayStripItem
 import com.example.recordexpenses.ui.discover.JournalDetailUi
 import com.example.recordexpenses.ui.discover.SearchResultsUi
 import com.example.recordexpenses.ui.discover.extractDay
@@ -37,20 +38,22 @@ import java.util.Calendar
 import java.util.Locale
 import java.util.TreeMap
 
-/** 发现 tab（Compose 迁移版）：Fragment 壳保留，聊天流/详情/搜索均为 M3 实现。 */
+/** 发现 tab（Compose 迁移版）：支持心情标签选择、图文手帐、灵感流、可展开月/周日历网格及手帐编辑/删除闭环。 */
 class DiscoverFragment : Fragment() {
 
     private var viewModel: DiscoverViewModel? = null
     private var imagePickerLauncher: ActivityResultLauncher<String>? = null
 
-    // 可组合状态（Compose 直接渲染这些值）
     private var currentTab by mutableStateOf(DiscoverTab.ALL)
     private var mondayFirst by mutableStateOf(false)
     private var selectedDayFilter by mutableStateOf<Int?>(null)
     private var selectedImageUris by mutableStateOf<List<String>>(emptyList())
+    private var selectedMoodIndex by mutableIntStateOf(0)
     private var inputText by mutableStateOf("")
     private var sending by mutableStateOf(false)
     private var monthTitle by mutableStateOf("")
+    private var currentYear by mutableIntStateOf(Calendar.getInstance().get(Calendar.YEAR))
+    private var currentMonthZero by mutableIntStateOf(Calendar.getInstance().get(Calendar.MONTH))
     private var headerSubtitle by mutableStateOf("")
     private var renderItems by mutableStateOf<List<DiscoverItem>>(emptyList())
     private var dayStripItems by mutableStateOf<List<DayStripItem>>(emptyList())
@@ -61,7 +64,6 @@ class DiscoverFragment : Fragment() {
     private var showLastSearchEntry by mutableStateOf(false)
     private var searchResults by mutableStateOf<SearchResultsUi?>(null)
 
-    // 数据缓存
     private val diaryJournals = ArrayList<Journal>()
     private val inspirationMessages = ArrayList<Journal>()
     private var lastSearchResults: List<Journal>? = null
@@ -88,6 +90,8 @@ class DiscoverFragment : Fragment() {
                 RecordExpensesTheme {
                     DiscoverScreen(
                             currentTab = currentTab,
+                            year = currentYear,
+                            monthZero = currentMonthZero,
                             monthTitle = monthTitle,
                             headerSubtitle = headerSubtitle,
                             mondayFirst = mondayFirst,
@@ -96,6 +100,7 @@ class DiscoverFragment : Fragment() {
                             dayStripItems = dayStripItems,
                             selectedDayFilter = selectedDayFilter,
                             selectedImageUris = selectedImageUris,
+                            selectedMood = MOOD_OPTIONS[selectedMoodIndex],
                             inputText = inputText,
                             sending = sending,
                             scrollTick = scrollTick,
@@ -121,6 +126,9 @@ class DiscoverFragment : Fragment() {
                                 }
                             },
                             onDaySelected = ::selectDay,
+                            onCycleMood = {
+                                selectedMoodIndex = (selectedMoodIndex + 1) % MOOD_OPTIONS.size
+                            },
                             onPickImages = {
                                 RecordExpensesApp.suppressNextForegroundLock(requireContext())
                                 imagePickerLauncher?.launch("image/*")
@@ -134,6 +142,8 @@ class DiscoverFragment : Fragment() {
                             },
                             onOpenDetail = ::showDetail,
                             onDismissDetail = { detail = null },
+                            onUpdateJournal = ::updateJournalEntry,
+                            onDeleteJournal = ::deleteJournalEntry,
                             onOpenFullscreen = ::openFullscreen,
                             onOpenSearch = {
                                 showLastSearchEntry = !lastSearchResults.isNullOrEmpty()
@@ -187,6 +197,8 @@ class DiscoverFragment : Fragment() {
             if (!isAdded) {
                 return@loadMonth
             }
+            currentYear = year
+            currentMonthZero = monthZero
             monthTitle = title
             diaryJournals.clear()
             diaryJournals.addAll(bundle.diary)
@@ -208,6 +220,8 @@ class DiscoverFragment : Fragment() {
             if (!isAdded) {
                 return@loadMonth
             }
+            currentYear = year
+            currentMonthZero = monthZero
             monthTitle = title
             diaryJournals.clear()
             diaryJournals.addAll(bundle.diary)
@@ -245,7 +259,19 @@ class DiscoverFragment : Fragment() {
                 continue
             }
             val images = imageMap[journal.id]
-            ordered[day] = DayStripItem(day, day.toString(), images?.firstOrNull()?.uri)
+            val moodRaw = safeText(journal.mood).trim()
+            val moodEmoji = if (moodRaw.isNotEmpty()) {
+                moodRaw.split(" ").firstOrNull()?.takeIf { it.isNotEmpty() } ?: "●"
+            } else {
+                "●"
+            }
+            ordered[day] = DayStripItem(
+                day = day,
+                label = day.toString(),
+                thumbUri = images?.firstOrNull()?.uri,
+                moodEmoji = moodEmoji,
+                hasImages = !images.isNullOrEmpty()
+            )
         }
         dayStripItems = ordered.values.toList()
         if (selectedDayFilter != null && dayStripItems.none { it.day == selectedDayFilter }) {
@@ -255,18 +281,28 @@ class DiscoverFragment : Fragment() {
 
     private fun refreshJournalList() {
         val displayed = ArrayList<Journal>()
+        val filter = selectedDayFilter
         when (currentTab) {
             DiscoverTab.INSPIRE -> displayed.addAll(inspirationMessages)
             DiscoverTab.DIARY -> for (journal in diaryJournals) {
-                val filter = selectedDayFilter
                 if (filter != null && extractDay(journal.journalDate) != filter) {
                     continue
                 }
                 displayed.add(journal)
             }
             else -> {
-                displayed.addAll(diaryJournals)
-                displayed.addAll(inspirationMessages)
+                for (journal in diaryJournals) {
+                    if (filter != null && extractDay(journal.journalDate) != filter) {
+                        continue
+                    }
+                    displayed.add(journal)
+                }
+                for (journal in inspirationMessages) {
+                    if (filter != null && extractDay(journal.journalDate) != filter) {
+                        continue
+                    }
+                    displayed.add(journal)
+                }
                 displayed.sortWith(compareByDescending { safeText(it.updatedAt) })
             }
         }
@@ -274,7 +310,6 @@ class DiscoverFragment : Fragment() {
         refreshHeaderSubtitle(displayed)
     }
 
-    /** 聊天流的时间分组（PRD §5.5.3.4）：为连续灵感消息按日期插入分隔条；日记卡片自带日期标不加。 */
     private fun buildRenderItems(displayed: List<Journal>): List<DiscoverItem> {
         val items = ArrayList<DiscoverItem>(displayed.size + 4)
         var lastInspirationDate: String? = null
@@ -330,9 +365,6 @@ class DiscoverFragment : Fragment() {
     }
 
     private fun onImagesPicked(uris: List<Uri>) {
-        // content:// 的临时读授权重启即失效，先拷进应用私有目录再入库；
-        // context 必须在主线程先取好：IO 协程执行时 Fragment 可能已 detach，
-        // 此时 requireContext() 会抛 IllegalStateException
         val appContext = requireContext().applicationContext
         viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
             val persisted = uris.take(9).mapNotNull { LocalImageStore.persist(appContext, it) }
@@ -359,7 +391,8 @@ class DiscoverFragment : Fragment() {
             return
         }
         sending = true
-        viewModel?.saveDiary(content, selectedImageUris, {
+        val mood = MOOD_OPTIONS[selectedMoodIndex]
+        viewModel?.saveDiary(mood, content, selectedImageUris, {
             if (isAdded) {
                 finishSendAndReload(false)
             }
@@ -399,6 +432,36 @@ class DiscoverFragment : Fragment() {
         }
     }
 
+    private fun updateJournalEntry(journalId: Long, mood: String, content: String) {
+        detail = null
+        viewModel?.updateJournal(journalId, mood, content, {
+            if (isAdded) {
+                Toast.makeText(requireContext(), "手帐已更新", Toast.LENGTH_SHORT).show()
+                loadCurrentTabData()
+            }
+        }, { error ->
+            Log.e(TAG, "updateJournal failed", error)
+            if (isAdded) {
+                Toast.makeText(requireContext(), "更新失败，请重试", Toast.LENGTH_SHORT).show()
+            }
+        })
+    }
+
+    private fun deleteJournalEntry(journalId: Long) {
+        detail = null
+        viewModel?.deleteJournal(journalId, {
+            if (isAdded) {
+                Toast.makeText(requireContext(), "手帐已删除", Toast.LENGTH_SHORT).show()
+                loadCurrentTabData()
+            }
+        }, { error ->
+            Log.e(TAG, "deleteJournal failed", error)
+            if (isAdded) {
+                Toast.makeText(requireContext(), "删除失败，请重试", Toast.LENGTH_SHORT).show()
+            }
+        })
+    }
+
     private fun showDetail(journal: Journal) {
         detail = JournalDetailUi(journal, emptyList(), null)
         val journalDate = safeText(journal.journalDate)
@@ -432,7 +495,6 @@ class DiscoverFragment : Fragment() {
         startActivity(intent)
     }
 
-    /** 手帐搜索（PRD §5.5）：按内容关键字查日记与灵感，弹窗列表展示，点按进详情。 */
     private fun performSearch(keyword: String) {
         searchDialogVisible = false
         if (keyword.isEmpty()) {
@@ -469,5 +531,13 @@ class DiscoverFragment : Fragment() {
 
     companion object {
         private const val TAG = "DiscoverFragment"
+        /** PRD §5.5.2 心情标签（开心/平静/兴奋/疲惫/焦虑）。 */
+        val MOOD_OPTIONS = listOf(
+            "😊 开心",
+            "😌 平静",
+            "🤩 兴奋",
+            "😴 疲惫",
+            "😟 焦虑"
+        )
     }
 }

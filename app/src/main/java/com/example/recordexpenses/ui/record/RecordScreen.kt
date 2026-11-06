@@ -28,18 +28,21 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CameraAlt
+import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.LocalOffer
 import androidx.compose.material.icons.outlined.Mic
-import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -57,7 +60,6 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -69,12 +71,11 @@ import com.example.recordexpenses.model.Ledger
 import com.example.recordexpenses.ui.common.CategoryBadge
 import com.example.recordexpenses.ui.details.TextInputDialog
 import com.example.recordexpenses.ui.theme.AmountFontFamily
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
 import java.util.Locale
 
-/**
- * 记账页（现代卡片与分段控制器升级版）：
- * 顶部胶囊分段切换（支出/收入/转账）+ 双色矢量分类宫格 + 转账可视化卡片 + 底部圆角抽屉式金额面板。
- */
 @Composable
 fun RecordScreen(
         currentType: Int,
@@ -84,10 +85,14 @@ fun RecordScreen(
         amountText: String,
         noteText: String,
         tagsText: String,
+        accountName: String = "微信",
+        selectedDate: Date = Date(),
         receiptCount: Int,
         panelVisible: Boolean,
+        snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
         noteDialogVisible: Boolean,
         tagsDialogVisible: Boolean,
+        receiptOcrDialogVisible: Boolean = false,
         aiDialogVisible: Boolean,
         aiDraft: AiEntryPolicy.AiDraft?,
         transferPickerVisible: Boolean,
@@ -97,6 +102,9 @@ fun RecordScreen(
         onCategoryClick: (Category) -> Unit,
         onSelectedCategoryClick: () -> Unit,
         onPanelBack: () -> Unit,
+        onCycleAccount: () -> Unit = {},
+        onPickDateTime: () -> Unit = {},
+        onSaveAndContinue: () -> Unit = {},
         onNoteClick: () -> Unit,
         onNoteConfirm: (String) -> Unit,
         onNoteDismiss: () -> Unit,
@@ -104,6 +112,9 @@ fun RecordScreen(
         onTagsConfirm: (String) -> Unit,
         onTagsDismiss: () -> Unit,
         onReceiptClick: () -> Unit,
+        onReceiptOcrClick: () -> Unit = {},
+        onReceiptOcrConfirm: (String) -> Unit = {},
+        onReceiptOcrDismiss: () -> Unit = {},
         onVoiceClick: () -> Unit,
         onAiClick: () -> Unit,
         onAiConfirm: (String) -> Unit,
@@ -184,9 +195,14 @@ fun RecordScreen(
                     amountDisplay = formatAmountTextForDisplay(amountText),
                     noteText = noteText,
                     tagsText = tagsText,
+                    accountName = accountName,
+                    selectedDate = selectedDate,
                     receiptCount = receiptCount,
                     onSelectedCategoryClick = onSelectedCategoryClick,
                     onPanelBack = onPanelBack,
+                    onCycleAccount = onCycleAccount,
+                    onPickDateTime = onPickDateTime,
+                    onSaveAndContinue = onSaveAndContinue,
                     onNoteClick = onNoteClick,
                     onReceiptClick = onReceiptClick,
                     onTagsClick = onTagsClick,
@@ -199,6 +215,14 @@ fun RecordScreen(
                     onHeightChanged = { px -> panelHeightPx = px }
             )
         }
+
+        // 顶部悬浮 Snackbar（用于展示「再记一笔」保存成功与即时撤销按钮，避免被底部金额面板遮挡）
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 64.dp, start = 16.dp, end = 16.dp)
+        )
     }
 
     if (noteDialogVisible) {
@@ -218,6 +242,18 @@ fun RecordScreen(
                 placeholder = stringResource(R.string.tags_hint),
                 onDismiss = onTagsDismiss,
                 onConfirm = onTagsConfirm
+        )
+    }
+
+    if (receiptOcrDialogVisible) {
+        TextInputDialog(
+                title = "票据智能识别（已附 $receiptCount 张票据）",
+                initialValue = "",
+                placeholder = "可粘贴小票识别文本（如：商户名称：瑞幸咖啡 实付：¥18.50 支付宝），留空直接点取消即可仅保存图片",
+                singleLine = false,
+                minLines = 3,
+                onDismiss = onReceiptOcrDismiss,
+                onConfirm = onReceiptOcrConfirm
         )
     }
 
@@ -338,7 +374,6 @@ private fun RecordTopBar(
             }
         }
         Spacer(Modifier.width(12.dp))
-        // 现代胶囊分段控制器
         Surface(
             shape = RoundedCornerShape(16.dp),
             color = MaterialTheme.colorScheme.surfaceVariant,
@@ -496,6 +531,18 @@ private fun CategoryGridCell(category: Category, selected: Boolean, onClick: () 
     }
 }
 
+private fun formatRecordDateLabel(date: Date): String {
+    val now = Calendar.getInstance()
+    val target = Calendar.getInstance().apply { time = date }
+    val isToday = now.get(Calendar.YEAR) == target.get(Calendar.YEAR) &&
+        now.get(Calendar.DAY_OF_YEAR) == target.get(Calendar.DAY_OF_YEAR)
+    return if (isToday) {
+        "今天 " + SimpleDateFormat("HH:mm", Locale.getDefault()).format(date)
+    } else {
+        SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(date)
+    }
+}
+
 @Composable
 private fun AmountPanel(
         currentType: Int,
@@ -505,9 +552,14 @@ private fun AmountPanel(
         amountDisplay: String,
         noteText: String,
         tagsText: String,
+        accountName: String,
+        selectedDate: Date,
         receiptCount: Int,
         onSelectedCategoryClick: () -> Unit,
         onPanelBack: () -> Unit,
+        onCycleAccount: () -> Unit,
+        onPickDateTime: () -> Unit,
+        onSaveAndContinue: () -> Unit,
         onNoteClick: () -> Unit,
         onReceiptClick: () -> Unit,
         onTagsClick: () -> Unit,
@@ -529,7 +581,6 @@ private fun AmountPanel(
                     .onSizeChanged { onHeightChanged(it.height) }
     ) {
         Column(modifier = Modifier.padding(top = 8.dp)) {
-            // 顶部抽屉指示条
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterHorizontally)
@@ -539,7 +590,7 @@ private fun AmountPanel(
                     .background(MaterialTheme.colorScheme.outlineVariant)
             )
 
-            // 选中类目与大号金额显示行
+            // 选中类目、支付账户胶囊与大号金额显示行
             Row(
                     modifier = Modifier
                             .fillMaxWidth()
@@ -571,7 +622,7 @@ private fun AmountPanel(
                     size = 36.dp,
                     iconSize = 18.dp
                 )
-                Spacer(Modifier.width(10.dp))
+                Spacer(Modifier.width(8.dp))
                 Text(
                         label,
                         modifier = Modifier
@@ -584,88 +635,144 @@ private fun AmountPanel(
                                         }
                                 ),
                         color = MaterialTheme.colorScheme.onSurface,
-                        fontSize = 16.sp,
+                        fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                 )
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClick = onCycleAccount)
+                ) {
+                    Text(
+                        "💳 $accountName",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
                 Text(
                         "¥$amountDisplay",
                         color = MaterialTheme.colorScheme.onSurface,
-                        fontSize = 26.sp,
+                        fontSize = 25.sp,
                         fontWeight = FontWeight.ExtraBold,
                         fontFamily = AmountFontFamily
                 )
             }
 
-            // 备注输入条（圆角输入框感）
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+            // 备注输入条 + 「再记一笔」按钮（PRD §5.1.2.3）
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .clickable(onClick = onNoteClick)
+                    .padding(horizontal = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable(onClick = onNoteClick)
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Edit,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                            if (noteText.isEmpty()) stringResource(R.string.add_note_hint)
-                            else stringResource(R.string.note_prefix, noteText),
-                            color = if (noteText.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant
-                            else MaterialTheme.colorScheme.onSurface,
-                            fontSize = 13.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Edit,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                                if (noteText.isEmpty()) stringResource(R.string.add_note_hint)
+                                else stringResource(R.string.note_prefix, noteText),
+                                color = if (noteText.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant
+                                else MaterialTheme.colorScheme.onSurface,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable(onClick = onSaveAndContinue)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Add,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(Modifier.width(3.dp))
+                        Text(
+                            "再记一笔",
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
 
             Spacer(Modifier.height(8.dp))
 
-            // 四个辅助工具胶囊（票据 / 标签 / 语音 / AI 解析）
+            // 五个辅助工具胶囊（日期时间 / 票据 / 标签 / 语音 / AI）
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                ActionMetaChip(
+                    icon = Icons.Outlined.DateRange,
+                    label = formatRecordDateLabel(selectedDate),
+                    active = false,
+                    modifier = Modifier.weight(1.25f),
+                    onClick = onPickDateTime
+                )
                 ActionMetaChip(
                     icon = Icons.Outlined.CameraAlt,
                     label = if (receiptCount == 0) "票据" else "票据($receiptCount)",
                     active = receiptCount > 0,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(0.95f),
                     onClick = onReceiptClick
                 )
                 ActionMetaChip(
                     icon = Icons.Outlined.LocalOffer,
                     label = if (tagsText.isEmpty()) "标签" else "#$tagsText",
                     active = tagsText.isNotEmpty(),
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(0.95f),
                     onClick = onTagsClick
                 )
                 ActionMetaChip(
                     icon = Icons.Outlined.Mic,
                     label = "语音",
                     active = false,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(0.85f),
                     onClick = onVoiceClick
                 )
                 ActionMetaChip(
                     icon = Icons.Outlined.AutoAwesome,
-                    label = "AI 解析",
+                    label = "AI",
                     active = false,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(0.8f),
                     onClick = onAiClick
                 )
             }
@@ -693,7 +800,7 @@ private fun ActionMetaChip(
             .clickable(onClick = onClick)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -702,14 +809,14 @@ private fun ActionMetaChip(
                 contentDescription = label,
                 tint = if (active) MaterialTheme.colorScheme.primary
                 else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(15.dp)
+                modifier = Modifier.size(14.dp)
             )
-            Spacer(Modifier.width(4.dp))
+            Spacer(Modifier.width(3.dp))
             Text(
                 label,
                 color = if (active) MaterialTheme.colorScheme.onSurface
                 else MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 12.sp,
+                fontSize = 11.sp,
                 fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis

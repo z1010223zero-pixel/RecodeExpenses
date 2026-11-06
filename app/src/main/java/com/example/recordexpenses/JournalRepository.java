@@ -90,6 +90,31 @@ public class JournalRepository {
         });
     }
 
+    /** 编辑手帐或灵感内容与心情标签。 */
+    public void updateJournalEntry(long journalId, String mood, String content) {
+        String now = newDateTimeFormatter().format(new Date());
+        database.runInTransaction(() -> {
+            Journal existing = journalDao.getById(journalId);
+            if (existing == null) {
+                return;
+            }
+            if (mood != null) {
+                existing.setMood(mood);
+            }
+            existing.setContent(content == null ? "" : content.trim());
+            existing.setUpdatedAt(now);
+            journalDao.updateJournal(existing);
+        });
+    }
+
+    /** 删除手帐或灵感条目及其关联图片记录。 */
+    public void deleteJournalEntry(long journalId) {
+        database.runInTransaction(() -> {
+            journalImageDao.deleteByJournalId(journalId);
+            journalDao.deleteById(journalId);
+        });
+    }
+
     private static List<String> cleanImageUris(List<String> imageUris) {
         List<String> cleaned = new ArrayList<>();
         if (imageUris == null) {

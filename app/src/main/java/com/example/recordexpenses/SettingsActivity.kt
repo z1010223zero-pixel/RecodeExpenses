@@ -26,12 +26,13 @@ import com.example.recordexpenses.notify.ReminderNotifier
 import com.example.recordexpenses.ui.SettingsViewModel
 import com.example.recordexpenses.ui.settings.SettingsScreen
 import com.example.recordexpenses.ui.theme.RecordExpensesTheme
+import com.example.recordexpenses.widget.QuickRecordWidgetProvider
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** 设置页（Compose 迁移版）：SAF launcher 与提醒调度留在 Activity，UI 全部 Compose。 */
+/** 设置页（Compose 迁移版）：支持按时间范围/账本筛选导出 CSV 与整包 ZIP 备份恢复。 */
 class SettingsActivity : ComponentActivity() {
 
     private lateinit var profileStore: ProfileStore
@@ -39,6 +40,7 @@ class SettingsActivity : ComponentActivity() {
     private val pendingImportErrors = mutableListOf<String>()
     private val snackbarHostState = SnackbarHostState()
     private val csvMimeTypes = arrayOf("text/csv", "text/comma-separated-values", "*/*")
+    private val zipMimeTypes = arrayOf("application/zip", "application/octet-stream", "*/*")
     private var messageDialog by mutableStateOf<com.example.recordexpenses.ui.common.MessageDialogState?>(null)
 
     private var reminderEnabled by mutableStateOf(false)
@@ -46,10 +48,17 @@ class SettingsActivity : ComponentActivity() {
     private var securityEnabled by mutableStateOf(false)
     private var paymentNoticeEnabled by mutableStateOf(false)
 
+    private var pendingExportTimeScope = DataTransferManager.SCOPE_ALL_TIME
+    private var pendingExportCurrentLedgerOnly = false
+
     private val exportLauncher = registerForActivityResult(
         ActivityResultContracts.CreateDocument("text/csv"), this::handleExport)
     private val importLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument(), this::handleImport)
+    private val backupZipExportLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip"), this::handleBackupZipExport)
+    private val backupZipRestoreLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument(), this::handleBackupZipRestore)
     private val retryFileLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument(), this::handleRetryFileImport)
     private val errorReportLauncher = registerForActivityResult(
@@ -121,13 +130,23 @@ class SettingsActivity : ComponentActivity() {
                         profileStore.setAiConfig(endpoint, model, key)
                         showMessage(getString(R.string.ai_config_saved))
                     },
-                    onExportClick = {
+                    onExportScoped = { timeScope, currentLedgerOnly ->
+                        pendingExportTimeScope = timeScope
+                        pendingExportCurrentLedgerOnly = currentLedgerOnly
                         RecordExpensesApp.suppressNextForegroundLock(this)
                         exportLauncher.launch(exportFilename())
                     },
                     onImportClick = {
                         RecordExpensesApp.suppressNextForegroundLock(this)
                         importLauncher.launch(csvMimeTypes)
+                    },
+                    onExportBackupZipClick = {
+                        RecordExpensesApp.suppressNextForegroundLock(this)
+                        backupZipExportLauncher.launch(backupZipFilename())
+                    },
+                    onRestoreBackupZipClick = {
+                        RecordExpensesApp.suppressNextForegroundLock(this)
+                        backupZipRestoreLauncher.launch(zipMimeTypes)
                     },
                     onRecycleBinClick = { startActivity(Intent(this, RecycleBinActivity::class.java)) },
                     onCycleRemindersClick = {
@@ -155,7 +174,6 @@ class SettingsActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        // 只刷新状态，不在这里发起权限请求：无条件 launch 会导致每次回到设置页都弹系统权限框
         paymentNoticeEnabled = PaymentNotificationAccess.isEnabled(this)
     }
 
@@ -203,7 +221,6 @@ class SettingsActivity : ComponentActivity() {
     }
 
     private fun openNotificationListenerSettings() {
-        // 用户主动开启支付通知的时机顺带请求通知权限（一次性，不在 onResume 反复弹）
         requestNotificationPermissionIfNeeded()
         showMessage(getString(R.string.payment_notice_guide))
         RecordExpensesApp.suppressNextForegroundLock(this)
@@ -214,21 +231,48 @@ class SettingsActivity : ComponentActivity() {
         }
     }
 
-    // ---- CSV 导入导出链路（沿用 DataTransferManager 行级语义） ----
-
     private fun exportFilename(): String =
             "record-expenses-" + SimpleDateFormat("yyyyMMdd-HHmmss", Locale.getDefault())
                     .format(Date()) + ".csv"
+
+    private fun backupZipFilename(): String =
+            "record-expenses-backup-" + SimpleDateFormat("yyyyMMdd-HHmmss", Locale.getDefault())
+                    .format(Date()) + ".zip"
 
     private fun errorReportFilename(prefix: String): String =
             prefix + "-" + exportFilename().replace(".csv", ".txt")
 
     private fun handleExport(uri: Uri?) {
         if (uri == null) return
-        viewModel.exportToExcel(uri, {
-            showMessage(getString(R.string.export_success))
+        viewModel.exportToExcelScoped(
+            uri,
+            pendingExportTimeScope,
+            pendingExportCurrentLedgerOnly,
+            { count ->
+                showMessage("导出成功（共 $count 条账单）")
+            },
+            { error ->
+                showMessage(getString(R.string.export_failed) + ": " + error.message)
+            }
+        )
+    }
+
+    private fun handleBackupZipExport(uri: Uri?) {
+        if (uri == null) return
+        viewModel.exportBackupZip(uri, { summary ->
+            showMessage("整包备份成功（${summary.expenseCount} 条账单、${summary.journalCount} 条手帐、${summary.imageCount} 张图片）")
         }, { error ->
-            showMessage(getString(R.string.export_failed) + ": " + error.message)
+            showMessage("备份失败: " + error.message)
+        })
+    }
+
+    private fun handleBackupZipRestore(uri: Uri?) {
+        if (uri == null) return
+        viewModel.restoreBackupZip(uri, { summary ->
+            QuickRecordWidgetProvider.updateAllWidgets(applicationContext)
+            showMessage("备份已恢复（导入 ${summary.expenseCount} 条账单、${summary.journalCount} 条手帐、${summary.imageCount} 张图片）")
+        }, { error ->
+            showMessage("恢复失败: " + error.message)
         })
     }
 
@@ -247,7 +291,11 @@ class SettingsActivity : ComponentActivity() {
     }
 
     private fun confirmImport(uri: Uri, preview: com.example.recordexpenses.CsvExpenseParser.ImportStats) {
-        val message = StringBuilder(getString(R.string.import_preview_summary,
+        val message = StringBuilder()
+        if (preview.duplicateFile) {
+            message.append("⚠️ 检测到该文件此前已成功导入过，继续导入可能产生重复账单！\n\n")
+        }
+        message.append(getString(R.string.import_preview_summary,
                 preview.totalLines, preview.validCount, preview.failedCount))
         if (preview.minDate != null && preview.maxDate != null) {
             val rangeFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US)
@@ -267,6 +315,7 @@ class SettingsActivity : ComponentActivity() {
         viewModel.importFromExcel(uri, { outcome ->
             pendingImportErrors.clear()
             pendingImportErrors.addAll(outcome.errors)
+            QuickRecordWidgetProvider.updateAllWidgets(applicationContext)
 
             val message = getString(R.string.import_success_with_ledger,
                     outcome.successCount, outcome.ledgerName)
