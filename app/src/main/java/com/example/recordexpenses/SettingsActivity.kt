@@ -121,8 +121,14 @@ class SettingsActivity : ComponentActivity() {
                         profileStore.setAiConfig(endpoint, model, key)
                         showMessage(getString(R.string.ai_config_saved))
                     },
-                    onExportClick = { exportLauncher.launch(exportFilename()) },
-                    onImportClick = { importLauncher.launch(csvMimeTypes) },
+                    onExportClick = {
+                        RecordExpensesApp.suppressNextForegroundLock(this)
+                        exportLauncher.launch(exportFilename())
+                    },
+                    onImportClick = {
+                        RecordExpensesApp.suppressNextForegroundLock(this)
+                        importLauncher.launch(csvMimeTypes)
+                    },
                     onRecycleBinClick = { startActivity(Intent(this, RecycleBinActivity::class.java)) },
                     onCycleRemindersClick = {
                         startActivity(Intent(this, CycleReminderActivity::class.java))
@@ -200,6 +206,7 @@ class SettingsActivity : ComponentActivity() {
         // 用户主动开启支付通知的时机顺带请求通知权限（一次性，不在 onResume 反复弹）
         requestNotificationPermissionIfNeeded()
         showMessage(getString(R.string.payment_notice_guide))
+        RecordExpensesApp.suppressNextForegroundLock(this)
         try {
             startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
         } catch (exception: android.content.ActivityNotFoundException) {
@@ -276,7 +283,10 @@ class SettingsActivity : ComponentActivity() {
                     negative = getString(R.string.retry_failed_rows),
                     onNegative = { retryFailedRows() },
                     neutral = getString(R.string.import_export_error_report),
-                    onNeutral = { errorReportLauncher.launch(errorReportFilename("import-errors")) }
+                    onNeutral = {
+                        RecordExpensesApp.suppressNextForegroundLock(this)
+                        errorReportLauncher.launch(errorReportFilename("import-errors"))
+                    }
             )
         }, { error ->
             showMessage(getString(R.string.import_failed) + ": " + error.message)
@@ -300,9 +310,15 @@ class SettingsActivity : ComponentActivity() {
                             + getString(R.string.import_partial_error, result.failedErrors.size, preview),
                     positive = getString(R.string.confirm),
                     negative = getString(R.string.retry_with_fixed_file),
-                    onNegative = { retryFileLauncher.launch(csvMimeTypes) },
+                    onNegative = {
+                        RecordExpensesApp.suppressNextForegroundLock(this)
+                        retryFileLauncher.launch(csvMimeTypes)
+                    },
                     neutral = getString(R.string.import_export_error_report),
-                    onNeutral = { errorReportLauncher.launch(errorReportFilename("import-errors-retry")) }
+                    onNeutral = {
+                        RecordExpensesApp.suppressNextForegroundLock(this)
+                        errorReportLauncher.launch(errorReportFilename("import-errors-retry"))
+                    }
             )
         }, { error ->
             showMessage(getString(R.string.import_failed) + ": " + error.message)
@@ -327,7 +343,10 @@ class SettingsActivity : ComponentActivity() {
                             + getString(R.string.import_partial_error, result.failedErrors.size, preview),
                     positive = getString(R.string.confirm),
                     neutral = getString(R.string.import_export_error_report),
-                    onNeutral = { errorReportLauncher.launch(errorReportFilename("import-errors-fixed-file")) }
+                    onNeutral = {
+                        RecordExpensesApp.suppressNextForegroundLock(this)
+                        errorReportLauncher.launch(errorReportFilename("import-errors-fixed-file"))
+                    }
             )
         }, { error ->
             showMessage(getString(R.string.import_failed) + ": " + error.message)

@@ -120,6 +120,7 @@ class AccountSettingsActivity : AppCompatActivity() {
 
     private fun launchExport() {
         val store = profileStore ?: return
+        RecordExpensesApp.suppressNextForegroundLock(this)
         exportProfileLauncher?.launch("profile-${store.profile.accountId}.json")
     }
 

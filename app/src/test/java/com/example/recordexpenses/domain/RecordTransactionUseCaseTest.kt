@@ -11,8 +11,12 @@ class RecordTransactionUseCaseTest {
 
     private class FakeTransactionStore : TransactionStore {
         val inserted = mutableListOf<Expense>()
+        private var nextId = 100L
 
         override fun insert(expense: Expense) {
+            if (expense.id == 0L) {
+                expense.id = nextId++
+            }
             inserted.add(expense)
         }
     }
@@ -28,7 +32,8 @@ class RecordTransactionUseCaseTest {
 
         assertTrue(result is SaveResult.Success)
         assertEquals(1, store.inserted.size)
-        val saved = store.inserted.single()
+        val saved = (result as SaveResult.Success).expense
+        assertEquals(100L, saved.id)
         assertEquals(7L, saved.ledgerId)
         assertEquals("午餐", saved.category)
         assertEquals(12.5, saved.amount, 0.0)

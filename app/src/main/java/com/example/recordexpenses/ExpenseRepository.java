@@ -3,6 +3,7 @@ package com.example.recordexpenses;
 import android.content.Context;
 import android.util.Log;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import com.example.recordexpenses.dao.CategoryStat;
@@ -38,6 +39,7 @@ public class ExpenseRepository {
 
     public static final int TYPE_EXPENSE = 0;
     public static final int TYPE_INCOME = 1;
+    public static final int TYPE_TRANSFER = 2;
     public static final int PERIOD_WEEK = 0;
     public static final int PERIOD_MONTH = 1;
     public static final int PERIOD_YEAR = 2;
@@ -71,7 +73,10 @@ public class ExpenseRepository {
                 + ", amount=" + expense.getAmount()
                 + ", type=" + expense.getType()
                 + ", date=" + (expense.getDate() == null ? "null" : expense.getDate().getTime()));
-        expenseDao.insertExpense(expense);
+        long id = expenseDao.insertExpense(expense);
+        if (expense.getId() == 0L && id > 0L) {
+            expense.setId(id);
+        }
     }
 
     public void updateExpense(Expense expense) {
@@ -96,9 +101,10 @@ public class ExpenseRepository {
         expireCalendar.add(Calendar.DAY_OF_MONTH, 7);
         String expireAt = timestampFormat.format(expireCalendar.getTime());
         database.runInTransaction(() -> {
+            List<ExpenseImage> existingImages = expenseImageDao.getByExpenseId(expense.getId());
             deletedTransactionDao.insertDeletedTransaction(new DeletedTransaction(
                     expense.getId(),
-                    buildExpenseSnapshot(expense),
+                    buildExpenseSnapshot(expense, existingImages),
                     deletedAt,
                     expireAt
             ));
@@ -151,6 +157,10 @@ public class ExpenseRepository {
         for (Expense expense : allExpenses) {
             if (expense.getDate() == null) {
                 // date 列允许 NULL（历史脏数据），跳过避免 NPE 崩掉整个年账单页
+                continue;
+            }
+            if (expense.getType() != TYPE_INCOME && expense.getType() != TYPE_EXPENSE) {
+                // 转账（type=2）不计入收入/支出统计（PRD §5.1.4），避免与顶部汇总卡口径不一致
                 continue;
             }
             Calendar calendar = Calendar.getInstance();
@@ -212,7 +222,10 @@ public class ExpenseRepository {
         long minTime = Long.MAX_VALUE;
         long maxTime = Long.MIN_VALUE;
         for (Expense expense : allExpenses) {
-            totalAmount += expense.getAmount();
+            if (expense.getType() == TYPE_INCOME || expense.getType() == TYPE_EXPENSE) {
+                // 转账（type=2）不计入收支金额统计（PRD §5.1.4）
+                totalAmount += expense.getAmount();
+            }
             if (expense.getDate() == null) {
                 // date 允许 NULL（历史脏数据）：金额照常计入，仅不参与天数统计
                 continue;
@@ -465,7 +478,8 @@ public class ExpenseRepository {
         return createMonthRange(now.get(Calendar.YEAR), now.get(Calendar.MONTH) - 1);
     }
 
-    public static DateRange createRangeForPeriod(int period) {        Calendar calendar = Calendar.getInstance();
+    public static DateRange createRangeForPeriod(int period) {
+        Calendar calendar = Calendar.getInstance();
         if (period == PERIOD_WEEK) {
             calendar.set(Calendar.HOUR_OF_DAY, 0);
             calendar.set(Calendar.MINUTE, 0);
@@ -558,10 +572,10 @@ public class ExpenseRepository {
         return name == null ? "" : name.trim();
     }
 
-    private String buildExpenseSnapshot(Expense expense) {
+    private String buildExpenseSnapshot(Expense expense, List<ExpenseImage> images) {
         // 用 JSONObject 组装：手工拼接不会转义换行等控制字符，含换行备注的快照
-        // 不是合法 JSON，恢复时永远解析失败；同时补齐 toLedgerId/tags/accountName，
-        // 否则转账记录恢复后丢失转入账本、所有记录丢标签与账户
+        // 不是合法 JSON，恢复时永远解析失败；同时补齐 toLedgerId/tags/accountName/receiptUris，
+        // 否则转账记录恢复后丢失转入账本、所有记录丢标签与票据图片
         try {
             JSONObject json = new JSONObject();
             json.put("id", expense.getId());
@@ -579,6 +593,17 @@ public class ExpenseRepository {
             }
             if (expense.getAccountName() != null) {
                 json.put("accountName", expense.getAccountName());
+            }
+            if (images != null && !images.isEmpty()) {
+                JSONArray uriArray = new JSONArray();
+                for (ExpenseImage image : images) {
+                    if (image.getUri() != null && !image.getUri().isEmpty()) {
+                        uriArray.put(image.getUri());
+                    }
+                }
+                if (uriArray.length() > 0) {
+                    json.put("receiptUris", uriArray);
+                }
             }
             return json.toString();
         } catch (org.json.JSONException exception) {
@@ -730,15 +755,21 @@ public class ExpenseRepository {
         return deletedTransactionDao.listAll();
     }
 
-    /** 从回收站恢复账单：按快照重建（保留原 id），成功后移除回收站记录。 */
+    /** 从回收站恢复账单：按快照重建（保留原 id 与关联票据图片），成功后移除回收站记录。 */
     public void restoreExpense(long recycleBinId) throws Exception {
         DeletedTransaction record = findRecord(recycleBinId);
         if (record == null) {
             throw new IllegalStateException("记录不存在或已被清理");
         }
-        Expense restored = parseSnapshot(record.getSnapshotJson());
+        String snapshotJson = record.getSnapshotJson();
+        Expense restored = parseSnapshot(snapshotJson);
+        List<String> receiptUris = extractSnapshotReceiptUris(snapshotJson);
         database.runInTransaction(() -> {
-            expenseDao.insertExpense(restored);
+            long insertedId = expenseDao.insertExpense(restored);
+            long targetExpenseId = restored.getId() > 0 ? restored.getId() : insertedId;
+            if (!receiptUris.isEmpty() && targetExpenseId > 0) {
+                saveExpenseImages(targetExpenseId, receiptUris);
+            }
             deletedTransactionDao.deleteById(recycleBinId);
         });
     }
@@ -782,6 +813,29 @@ public class ExpenseRepository {
             expense.setTags(json.getString("tags"));
         }
         return expense;
+    }
+
+    /** 提取删除快照中关联的票据图片 URI 列表（兼容无该字段的旧快照）。 */
+    private List<String> extractSnapshotReceiptUris(String snapshotJson) {
+        List<String> uris = new ArrayList<>();
+        if (snapshotJson == null || snapshotJson.isEmpty()) {
+            return uris;
+        }
+        try {
+            JSONObject json = new JSONObject(snapshotJson);
+            JSONArray array = json.optJSONArray("receiptUris");
+            if (array == null) {
+                return uris;
+            }
+            for (int i = 0; i < array.length(); i++) {
+                String uri = array.optString(i, "");
+                if (!uri.isEmpty()) {
+                    uris.add(uri);
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return uris;
     }
 
     /** 高消费日（PRD §5.4.4）：区间内支出口径按日聚合，取金额最高的前 5 天。 */

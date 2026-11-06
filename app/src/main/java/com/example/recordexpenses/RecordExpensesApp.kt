@@ -22,6 +22,8 @@ class RecordExpensesApp : Application() {
 
     private val profileStore by lazy { ProfileStore(this) }
     private var lockActivityCount = 0
+    private var lockPending = false
+    private var suppressLockOnNextStart = false
 
     private val screenOnReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -44,8 +46,15 @@ class RecordExpensesApp : Application() {
         // 其内部对 onStop→onStart 有约 700ms 宽限，旋转/深色模式切换等配置变更
         // （旧实例先 onStop、新实例再 onStart）不会被误判为回到前台。
         ProcessLifecycleOwner.get().lifecycle.addObserver(LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_START && shouldLock()) {
-                showLock()
+            if (event == Lifecycle.Event.ON_START) {
+                if (suppressLockOnNextStart) {
+                    // 应用内主动拉起系统选图/SAF/语音识别等外部 Activity 返回时免锁一次
+                    suppressLockOnNextStart = false
+                    return@LifecycleEventObserver
+                }
+                if (shouldLock()) {
+                    showLock()
+                }
             }
         })
 
@@ -56,12 +65,13 @@ class RecordExpensesApp : Application() {
     }
 
     private fun showLock() {
-        if (lockActivityCount > 0) {
-            // 锁屏页已在栈顶（含旋转重建中），避免重复叠加
+        if (lockActivityCount > 0 || lockPending) {
+            // 锁屏页已在栈顶或正在启动中（含旋转重建），避免重复叠加
             return
         }
+        lockPending = true
         val intent = Intent(this, LockActivity::class.java)
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         startActivity(intent)
     }
 
@@ -73,12 +83,13 @@ class RecordExpensesApp : Application() {
         override fun onActivityStarted(activity: Activity) {
             if (activity is LockActivity) {
                 lockActivityCount++
+                lockPending = false
             }
         }
 
         override fun onActivityStopped(activity: Activity) {
             if (activity is LockActivity) {
-                lockActivityCount--
+                lockActivityCount = (lockActivityCount - 1).coerceAtLeast(0)
             }
         }
 
@@ -100,6 +111,21 @@ class RecordExpensesApp : Application() {
 
         override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
         override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
-        override fun onActivityDestroyed(activity: Activity) = Unit
+        override fun onActivityDestroyed(activity: Activity) {
+            if (activity is LockActivity && lockActivityCount == 0) {
+                lockPending = false
+            }
+        }
+    }
+
+    companion object {
+        /**
+         * 在主动拉起系统相册、文件选择器（SAF）、语音识别或系统设置页面前调用，
+         * 避免用户选完返回应用时被 ProcessLifecycleOwner.ON_START 误判为后台切回而弹出 PIN 锁。
+         */
+        @JvmStatic
+        fun suppressNextForegroundLock(context: Context) {
+            (context.applicationContext as? RecordExpensesApp)?.suppressLockOnNextStart = true
+        }
     }
 }

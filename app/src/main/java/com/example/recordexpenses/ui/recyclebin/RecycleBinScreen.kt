@@ -34,12 +34,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -60,7 +58,7 @@ private data class RecycleBinRow(
     val category: String,
     val note: String,
     val amountText: String,
-    val isIncome: Boolean,
+    val type: Int,
     val deletedAt: String,
     val expireAt: String
 )
@@ -69,13 +67,13 @@ private fun DeletedTransaction.toRow(): RecycleBinRow {
     var category = "账单"
     var note = ""
     var amount = 0.0
-    var isIncome = false
+    var type = 0
     try {
         val json = JSONObject(snapshotJson ?: "")
         category = json.optString("category", "账单").ifEmpty { "账单" }
         note = json.optString("note", "")
         amount = json.optDouble("amount", 0.0)
-        isIncome = json.optInt("type", 0) == 1
+        type = json.optInt("type", 0)
     } catch (_: Exception) {
         // 快照解析失败时退化为通用文案，不影响列表展示
     }
@@ -84,7 +82,7 @@ private fun DeletedTransaction.toRow(): RecycleBinRow {
         category = category,
         note = note,
         amountText = String.format("%,.2f", amount),
-        isIncome = isIncome,
+        type = type,
         deletedAt = deletedAt ?: "",
         expireAt = expireAt ?: ""
     )
@@ -294,13 +292,22 @@ private fun RecycleBinCard(row: RecycleBinRow, onClick: () -> Unit) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+            val prefix = when (row.type) {
+                2 -> "⇄"
+                1 -> "+"
+                else -> "-"
+            }
+            val amountColor = when (row.type) {
+                2 -> MaterialTheme.colorScheme.onSurfaceVariant
+                1 -> MaterialTheme.colorScheme.tertiary
+                else -> MaterialTheme.colorScheme.error
+            }
             Column(horizontalAlignment = Alignment.End) {
                 Text(
-                    (if (row.isIncome) "+" else "-") + row.amountText,
+                    prefix + row.amountText,
                     fontFamily = AmountFontFamily,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (row.isIncome) MaterialTheme.colorScheme.tertiary
-                    else MaterialTheme.colorScheme.error
+                    color = amountColor
                 )
                 Text(
                     if (row.expireAt.isEmpty()) "-" else "保留至 ${row.expireAt}",

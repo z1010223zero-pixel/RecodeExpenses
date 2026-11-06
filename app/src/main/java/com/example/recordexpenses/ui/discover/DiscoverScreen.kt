@@ -6,6 +6,7 @@ import android.net.Uri
 import android.widget.ImageView
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -83,7 +84,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
-import java.util.Calendar
 import java.util.Locale
 
 /** 发现页 tab 类型。 */
@@ -129,8 +129,6 @@ internal fun formatWeekday(dateText: String?, mondayFirst: Boolean): String {
     return try {
         val date = SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(dateText ?: "")
                 ?: return ""
-        // 展示日期自身的星期与「周起始日」设置无关；
-        // 原实现随 mondayFirst 平移，导致标签显示成前一天
         SimpleDateFormat("EEE", Locale.ENGLISH).format(date).uppercase(Locale.ENGLISH)
     } catch (_: Exception) {
         ""
@@ -138,8 +136,8 @@ internal fun formatWeekday(dateText: String?, mondayFirst: Boolean): String {
 }
 
 /**
- * 发现页（Compose + M3）：品牌黄头部 + tab 切换 + 月份栏/日条 + 聊天流 + 底部内联输入区。
- * 状态由 DiscoverFragment 持有，onResume 时刷新数据。
+ * 发现页（现代轻手帐流升级版）：
+ * 紧凑顶栏 + 分段胶囊 Tab + 月份/日条缩略图 + 纯白卡片手帐流/圆润灵感气泡 + 悬浮胶囊发送栏。
  */
 @Composable
 fun DiscoverScreen(
@@ -229,7 +227,7 @@ fun DiscoverScreen(
                 modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .padding(14.dp)
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
         ) {
             if (selectedImageUris.isNotEmpty()) {
                 LazyRow(
@@ -291,38 +289,57 @@ private fun DiscoverHeader(subtitle: String, onOpenSearch: () -> Unit, onOpenSet
     Column(
             modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 16.dp)
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                    stringResource(R.string.discover),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.Bold
-            )
-            Spacer(Modifier.weight(1f))
-            IconButton(onClick = onOpenSearch) {
-                Icon(
-                        Icons.Outlined.Search,
-                        contentDescription = stringResource(R.string.discover_search_title),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                        stringResource(R.string.discover),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.ExtraBold
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                        subtitle,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                 )
             }
-            IconButton(onClick = onOpenSettings) {
-                Icon(
-                        Icons.Outlined.Settings,
-                        contentDescription = stringResource(R.string.settings),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.size(38.dp)
+            ) {
+                IconButton(onClick = onOpenSearch) {
+                    Icon(
+                            Icons.Outlined.Search,
+                            contentDescription = stringResource(R.string.discover_search_title),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(19.dp)
+                    )
+                }
+            }
+            Spacer(Modifier.width(8.dp))
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.size(38.dp)
+            ) {
+                IconButton(onClick = onOpenSettings) {
+                    Icon(
+                            Icons.Outlined.Settings,
+                            contentDescription = stringResource(R.string.settings),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(19.dp)
+                    )
+                }
             }
         }
-        Text(
-                subtitle,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 12.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-        )
     }
 }
 
@@ -331,40 +348,69 @@ private fun DiscoverTabsRow(
         currentTab: DiscoverTab,
         onTabSelected: (DiscoverTab) -> Unit
 ) {
-    Row(
-            modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .height(42.dp)
     ) {
-        DiscoverTabLabel(stringResource(R.string.discover_tab_all), currentTab == DiscoverTab.ALL) {
-            onTabSelected(DiscoverTab.ALL)
-        }
-        Spacer(Modifier.width(20.dp))
-        DiscoverTabLabel(stringResource(R.string.discover_tab_inspire), currentTab == DiscoverTab.INSPIRE) {
-            onTabSelected(DiscoverTab.INSPIRE)
-        }
-        Spacer(Modifier.width(20.dp))
-        DiscoverTabLabel(stringResource(R.string.discover_tab_diary), currentTab == DiscoverTab.DIARY) {
-            onTabSelected(DiscoverTab.DIARY)
+        Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            DiscoverTabLabel(
+                stringResource(R.string.discover_tab_all),
+                currentTab == DiscoverTab.ALL,
+                Modifier.weight(1f)
+            ) { onTabSelected(DiscoverTab.ALL) }
+            DiscoverTabLabel(
+                stringResource(R.string.discover_tab_inspire),
+                currentTab == DiscoverTab.INSPIRE,
+                Modifier.weight(1f)
+            ) { onTabSelected(DiscoverTab.INSPIRE) }
+            DiscoverTabLabel(
+                stringResource(R.string.discover_tab_diary),
+                currentTab == DiscoverTab.DIARY,
+                Modifier.weight(1f)
+            ) { onTabSelected(DiscoverTab.DIARY) }
         }
     }
 }
 
 @Composable
-private fun DiscoverTabLabel(label: String, selected: Boolean, onClick: () -> Unit) {
-    val fontSize by animateFloatAsState(if (selected) 20f else 15f, label = "tabFontSize")
-    val color by animateColorAsState(
-            if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-            label = "tabColor"
+private fun DiscoverTabLabel(
+    label: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val bg by animateColorAsState(
+            if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
+            label = "tabBg"
     )
-    Text(
-            label,
-            color = color,
-            fontSize = fontSize.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-            modifier = Modifier.clickable(onClick = onClick)
-    )
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = bg,
+        shadowElevation = if (selected) 1.5.dp else 0.dp,
+        modifier = modifier
+            .fillMaxHeight()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                    label,
+                    color = if (selected) MaterialTheme.colorScheme.onSurface
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 13.sp,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+            )
+        }
+    }
 }
 
 @Composable
@@ -378,7 +424,7 @@ private fun MonthBar(
     Row(
             modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 10.dp, end = 10.dp, bottom = 4.dp),
+                    .padding(start = 8.dp, end = 8.dp, top = 2.dp, bottom = 2.dp),
             verticalAlignment = Alignment.CenterVertically
     ) {
         IconButton(onClick = onPrevMonth) {
@@ -392,22 +438,26 @@ private fun MonthBar(
                 monthTitle,
                 modifier = Modifier.weight(1f),
                 color = MaterialTheme.colorScheme.onSurface,
-                fontSize = 16.sp,
+                fontSize = 15.sp,
                 fontWeight = FontWeight.Bold
         )
         Surface(
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                modifier = Modifier.clickable(onClick = onToggleWeekStart)
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable(onClick = onToggleWeekStart)
         ) {
             Text(
                     stringResource(if (mondayFirst) R.string.week_start_mon else R.string.week_start_sun),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 11.sp,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
             )
         }
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(4.dp))
         IconButton(onClick = onNextMonth) {
             Icon(
                     Icons.AutoMirrored.Filled.KeyboardArrowRight,
@@ -425,7 +475,7 @@ private fun DayStrip(
         onDaySelected: (Int) -> Unit
 ) {
     LazyRow(
-            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         itemsIndexed(dayStripItems, key = { _, item -> item.day }) { _, item ->
@@ -446,15 +496,15 @@ private fun DayThumb(item: DayStripItem, selected: Boolean, onClick: () -> Unit)
                     .graphicsLayer {
                         scaleX = if (selected) 1.05f else 1f
                         scaleY = if (selected) 1.05f else 1f
-                        alpha = if (selected) 1f else 0.72f
+                        alpha = if (selected) 1f else 0.78f
                     }
-                    .size(62.dp)
+                    .size(60.dp)
                     .clip(shape)
                     .then(
                             if (selected) {
                                 Modifier.border(2.dp, MaterialTheme.colorScheme.primary, shape)
                             } else {
-                                Modifier
+                                Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
                             }
                     )
                     .clickable(onClick = onClick)
@@ -463,8 +513,8 @@ private fun DayThumb(item: DayStripItem, selected: Boolean, onClick: () -> Unit)
             Box(
                     modifier = Modifier
                             .fillMaxSize()
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .padding(16.dp),
+                            .background(MaterialTheme.colorScheme.surface)
+                            .padding(14.dp),
                     contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -479,7 +529,7 @@ private fun DayThumb(item: DayStripItem, selected: Boolean, onClick: () -> Unit)
         Box(
                 modifier = Modifier
                         .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.15f))
+                        .background(Color.Black.copy(alpha = 0.12f))
         )
         Text(
                 item.label,
@@ -488,7 +538,7 @@ private fun DayThumb(item: DayStripItem, selected: Boolean, onClick: () -> Unit)
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(6.dp)
+                        .padding(5.dp)
                         .clip(CircleShape)
                         .background(Color.Black.copy(alpha = 0.55f))
                         .padding(horizontal = 7.dp, vertical = 2.dp)
@@ -511,18 +561,15 @@ private fun ChatFlowList(
             return@LaunchedEffect
         }
         if (currentTab == DiscoverTab.ALL) {
-            // ALL 页按 updatedAt 降序合并（最新在顶部）：发送新内容或切页都回到顶部；
-            // 原实现滚到末尾（最旧一条），与排序方向相反
             listState.scrollToItem(0)
         } else if (currentTab == DiscoverTab.INSPIRE || scrollTick > 0) {
-            // 日记/灵感流按时间升序（最新在底部）：新内容发出后滚到底部
             listState.scrollToItem(items.size - 1)
         }
     }
     LazyColumn(
             state = listState,
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 128.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 96.dp)
     ) {
         itemsIndexed(items, key = { index, item ->
             when (item) {
@@ -553,12 +600,19 @@ private fun ChatFlowList(
 @Composable
 private fun SeparatorLabel(label: String) {
     Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        Text(
-                label,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 12.sp,
-                modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)
-        )
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            modifier = Modifier.padding(top = 6.dp, bottom = 2.dp)
+        ) {
+            Text(
+                    label,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 3.dp)
+            )
+        }
     }
 }
 
@@ -572,52 +626,60 @@ private fun DiaryCard(
     Row(
             modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 4.dp, vertical = 4.dp)
-                    .clip(RoundedCornerShape(18.dp))
-                    .clickable(onClick = onClick)
-                    .padding(horizontal = 2.dp, vertical = 4.dp)
+                    .padding(vertical = 2.dp)
     ) {
-        Column(
-                modifier = Modifier.width(54.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(
-                    formatWeekday(journal.journalDate, mondayFirst),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold
-            )
-            Text(
-                    maxOf(extractDay(journal.journalDate), 0).toString(),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    fontSize = 28.sp,
-                    fontWeight = FontWeight.Bold
-            )
-        }
-        Spacer(Modifier.width(8.dp))
         Surface(
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+            modifier = Modifier.width(52.dp)
+        ) {
+            Column(
+                    modifier = Modifier.padding(vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                        formatWeekday(journal.journalDate, mondayFirst),
+                        color = MaterialTheme.colorScheme.primary,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
+                )
+                Text(
+                        maxOf(extractDay(journal.journalDate), 0).toString(),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.ExtraBold
+                )
+            }
+        }
+        Spacer(Modifier.width(10.dp))
+        Surface(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(20.dp))
+                    .clickable(onClick = onClick),
+                shape = RoundedCornerShape(20.dp),
                 color = MaterialTheme.colorScheme.surface,
-                border = androidx.compose.foundation.BorderStroke(
+                shadowElevation = 1.dp,
+                border = BorderStroke(
                         1.dp,
-                        MaterialTheme.colorScheme.outlineVariant
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
                 )
         ) {
-            Column(modifier = Modifier.padding(12.dp)) {
+            Column(modifier = Modifier.padding(14.dp)) {
                 if (!images.isNullOrEmpty()) {
                     UriImage(
                             uri = images[0].uri,
                             modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(164.dp)
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .height(160.dp)
+                                    .clip(RoundedCornerShape(14.dp))
                     )
                     if (images.size > 1) {
                         Spacer(Modifier.height(8.dp))
                         Row(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.height(84.dp)
+                                modifier = Modifier.height(80.dp)
                         ) {
                             images.drop(1).take(2).forEach { image ->
                                 UriImage(
@@ -640,7 +702,7 @@ private fun DiaryCard(
                         } else {
                             MaterialTheme.colorScheme.onSurface
                         },
-                        fontSize = 16.sp,
+                        fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,
                         lineHeight = 22.sp,
                         maxLines = 6,
@@ -649,16 +711,17 @@ private fun DiaryCard(
                 Spacer(Modifier.height(10.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
                     ) {
                         Text(
                                 safeText(journal.mood).ifEmpty {
                                     stringResource(R.string.discover_tab_diary)
                                 },
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 fontSize = 11.sp,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                         )
                     }
                     Spacer(Modifier.width(8.dp))
@@ -698,59 +761,49 @@ private fun InspirationMessage(journal: Journal, images: List<JournalImage>?) {
     Column(
             modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 6.dp)
+                    .padding(vertical = 4.dp)
     ) {
-        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceVariant
-            ) {
+        Surface(
+                modifier = Modifier.align(Alignment.End),
+                shape = RoundedCornerShape(
+                    topStart = 18.dp,
+                    topEnd = 18.dp,
+                    bottomStart = 18.dp,
+                    bottomEnd = 4.dp
+                ),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                shadowElevation = 0.5.dp
+        ) {
+            Column(modifier = Modifier.padding(12.dp)) {
+                if (!images.isNullOrEmpty()) {
+                    images.forEach { image ->
+                        UriImage(
+                                uri = image.uri,
+                                modifier = Modifier
+                                        .width(184.dp)
+                                        .height(116.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                        )
+                        Spacer(Modifier.height(6.dp))
+                    }
+                }
                 Text(
-                        inspirationTimeText(journal),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 11.sp,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        safeText(journal.content),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontSize = 14.sp,
+                        lineHeight = 20.sp,
+                        modifier = Modifier.widthIn(max = 250.dp)
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    extractTime(journal.updatedAt).ifEmpty { safeText(journal.journalDate) },
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 10.sp,
+                    modifier = Modifier.align(Alignment.End)
                 )
             }
         }
-        Spacer(Modifier.height(8.dp))
-        Column(
-                modifier = Modifier
-                        .align(Alignment.End)
-                        .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp,
-                                bottomStart = 18.dp, bottomEnd = 6.dp))
-                        .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f))
-                        .padding(10.dp)
-        ) {
-            if (!images.isNullOrEmpty()) {
-                images.forEach { image ->
-                    UriImage(
-                            uri = image.uri,
-                            modifier = Modifier
-                                    .width(180.dp)
-                                    .height(112.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                    )
-                    Spacer(Modifier.height(6.dp))
-                }
-            }
-            Text(
-                    safeText(journal.content),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    fontSize = 15.sp,
-                    modifier = Modifier.widthIn(max = 250.dp)
-            )
-        }
     }
-}
-
-private fun inspirationTimeText(journal: Journal): String {
-    var timeText = safeText(journal.journalDate)
-    val clock = extractTime(journal.updatedAt)
-    if (clock.isNotEmpty()) {
-        timeText = "$timeText $clock"
-    }
-    return timeText
 }
 
 @Composable
@@ -758,16 +811,24 @@ private fun DiscoverEmptyView(currentTab: DiscoverTab) {
     Column(
             modifier = Modifier
                     .fillMaxSize()
-                    .padding(bottom = 60.dp),
+                    .padding(bottom = 72.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
     ) {
-        Icon(
-                Icons.Outlined.EditNote,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                modifier = Modifier.size(40.dp)
-        )
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+            modifier = Modifier.size(68.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                        Icons.Outlined.EditNote,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(34.dp)
+                )
+            }
+        }
         Spacer(Modifier.height(12.dp))
         Text(
                 stringResource(
@@ -830,15 +891,16 @@ private fun ComposerBar(
             }
     )
     Surface(
-            shape = CircleShape,
+            shape = RoundedCornerShape(24.dp),
             color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             shadowElevation = 6.dp
     ) {
         Row(
                 modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 58.dp)
-                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                        .heightIn(min = 52.dp)
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onPickImages) {
@@ -875,16 +937,24 @@ private fun ComposerBar(
                         modifier = Modifier.fillMaxWidth()
                 )
             }
-            IconButton(onClick = onSend, enabled = !sending) {
-                Icon(
-                        Icons.AutoMirrored.Filled.Send,
-                        contentDescription = stringResource(R.string.journal_add),
-                        tint = if (sending) {
-                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
-                        } else {
-                            MaterialTheme.colorScheme.primary
-                        }
-                )
+            Surface(
+                shape = CircleShape,
+                color = if (sending) MaterialTheme.colorScheme.surfaceVariant
+                else MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier.size(38.dp)
+            ) {
+                IconButton(onClick = onSend, enabled = !sending) {
+                    Icon(
+                            Icons.AutoMirrored.Filled.Send,
+                            contentDescription = stringResource(R.string.journal_add),
+                            tint = if (sending) {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                            } else {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            },
+                            modifier = Modifier.size(18.dp)
+                    )
+                }
             }
         }
     }
@@ -898,10 +968,13 @@ private fun JournalDetailDialog(
 ) {
     AlertDialog(
             onDismissRequest = onDismiss,
+            shape = RoundedCornerShape(24.dp),
+            containerColor = MaterialTheme.colorScheme.surface,
             title = {
                 Text(
                         "${safeText(detail.journal.journalDate)} ${safeText(detail.journal.mood)}"
-                                .trim()
+                                .trim(),
+                        fontWeight = FontWeight.Bold
                 )
             },
             text = {
@@ -913,21 +986,29 @@ private fun JournalDetailDialog(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     detail.summary?.let { summary ->
-                        Text(
-                                stringResource(
-                                        R.string.journal_detail_summary_today,
-                                        String.format(Locale.getDefault(), "%.2f", summary.expense),
-                                        String.format(Locale.getDefault(), "%.2f", summary.income)
-                                ),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontSize = 12.sp
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant
+                        ) {
+                            Text(
+                                    stringResource(
+                                            R.string.journal_detail_summary_today,
+                                            String.format(Locale.getDefault(), "%.2f", summary.expense),
+                                            String.format(Locale.getDefault(), "%.2f", summary.income)
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
                     }
                     val content = safeText(detail.journal.content)
                     Text(
                             if (content.isEmpty()) stringResource(R.string.journal_empty_hint) else content,
                             color = MaterialTheme.colorScheme.onSurface,
-                            fontSize = 15.sp
+                            fontSize = 15.sp,
+                            lineHeight = 22.sp
                     )
                     if (detail.images.isNotEmpty()) {
                         Text(
@@ -959,7 +1040,7 @@ private fun JournalDetailDialog(
             },
             confirmButton = {
                 TextButton(onClick = onDismiss) {
-                    Text(stringResource(R.string.confirm))
+                    Text(stringResource(R.string.confirm), fontWeight = FontWeight.Bold)
                 }
             }
     )
@@ -975,7 +1056,14 @@ private fun SearchDialog(
     var keyword by remember { mutableStateOf("") }
     AlertDialog(
             onDismissRequest = onDismiss,
-            title = { Text(stringResource(R.string.discover_search_title)) },
+            shape = RoundedCornerShape(24.dp),
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = {
+                Text(
+                    stringResource(R.string.discover_search_title),
+                    fontWeight = FontWeight.Bold
+                )
+            },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
@@ -983,6 +1071,7 @@ private fun SearchDialog(
                             onValueChange = { keyword = it },
                             placeholder = { Text(stringResource(R.string.discover_search_hint)) },
                             singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.fillMaxWidth()
                     )
                     if (showLastSearchEntry) {
@@ -994,7 +1083,7 @@ private fun SearchDialog(
             },
             confirmButton = {
                 TextButton(onClick = { onConfirm(keyword.trim()) }) {
-                    Text(stringResource(R.string.confirm))
+                    Text(stringResource(R.string.confirm), fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
@@ -1013,40 +1102,49 @@ private fun SearchResultsDialog(
 ) {
     AlertDialog(
             onDismissRequest = onDismiss,
+            shape = RoundedCornerShape(24.dp),
+            containerColor = MaterialTheme.colorScheme.surface,
             title = {
                 Text(
                         stringResource(
                                 R.string.discover_search_result_title,
                                 results.keyword,
                                 results.hits.size
-                        )
+                        ),
+                        fontWeight = FontWeight.Bold
                 )
             },
             text = {
                 LazyColumn(
                         modifier = Modifier.heightIn(max = 360.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     itemsIndexed(results.hits, key = { _, journal -> journal.id }) { _, journal ->
                         val content = safeText(journal.content)
                         val excerpt = if (content.length > 40) content.take(40) + "..." else content
-                        Text(
-                                "${safeText(journal.journalDate)} · $excerpt",
-                                color = MaterialTheme.colorScheme.onSurface,
-                                fontSize = 13.sp,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { onOpenResult(journal) }
-                                        .padding(vertical = 8.dp)
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onOpenResult(journal) }
+                        ) {
+                            Text(
+                                    "${safeText(journal.journalDate)} · $excerpt",
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontSize = 13.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                            )
+                        }
                     }
                 }
             },
             confirmButton = {
                 TextButton(onClick = onDismiss) {
-                    Text(stringResource(R.string.confirm))
+                    Text(stringResource(R.string.confirm), fontWeight = FontWeight.Bold)
                 }
             }
     )
@@ -1073,14 +1171,10 @@ internal fun UriImage(
                 }
             },
             update = { imageView ->
-                // tag 同时记录 uri 与目标尺寸：首次 update 发生在布局前（宽高为 0，
-                // 走 512px 兜底），布局给出真实尺寸后需要按新尺寸重解码，
-                // 否则大图会一直停留在 512px 的模糊版本
                 val targetWidth = maxOf(imageView.width, 512)
                 val targetHeight = maxOf(imageView.height, 512)
                 val key = (uri ?: "") + "@" + targetWidth + "x" + targetHeight
                 if (imageView.tag == key) {
-                    // 重组但 uri/尺寸都未变时跳过，避免反复解码
                     return@AndroidView
                 }
                 imageView.tag = key
@@ -1088,13 +1182,10 @@ internal fun UriImage(
                     imageView.setImageResource(fallbackRes)
                     return@AndroidView
                 }
-                // IO 线程按视图尺寸降采样解码：原实现 setImageURI 在主线程
-                // 全尺寸同步解码且每次重组重复执行，照片流滚动必卡顿且易 OOM
                 val context = imageView.context
                 scope.launch(Dispatchers.IO) {
                     val bitmap = decodeDownsampledBitmap(context, Uri.parse(uri), targetWidth, targetHeight)
                     withContext(Dispatchers.Main) {
-                        // 期间视图可能已被复用指向新 uri/尺寸，过期结果直接丢弃
                         if (imageView.tag == key) {
                             if (bitmap != null) {
                                 imageView.setImageBitmap(bitmap)

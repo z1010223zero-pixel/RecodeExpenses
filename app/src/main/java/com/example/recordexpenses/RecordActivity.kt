@@ -68,7 +68,7 @@ class RecordActivity : ComponentActivity() {
     private var lastSavedExpense: Expense? = null
     private var savedCount = 0
 
-    // 旋转恢复用：分类/账本异步加载完成后按名称/ID 回填选中项
+    // 旋转恢复与 AI 跨类型回填用：分类/账本异步加载完成后按名称/ID 回填选中项
     private var pendingSelectedCategoryName: String? = null
     private var pendingTargetLedgerId = -1L
 
@@ -125,7 +125,10 @@ class RecordActivity : ComponentActivity() {
                                 tagsText = text
                             },
                             onTagsDismiss = { tagsDialogVisible = false },
-                            onReceiptClick = { receiptLauncher.launch("image/*") },
+                            onReceiptClick = {
+                                RecordExpensesApp.suppressNextForegroundLock(this@RecordActivity)
+                                receiptLauncher.launch("image/*")
+                            },
                             onVoiceClick = ::startVoiceRecognition,
                             onAiClick = { startAiParsing() },
                             onAiConfirm = { text ->
@@ -254,6 +257,7 @@ class RecordActivity : ComponentActivity() {
         val note = intent.getStringExtra(PaymentNotificationPolicy.EXTRA_NOTE)
         if (!note.isNullOrBlank()) {
             noteText = note.trim()
+            applyCategoryRecommendation(noteText)
         }
         panelVisible = true
         Toast.makeText(this, R.string.payment_notice_prefilled, Toast.LENGTH_LONG).show()
@@ -295,7 +299,11 @@ class RecordActivity : ComponentActivity() {
             categories = loaded
             val pendingName = pendingSelectedCategoryName
             if (pendingName != null) {
-                selectedCategory = loaded.firstOrNull { it.name == pendingName }
+                val matched = loaded.firstOrNull { it.name == pendingName }
+                selectedCategory = matched
+                if (matched != null && selectedCategoryLabel.isEmpty()) {
+                    selectedCategoryLabel = matched.name
+                }
                 pendingSelectedCategoryName = null
             }
         }, { error ->
@@ -371,7 +379,7 @@ class RecordActivity : ComponentActivity() {
                     if (result is SaveResult.Success) {
                         lastSavedExpense = result.expense
                         savedCount++
-                        if (receiptUris.isNotEmpty() && lastSavedExpense != null) {
+                        if (receiptUris.isNotEmpty() && lastSavedExpense != null && lastSavedExpense!!.id > 0L) {
                             viewModel?.saveReceipts(lastSavedExpense!!.id,
                                     ArrayList(receiptUris), { }, { error ->
                                         Log.e(TAG, "saveReceipts failed", error)
@@ -439,6 +447,7 @@ class RecordActivity : ComponentActivity() {
         intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "zh-CN")
         intent.putExtra(RecognizerIntent.EXTRA_PROMPT, getString(R.string.voice_prompt))
         try {
+            RecordExpensesApp.suppressNextForegroundLock(this)
             voiceLauncher.launch(intent)
         } catch (exception: ActivityNotFoundException) {
             Toast.makeText(this, R.string.voice_unavailable, Toast.LENGTH_LONG).show()
@@ -514,14 +523,21 @@ class RecordActivity : ComponentActivity() {
     }
 
     private fun applyAiDraft(draft: AiEntryPolicy.AiDraft) {
+        val sameType = (draft.type == currentType)
+        // 先设置 pendingSelectedCategoryName，确保跨收支类型切换触发异步 loadCategories 后能准确回填
+        pendingSelectedCategoryName = draft.category.ifEmpty { null }
         switchType(draft.type)
         val amount = draft.amount
         amountText = if (amount % 1 == 0.0) amount.toLong().toString() else amount.toString()
         if (draft.category.isNotEmpty()) {
-            val match = categories.firstOrNull { it.name == draft.category }
-            if (match != null) {
-                selectedCategory = match
-                selectedCategoryLabel = match.name
+            selectedCategoryLabel = draft.category
+            if (sameType) {
+                val match = categories.firstOrNull { it.name == draft.category }
+                if (match != null) {
+                    selectedCategory = match
+                    selectedCategoryLabel = match.name
+                    pendingSelectedCategoryName = null
+                }
             }
         }
         noteText = draft.note

@@ -1,10 +1,12 @@
 package com.example.recordexpenses.ui.record
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -25,13 +27,23 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.CameraAlt
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.LocalOffer
+import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -40,24 +52,29 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.recordexpenses.CategoryCatalog
 import com.example.recordexpenses.R
 import com.example.recordexpenses.domain.AiEntryPolicy
 import com.example.recordexpenses.model.Category
 import com.example.recordexpenses.model.Ledger
-import com.example.recordexpenses.ui.common.IconRes
+import com.example.recordexpenses.ui.common.CategoryBadge
 import com.example.recordexpenses.ui.details.TextInputDialog
+import com.example.recordexpenses.ui.theme.AmountFontFamily
 import java.util.Locale
 
-/** 记账页（Compose + M3）：支出/收入/转账 tab + 分类宫格 + 底部金额面板（语音/AI/票据/标签 + 金额键盘）。 */
+/**
+ * 记账页（现代卡片与分段控制器升级版）：
+ * 顶部胶囊分段切换（支出/收入/转账）+ 双色矢量分类宫格 + 转账可视化卡片 + 底部圆角抽屉式金额面板。
+ */
 @Composable
 fun RecordScreen(
         currentType: Int,
@@ -117,17 +134,17 @@ fun RecordScreen(
             if (currentType != 2) {
                 LazyVerticalGrid(
                         columns = GridCells.Fixed(4),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(18.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                         contentPadding = PaddingValues(
                                 start = 16.dp,
                                 end = 16.dp,
-                                top = 16.dp,
+                                top = 12.dp,
                                 bottom = with(density) {
                                     if (panelVisible && panelHeightPx > 0) {
-                                        panelHeightPx.toDp() + 12.dp
+                                        panelHeightPx.toDp() + 16.dp
                                     } else {
-                                        16.dp
+                                        24.dp
                                     }
                                 }
                         ),
@@ -142,6 +159,13 @@ fun RecordScreen(
                     }
                 }
             } else {
+                TransferTargetCard(
+                    selectedCategoryLabel = selectedCategoryLabel,
+                    onPickTarget = onSelectedCategoryClick,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 20.dp)
+                )
                 Spacer(Modifier.weight(1f))
             }
         }
@@ -153,6 +177,8 @@ fun RecordScreen(
                 modifier = Modifier.align(Alignment.BottomCenter)
         ) {
             AmountPanel(
+                    currentType = currentType,
+                    selectedCategoryName = selectedCategoryName,
                     label = selectedCategoryLabel,
                     labelClickable = currentType == 2,
                     amountDisplay = formatAmountTextForDisplay(amountText),
@@ -201,7 +227,7 @@ fun RecordScreen(
                 initialValue = "",
                 placeholder = stringResource(R.string.ai_parse_hint),
                 singleLine = false,
-                minLines = 2,
+                minLines = 3,
                 onDismiss = onAiDismiss,
                 onConfirm = onAiConfirm
         )
@@ -222,13 +248,22 @@ fun RecordScreen(
         )
         AlertDialog(
                 onDismissRequest = onAiDraftDismiss,
-                title = { Text(stringResource(R.string.ai_draft_confirm_title)) },
-                text = { Text(message) },
+                shape = RoundedCornerShape(24.dp),
+                containerColor = MaterialTheme.colorScheme.surface,
+                title = {
+                    Text(
+                        stringResource(R.string.ai_draft_confirm_title),
+                        fontWeight = FontWeight.Bold
+                    )
+                },
+                text = { Text(message, lineHeight = 20.sp) },
                 dismissButton = {
                     TextButton(onClick = onAiDraftDismiss) { Text(stringResource(R.string.cancel)) }
                 },
                 confirmButton = {
-                    TextButton(onClick = onAiDraftConfirm) { Text(stringResource(R.string.confirm)) }
+                    TextButton(onClick = onAiDraftConfirm) {
+                        Text(stringResource(R.string.confirm), fontWeight = FontWeight.Bold)
+                    }
                 }
         )
     }
@@ -236,19 +271,33 @@ fun RecordScreen(
     if (transferPickerVisible) {
         AlertDialog(
                 onDismissRequest = onTransferPickerDismiss,
-                title = { Text(stringResource(R.string.transfer_pick_target)) },
+                shape = RoundedCornerShape(24.dp),
+                containerColor = MaterialTheme.colorScheme.surface,
+                title = {
+                    Text(
+                        stringResource(R.string.transfer_pick_target),
+                        fontWeight = FontWeight.Bold
+                    )
+                },
                 text = {
-                    Column {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         transferTargets.forEach { ledger ->
-                            Text(
-                                    ledger.name,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    fontSize = 15.sp,
-                                    modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable { onTransferPick(ledger) }
-                                            .padding(vertical = 12.dp)
-                            )
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { onTransferPick(ledger) }
+                            ) {
+                                Text(
+                                        ledger.name,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                                )
+                            }
                         }
                     }
                 },
@@ -267,39 +316,57 @@ private fun RecordTopBar(
         onTypeSwitch: (Int) -> Unit,
         onCancel: () -> Unit
 ) {
-    Surface(color = MaterialTheme.colorScheme.primaryContainer) {
-        Row(
-                modifier = Modifier
-                        .fillMaxWidth()
-                        .height(56.dp)
+    Row(
+            modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+    ) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.size(40.dp)
         ) {
-            TypeTab(
-                    stringResource(R.string.expense),
-                    selected = currentType == 0,
-                    modifier = Modifier.weight(1f)
-            ) { onTypeSwitch(0) }
-            TypeTab(
-                    stringResource(R.string.income),
-                    selected = currentType == 1,
-                    modifier = Modifier.weight(1f)
-            ) { onTypeSwitch(1) }
-            TypeTab(
-                    stringResource(R.string.transfer),
-                    selected = currentType == 2,
-                    modifier = Modifier.weight(1f)
-            ) { onTypeSwitch(2) }
-            Box(
-                    modifier = Modifier
-                            .fillMaxHeight()
-                            .clickable(onClick = onCancel)
-                            .padding(horizontal = 20.dp),
-                    contentAlignment = Alignment.Center
-            ) {
-                Text(
-                        stringResource(R.string.cancel),
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        fontSize = 16.sp
+            IconButton(onClick = onCancel) {
+                Icon(
+                    imageVector = Icons.Filled.Close,
+                    contentDescription = stringResource(R.string.cancel),
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(20.dp)
                 )
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        // 现代胶囊分段控制器
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            modifier = Modifier
+                .weight(1f)
+                .height(44.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                TypeTab(
+                        stringResource(R.string.expense),
+                        selected = currentType == 0,
+                        modifier = Modifier.weight(1f)
+                ) { onTypeSwitch(0) }
+                TypeTab(
+                        stringResource(R.string.income),
+                        selected = currentType == 1,
+                        modifier = Modifier.weight(1f)
+                ) { onTypeSwitch(1) }
+                TypeTab(
+                        stringResource(R.string.transfer),
+                        selected = currentType == 2,
+                        modifier = Modifier.weight(1f)
+                ) { onTypeSwitch(2) }
             }
         }
     }
@@ -307,62 +374,132 @@ private fun RecordTopBar(
 
 @Composable
 private fun TypeTab(label: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    Box(
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
+        label = "recordTabBg"
+    )
+    Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = bgColor,
+            shadowElevation = if (selected) 2.dp else 0.dp,
             modifier = modifier
                     .fillMaxHeight()
-                    .background(
-                            if (selected) MaterialTheme.colorScheme.background else Color.Transparent,
-                            RoundedCornerShape(bottomStart = 8.dp, bottomEnd = 8.dp)
-                    )
-                    .clickable(onClick = onClick),
-            contentAlignment = Alignment.Center
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(onClick = onClick)
     ) {
-        Text(
-                label,
-                color = if (selected) MaterialTheme.colorScheme.onSurface
-                else MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.65f),
-                fontSize = 18.sp
-        )
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                    label,
+                    color = if (selected) MaterialTheme.colorScheme.onSurface
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 14.sp,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+            )
+        }
+    }
+}
+
+@Composable
+private fun TransferTargetCard(
+    selectedCategoryLabel: String,
+    onPickTarget: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = 2.dp,
+        modifier = modifier
+            .clip(RoundedCornerShape(22.dp))
+            .clickable(onClick = onPickTarget)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(20.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            CategoryBadge(
+                categoryName = "转账",
+                iconResId = 0,
+                size = 48.dp,
+                iconSize = 24.dp
+            )
+            Spacer(Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    "账本间转账",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 12.sp
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    selectedCategoryLabel,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.primaryContainer
+            ) {
+                Text(
+                    "选择账本",
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                )
+            }
+        }
     }
 }
 
 @Composable
 private fun CategoryGridCell(category: Category, selected: Boolean, onClick: () -> Unit) {
-    Column(
-            modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onClick),
-            horizontalAlignment = Alignment.CenterHorizontally
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
+        border = if (selected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
+        shadowElevation = if (selected) 2.dp else 0.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick)
     ) {
-        Box(
+        Column(
                 modifier = Modifier
-                        .size(56.dp)
-                        .clip(CircleShape)
-                        .background(
-                                if (selected) colorResource(R.color.categorySelected)
-                                else colorResource(R.color.surfaceMuted)
-                        )
+                        .fillMaxWidth()
+                        .padding(vertical = 10.dp, horizontal = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            IconRes(
-                    category.iconResId,
-                    modifier = Modifier
-                            .fillMaxSize()
-                            .padding(14.dp),
-                    contentDescription = category.name
+            CategoryBadge(
+                categoryName = category.name,
+                iconResId = category.iconResId,
+                size = 48.dp,
+                iconSize = 24.dp,
+                selected = selected
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                    category.name,
+                    color = if (selected) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurface,
+                    fontSize = 12.sp,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
             )
         }
-        Spacer(Modifier.height(8.dp))
-        Text(
-                category.name,
-                color = if (selected) colorResource(R.color.primaryDark)
-                else MaterialTheme.colorScheme.onSurface,
-                fontSize = 12.sp
-        )
     }
 }
 
 @Composable
 private fun AmountPanel(
+        currentType: Int,
+        selectedCategoryName: String?,
         label: String,
         labelClickable: Boolean,
         amountDisplay: String,
@@ -383,26 +520,58 @@ private fun AmountPanel(
         onHeightChanged: (Int) -> Unit
 ) {
     Surface(
-            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
             color = MaterialTheme.colorScheme.surface,
-            shadowElevation = 12.dp,
+            shadowElevation = 16.dp,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
             modifier = Modifier
                     .fillMaxWidth()
                     .onSizeChanged { onHeightChanged(it.height) }
     ) {
-        Column {
+        Column(modifier = Modifier.padding(top = 8.dp)) {
+            // 顶部抽屉指示条
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .width(36.dp)
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.outlineVariant)
+            )
+
+            // 选中类目与大号金额显示行
             Row(
                     modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
+                            .padding(start = 16.dp, end = 18.dp, top = 10.dp, bottom = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                        stringResource(R.string.back),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 15.sp,
-                        modifier = Modifier.clickable(onClick = onPanelBack)
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onPanelBack)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Outlined.KeyboardArrowDown,
+                            contentDescription = stringResource(R.string.back),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.width(10.dp))
+                val badgeCategory = if (currentType == 2) "转账" else (selectedCategoryName ?: label)
+                CategoryBadge(
+                    categoryName = badgeCategory,
+                    iconResId = CategoryCatalog.getIconForName(badgeCategory),
+                    size = 36.dp,
+                    iconSize = 18.dp
                 )
+                Spacer(Modifier.width(10.dp))
                 Text(
                         label,
                         modifier = Modifier
@@ -417,99 +586,134 @@ private fun AmountPanel(
                         color = MaterialTheme.colorScheme.onSurface,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.Center,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                        amountDisplay,
+                        "¥$amountDisplay",
                         color = MaterialTheme.colorScheme.onSurface,
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.Bold
+                        fontSize = 26.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontFamily = AmountFontFamily
                 )
             }
-            PanelMetaRow(modifier = Modifier.clickable(onClick = onNoteClick)) {
-                Text(
-                        if (noteText.isEmpty()) stringResource(R.string.add_note_hint)
-                        else stringResource(R.string.note_prefix, noteText),
-                        color = if (noteText.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant
-                        else MaterialTheme.colorScheme.onSurface,
-                        fontSize = 14.sp
-                )
-            }
-            Row(modifier = Modifier.fillMaxWidth()) {
-                PanelMetaRow(
-                        modifier = Modifier
-                                .weight(1f)
-                                .clickable(onClick = onReceiptClick)
+
+            // 备注输入条（圆角输入框感）
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable(onClick = onNoteClick)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                            if (receiptCount == 0) stringResource(R.string.receipt_add_hint)
-                            else stringResource(R.string.receipt_selected_count, receiptCount),
-                            color = if (receiptCount == 0) MaterialTheme.colorScheme.onSurfaceVariant
-                            else MaterialTheme.colorScheme.onSurface,
-                            fontSize = 14.sp
+                    Icon(
+                        imageVector = Icons.Outlined.Edit,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp)
                     )
-                }
-                PanelMetaRow(
-                        modifier = Modifier
-                                .weight(1f)
-                                .clickable(onClick = onTagsClick)
-                ) {
+                    Spacer(Modifier.width(8.dp))
                     Text(
-                            if (tagsText.isEmpty()) stringResource(R.string.tags_hint_empty)
-                            else stringResource(R.string.tags_prefix) + tagsText,
-                            color = if (tagsText.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant
+                            if (noteText.isEmpty()) stringResource(R.string.add_note_hint)
+                            else stringResource(R.string.note_prefix, noteText),
+                            color = if (noteText.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant
                             else MaterialTheme.colorScheme.onSurface,
-                            fontSize = 14.sp,
+                            fontSize = 13.sp,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.End
+                            overflow = TextOverflow.Ellipsis
                     )
                 }
             }
-            Row(modifier = Modifier.fillMaxWidth()) {
-                PanelMetaRow(
-                        modifier = Modifier
-                                .weight(1f)
-                                .clickable(onClick = onVoiceClick)
-                ) {
-                    Text(
-                            stringResource(R.string.voice_entry_hint),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = 14.sp
-                    )
-                }
-                PanelMetaRow(
-                        modifier = Modifier
-                                .weight(1f)
-                                .clickable(onClick = onAiClick)
-                ) {
-                    Text(
-                            stringResource(R.string.ai_entry_hint),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = 14.sp,
-                            textAlign = TextAlign.End
-                    )
-                }
+
+            Spacer(Modifier.height(8.dp))
+
+            // 四个辅助工具胶囊（票据 / 标签 / 语音 / AI 解析）
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ActionMetaChip(
+                    icon = Icons.Outlined.CameraAlt,
+                    label = if (receiptCount == 0) "票据" else "票据($receiptCount)",
+                    active = receiptCount > 0,
+                    modifier = Modifier.weight(1f),
+                    onClick = onReceiptClick
+                )
+                ActionMetaChip(
+                    icon = Icons.Outlined.LocalOffer,
+                    label = if (tagsText.isEmpty()) "标签" else "#$tagsText",
+                    active = tagsText.isNotEmpty(),
+                    modifier = Modifier.weight(1f),
+                    onClick = onTagsClick
+                )
+                ActionMetaChip(
+                    icon = Icons.Outlined.Mic,
+                    label = "语音",
+                    active = false,
+                    modifier = Modifier.weight(1f),
+                    onClick = onVoiceClick
+                )
+                ActionMetaChip(
+                    icon = Icons.Outlined.AutoAwesome,
+                    label = "AI 解析",
+                    active = false,
+                    modifier = Modifier.weight(1f),
+                    onClick = onAiClick
+                )
             }
+
+            Spacer(Modifier.height(8.dp))
             AmountKeypad(onKey = onKey, onClear = onClear, onDelete = onDelete, onDone = onDone)
         }
     }
 }
 
-/** 面板中的可点按信息行（对齐原 cardBackground 条目行）。 */
 @Composable
-private fun PanelMetaRow(
-        modifier: Modifier = Modifier,
-        content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit
+private fun ActionMetaChip(
+    icon: ImageVector,
+    label: String,
+    active: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
 ) {
-    Row(
-            modifier = modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = if (active) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
     ) {
-        content()
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = if (active) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(15.dp)
+            )
+            Spacer(Modifier.width(4.dp))
+            Text(
+                label,
+                color = if (active) MaterialTheme.colorScheme.onSurface
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 12.sp,
+                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }

@@ -1,23 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="primary">#FFE633</color>
-    <color name="primaryDark">#D5A300</color>
-    <color name="secondary">#F7C948</color>
-    <color name="background">#FFFFFF</color>
-    <color name="textPrimary">#222222</color>
-    <color name="textSecondary">#7A7A7A</color>
-    <color name="textIncome">#1F8A70</color>
-    <color name="textExpense">#D64545</color>
-    <color name="divider">#EEEEEE</color>
+    <color name="primary">#FFE566</color>
+    <color name="primaryDark">#D97706</color>
+    <color name="secondary">#F59E0B</color>
+    <color name="background">#F5F6FA</color>
+    <color name="textPrimary">#111827</color>
+    <color name="textSecondary">#64748B</color>
+    <color name="textIncome">#059669</color>
+    <color name="textExpense">#E11D48</color>
+    <color name="divider">#E2E8F0</color>
     <color name="cardBackground">#FFFFFF</color>
-    <color name="surfaceMuted">#F7F7F7</color>
-    <color name="chartLine">#F3B700</color>
-    <color name="chartPoint">#D39C00</color>
-    <color name="keySurface">#FAFAFA</color>
-    <color name="keyBorder">#ECECEC</color>
-    <color name="keyAction">#FFE033</color>
-    <color name="categorySelected">#FFF4B5</color>
-    <color name="headerAccent">#FFF2A6</color>
+    <color name="surfaceMuted">#EEF0F6</color>
+    <color name="chartLine">#F59E0B</color>
+    <color name="chartPoint">#D97706</color>
+    <color name="keySurface">#FFFFFF</color>
+    <color name="keyBorder">#E2E8F0</color>
+    <color name="keyAction">#FFE566</color>
+    <color name="categorySelected">#FEF3C7</color>
+    <color name="headerAccent">#FEF3C7</color>
     <color name="cardShadow">#12000000</color>
-    <color name="rowIcon">#A98B00</color>
+    <color name="rowIcon">#D97706</color>
 </resources>

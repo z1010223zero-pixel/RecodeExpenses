@@ -13,7 +13,7 @@ import java.util.List;
 @Dao
 public interface ExpenseDao {
     @Insert
-    void insertExpense(Expense expense);
+    long insertExpense(Expense expense);
 
     @Update
     void updateExpense(Expense expense);

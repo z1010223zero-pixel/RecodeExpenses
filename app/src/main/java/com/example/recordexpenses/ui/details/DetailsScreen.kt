@@ -1,7 +1,9 @@
 package com.example.recordexpenses.ui.details
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -9,7 +11,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -28,8 +29,19 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.outlined.ArrowDropDown
+import androidx.compose.material.icons.outlined.DateRange
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.MoreHoriz
+import androidx.compose.material.icons.outlined.PieChart
+import androidx.compose.material.icons.outlined.Receipt
 import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -38,43 +50,45 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.unit.Velocity
-import androidx.compose.ui.geometry.Offset
-import android.view.ViewConfiguration
 import com.example.recordexpenses.CategoryCatalog
 import com.example.recordexpenses.R
 import com.example.recordexpenses.model.Category
 import com.example.recordexpenses.model.Expense
 import com.example.recordexpenses.model.ExpenseImage
-import com.example.recordexpenses.ui.common.IconRes
+import com.example.recordexpenses.ui.common.CategoryBadge
+import com.example.recordexpenses.ui.common.resolveCategoryVisual
 import com.example.recordexpenses.ui.discover.UriImage
 import com.example.recordexpenses.ui.record.AmountKeypad
 import com.example.recordexpenses.ui.record.appendAmountValue
 import com.example.recordexpenses.ui.record.deleteAmountCharacter
 import com.example.recordexpenses.ui.record.formatAmountTextForDisplay
 import com.example.recordexpenses.ui.theme.AmountFontFamily
+import com.example.recordexpenses.ui.theme.ExpenseRed
+import com.example.recordexpenses.ui.theme.IncomeGreen
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -151,37 +165,16 @@ fun groupDetailsRows(expenses: List<Expense>): List<DetailsRow> {
     return rows
 }
 
-/** 千分位金额（结余卡/列表金额用，对齐设计稿 ¥1,240.00 样式）。 */
+/** 千分位金额（结余卡/列表金额用，对齐 ¥1,240.00 样式）。 */
 fun formatAmountWithComma(amount: Double): String =
         String.format(Locale.getDefault(), "%,.2f", amount)
 
-/** Ivy 风格分类色：核心类目固定淡彩色底，其余按名称散列到色板。 */
-private val categoryPalette = listOf(
-        Color(0xFFFFE082), // 黄（餐饮）
-        Color(0xFF90CAF9), // 蓝（购物）
-        Color(0xFFA5D6A7), // 绿（交通）
-        Color(0xFFF48FB1), // 粉（工资/礼金）
-        Color(0xFFCE93D8), // 紫（日用/美容）
-        Color(0xFF80DEEA), // 青（娱乐/数码）
-        Color(0xFFFFAB91), // 橙（居住/医疗）
-        Color(0xFFB0BEC5)  // 灰（其他）
-)
-
-private val fixedCategoryColors = mapOf(
-        "餐饮" to 0, "购物" to 1, "交通" to 2, "工资" to 3, "礼金" to 3,
-        "日用" to 4, "美容" to 4, "娱乐" to 5, "数码" to 5, "住房" to 6,
-        "医疗" to 6, "居家" to 6, "其他" to 7, "办公" to 7, "维修" to 7
-)
-
-fun categoryColor(name: String): Color {
-    fixedCategoryColors[name]?.let { return categoryPalette[it] }
-    val index = ((name.hashCode() % categoryPalette.size) + categoryPalette.size) % categoryPalette.size
-    return categoryPalette[index]
-}
+/** 兼容旧调用的分类主色查询。 */
+fun categoryColor(name: String): Color = resolveCategoryVisual(name).containerColor
 
 /**
- * 明细页（Ivy Wallet 风格改版）：紧凑标题行 + 结余大卡 + 胶囊快捷入口
- * + 彩色分类图标账单列表 + 悬浮胶囊导航。
+ * 明细页（现代卡片式升级版）：
+ * 紧凑品牌顶栏 + 双栏收支对比结余大卡 + 矢量图标快捷胶囊 + 独立圆角白卡账单列表。
  */
 @Composable
 fun DetailsScreen(
@@ -240,10 +233,11 @@ fun DetailsScreen(
         )
         Box(modifier = Modifier.weight(1f)) {
             if (rows.isEmpty()) {
-                EmptyListView()
+                EmptyListView(onOpenRecord = onOpenRecord)
             } else {
                 DetailsList(
                         rows = rows,
+                        amountsHidden = amountsHidden,
                         onItemClick = onItemClick,
                         onItemLongClick = onItemLongClick,
                         onSwipePreviousMonth = onSwipePreviousMonth,
@@ -268,7 +262,7 @@ fun DetailsScreen(
     if (editorNoteVisible && editorState != null) {
         TextInputDialog(
                 title = stringResource(R.string.note_title),
-                initialValue = editorState?.note ?: "",
+                initialValue = editorState.note,
                 placeholder = stringResource(R.string.note_hint),
                 onDismiss = onEditorNoteDismiss,
                 onConfirm = onEditorNoteConfirm
@@ -282,24 +276,48 @@ fun DetailsScreen(
     actionsExpense?.let { target ->
         AlertDialog(
                 onDismissRequest = onActionsDismiss,
-                title = { Text(stringResource(R.string.expense_actions_title)) },
+                shape = RoundedCornerShape(24.dp),
+                containerColor = MaterialTheme.colorScheme.surface,
+                title = {
+                    Text(
+                        stringResource(R.string.expense_actions_title),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 18.sp
+                    )
+                },
                 text = {
-                    Column {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         val actions = listOf(
-                                stringResource(R.string.expense_action_detail),
-                                stringResource(R.string.expense_action_edit),
-                                stringResource(R.string.expense_action_delete)
+                                Triple(0, stringResource(R.string.expense_action_detail), Icons.Outlined.Info),
+                                Triple(1, stringResource(R.string.expense_action_edit), Icons.Outlined.Edit),
+                                Triple(2, stringResource(R.string.expense_action_delete), Icons.Outlined.Delete)
                         )
-                        actions.forEachIndexed { index, label ->
-                            Text(
+                        actions.forEach { (index, label, icon) ->
+                            val isDanger = index == 2
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { onActionSelected(target, index) }
+                                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = label,
+                                    tint = if (isDanger) MaterialTheme.colorScheme.error
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                Text(
                                     label,
-                                    color = MaterialTheme.colorScheme.onSurface,
+                                    color = if (isDanger) MaterialTheme.colorScheme.error
+                                    else MaterialTheme.colorScheme.onSurface,
                                     fontSize = 15.sp,
-                                    modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable { onActionSelected(target, index) }
-                                            .padding(vertical = 12.dp)
-                            )
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
                         }
                     }
                 },
@@ -309,16 +327,29 @@ fun DetailsScreen(
         )
     }
 
-    deleteTarget?.let { target ->
+    deleteTarget?.let {
         AlertDialog(
                 onDismissRequest = onDeleteDismiss,
-                title = { Text(stringResource(R.string.expense_delete_title)) },
+                shape = RoundedCornerShape(24.dp),
+                containerColor = MaterialTheme.colorScheme.surface,
+                title = {
+                    Text(
+                        stringResource(R.string.expense_delete_title),
+                        fontWeight = FontWeight.Bold
+                    )
+                },
                 text = { Text(stringResource(R.string.expense_delete_message)) },
                 dismissButton = {
                     TextButton(onClick = onDeleteDismiss) { Text(stringResource(R.string.cancel)) }
                 },
                 confirmButton = {
-                    TextButton(onClick = { onDeleteConfirm() }) { Text(stringResource(R.string.delete)) }
+                    TextButton(onClick = { onDeleteConfirm() }) {
+                        Text(
+                            stringResource(R.string.delete),
+                            color = MaterialTheme.colorScheme.error,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
         )
     }
@@ -341,35 +372,64 @@ private fun DetailsHeader(
     Column(
             modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 16.dp)
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                    stringResource(R.string.app_name),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.Bold
-            )
-            Spacer(Modifier.weight(1f))
-            Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    modifier = Modifier.clickable(onClick = onSelectMonth)
-            ) {
+        // 顶部标题与月份切换胶囊
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                        stringResource(R.string.details_month_title, year, month + 1),
+                        stringResource(R.string.app_name),
                         color = MaterialTheme.colorScheme.onSurface,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.ExtraBold
                 )
             }
+            Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    shadowElevation = 1.dp,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable(onClick = onSelectMonth)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.DateRange,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                            stringResource(R.string.details_month_title, year, month + 1),
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold
+                    )
+                    Icon(
+                        imageVector = Icons.Outlined.ArrowDropDown,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
         }
-        Spacer(Modifier.height(16.dp))
+
+        Spacer(Modifier.height(14.dp))
+
+        // 核心结余大卡（纯白表面 + 细腻边框 + 收支双栏小卡）
         Surface(
                 shape = RoundedCornerShape(24.dp),
                 color = MaterialTheme.colorScheme.surface,
-                shadowElevation = 1.dp,
+                shadowElevation = 2.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
                 modifier = Modifier.fillMaxWidth()
         ) {
             Column(
@@ -382,18 +442,29 @@ private fun DetailsHeader(
                             stringResource(R.string.details_balance_title),
                             modifier = Modifier.weight(1f),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = 13.sp
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium
                     )
-                    Icon(
-                            Icons.Outlined.Visibility,
-                            contentDescription = stringResource(R.string.toggle_amount_visibility),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier
-                                    .size(20.dp)
-                                    .clickable(onClick = onToggleVisibility)
-                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onToggleVisibility)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                    imageVector = if (amountsHidden) Icons.Outlined.VisibilityOff
+                                    else Icons.Outlined.Visibility,
+                                    contentDescription = stringResource(R.string.toggle_amount_visibility),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(17.dp)
+                            )
+                        }
+                    }
                 }
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(4.dp))
                 val balance = income - expense
                 // 浮点累加误差会让收支相抵显示成 "-¥0.00"，小于半分即视为 0
                 val displayBalance = if (Math.abs(balance) < 0.005) 0.0 else balance
@@ -402,83 +473,162 @@ private fun DetailsHeader(
                         else (if (displayBalance < 0) "-" else "") + "¥" + formatAmountWithComma(Math.abs(displayBalance)),
                         color = MaterialTheme.colorScheme.onSurface,
                         fontSize = 32.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.ExtraBold,
                         fontFamily = AmountFontFamily
                 )
-                Spacer(Modifier.height(10.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    LegendDot(Color(0xFF1F8A70))
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                            if (amountsHidden) stringResource(R.string.amount_hidden_mask)
-                            else stringResource(R.string.details_income_amount, formatAmountWithComma(income)),
-                            color = Color(0xFF1F8A70),
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold
+                Spacer(Modifier.height(14.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    SummaryStatBox(
+                        label = stringResource(R.string.income),
+                        amountText = if (amountsHidden) stringResource(R.string.amount_hidden_mask)
+                        else "+¥" + formatAmountWithComma(income),
+                        accentColor = IncomeGreen,
+                        containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.35f),
+                        modifier = Modifier.weight(1f)
                     )
-                    Spacer(Modifier.width(20.dp))
-                    LegendDot(Color(0xFFD64545))
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                            if (amountsHidden) stringResource(R.string.amount_hidden_mask)
-                            else stringResource(R.string.details_expense_amount, formatAmountWithComma(expense)),
-                            color = Color(0xFFD64545),
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold
+                    SummaryStatBox(
+                        label = stringResource(R.string.expense),
+                        amountText = if (amountsHidden) stringResource(R.string.amount_hidden_mask)
+                        else "-¥" + formatAmountWithComma(expense),
+                        accentColor = ExpenseRed,
+                        containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f),
+                        modifier = Modifier.weight(1f)
                     )
                 }
             }
         }
-        Spacer(Modifier.height(16.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            HeaderPill(stringResource(R.string.details_action_bill),
-                    Modifier.weight(1f), onOpenBill)
-            HeaderPill(stringResource(R.string.details_action_chart),
-                    Modifier.weight(1f), onOpenCharts)
-            HeaderPill(stringResource(R.string.details_action_record),
-                    Modifier.weight(1f), onOpenRecord)
-            HeaderPill(stringResource(R.string.details_action_more),
-                    Modifier.weight(1f), onOpenMore)
+
+        Spacer(Modifier.height(12.dp))
+
+        // 四个快捷功能入口胶囊（带矢量图标）
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            HeaderPill(
+                label = stringResource(R.string.details_action_bill),
+                icon = Icons.Outlined.Receipt,
+                modifier = Modifier.weight(1f),
+                onClick = onOpenBill
+            )
+            HeaderPill(
+                label = stringResource(R.string.details_action_chart),
+                icon = Icons.Outlined.PieChart,
+                modifier = Modifier.weight(1f),
+                onClick = onOpenCharts
+            )
+            HeaderPill(
+                label = stringResource(R.string.details_action_record),
+                icon = Icons.Filled.Add,
+                highlighted = true,
+                modifier = Modifier.weight(1f),
+                onClick = onOpenRecord
+            )
+            HeaderPill(
+                label = stringResource(R.string.details_action_more),
+                icon = Icons.Outlined.MoreHoriz,
+                modifier = Modifier.weight(1f),
+                onClick = onOpenMore
+            )
         }
     }
 }
 
 @Composable
-private fun LegendDot(color: Color) {
-    Box(
-            modifier = Modifier
-                    .size(10.dp)
-                    .clip(CircleShape)
-                    .background(color)
-    )
-}
-
-@Composable
-private fun HeaderPill(label: String, modifier: Modifier, onClick: () -> Unit) {
+private fun SummaryStatBox(
+    label: String,
+    amountText: String,
+    accentColor: Color,
+    containerColor: Color,
+    modifier: Modifier = Modifier
+) {
     Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = androidx.compose.foundation.BorderStroke(
-                    1.dp, MaterialTheme.colorScheme.outlineVariant
-            ),
-            modifier = modifier.clickable(onClick = onClick)
+        shape = RoundedCornerShape(14.dp),
+        color = containerColor,
+        modifier = modifier
     ) {
-        Text(
-                label,
-                color = MaterialTheme.colorScheme.onSurface,
-                fontSize = 14.sp,
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 10.dp)
-        )
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(accentColor)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    label,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                amountText,
+                color = accentColor,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = AmountFontFamily,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun HeaderPill(
+    label: String,
+    icon: ImageVector,
+    modifier: Modifier,
+    highlighted: Boolean = false,
+    onClick: () -> Unit
+) {
+    Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = if (highlighted) MaterialTheme.colorScheme.primaryContainer
+            else MaterialTheme.colorScheme.surface,
+            border = if (highlighted) null else BorderStroke(
+                    1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+            ),
+            shadowElevation = 1.dp,
+            modifier = modifier
+                .clip(RoundedCornerShape(16.dp))
+                .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 10.dp, horizontal = 6.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (highlighted) MaterialTheme.colorScheme.onPrimaryContainer
+                else MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(Modifier.width(4.dp))
+            Text(
+                    label,
+                    color = if (highlighted) MaterialTheme.colorScheme.onPrimaryContainer
+                    else MaterialTheme.colorScheme.onSurface,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DetailsList(
         rows: List<DetailsRow>,
+        amountsHidden: Boolean,
         onItemClick: (Expense) -> Unit,
         onItemLongClick: (Expense) -> Unit,
         onSwipePreviousMonth: () -> Unit,
@@ -487,19 +637,15 @@ private fun DetailsList(
 ) {
     val listState = rememberLazyListState()
     LaunchedEffect(rows) {
-        // 数据刷新后回到顶部（对齐原 lvExpenses.setSelection(0) 行为）
         if (rows.isNotEmpty()) {
             listState.scrollToItem(0)
         }
     }
     val density = LocalDensity.current
-    // 切月触发阈值：128dp（原 touchSlop*3 过于灵敏，轻微滚动即切月）
     val triggerPx = with(density) { 128.dp.toPx() }
     var accum by remember { mutableStateOf(0f) }
 
     LaunchedEffect(listState) {
-        // 慢拖到边缘后零速度抬手不产生 fling，onPostFling 不会触发，
-        // 累积量会残留带入下次手势；改为监听滚动停止统一切零
         snapshotFlow { listState.isScrollInProgress }
                 .collect { scrolling ->
                     if (!scrolling) {
@@ -512,22 +658,15 @@ private fun DetailsList(
         object : NestedScrollConnection {
             private var hintShown = false
 
-            /**
-             * 用 onPreScroll 而非 onPostScroll：列表滚动到边缘后的剩余 delta 会被
-             * 平台 overscroll 效果消费（onPostScroll 收到 0），必须在进入 overscroll
-             * 之前拦截用于切月累积。
-             */
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 val atBottom = !listState.canScrollForward
                 val atTop = !listState.canScrollBackward
-                // 短列表（内容不足一屏）：禁用滑动切月，避免任意滑动误触发
                 if (atBottom && atTop) {
                     accum = 0f
                     hintShown = false
                     return Offset.Zero
                 }
                 if (atBottom && available.y < 0) {
-                    // 底部继续上滑 → 上个月
                     if (!hintShown) {
                         onEdgeHint(true)
                         hintShown = true
@@ -541,7 +680,6 @@ private fun DetailsList(
                     return available
                 }
                 if (atTop && available.y > 0) {
-                    // 顶部继续下滑 → 下个月
                     if (!hintShown) {
                         onEdgeHint(false)
                         hintShown = true
@@ -567,8 +705,6 @@ private fun DetailsList(
         }
     }
 
-    // connection 挂在 LazyColumn 的父容器上，才能收到列表滚动到边缘后的剩余 delta；
-    // 同时禁用平台拉伸 overscroll（否则边缘 delta 被 overscroll 效果消费，onPreScroll 收不到）
     Box(
             modifier = Modifier
                     .fillMaxSize()
@@ -577,34 +713,39 @@ private fun DetailsList(
         androidx.compose.runtime.CompositionLocalProvider(
                 androidx.compose.foundation.LocalOverscrollConfiguration provides null
         ) {
-        LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize()
-        ) {
-            items(rows, key = { row ->
-                when (row) {
-                    is DetailsRow.GroupHeader -> "group_${row.date.time}"
-                    is DetailsRow.Entry -> "expense_${row.expense.id}"
-                }
-            }) { row ->
-                when (row) {
-                    is DetailsRow.GroupHeader -> GroupHeaderRow(row)
-                    is DetailsRow.Entry -> ExpenseRow(
-                            expense = row.expense,
-                            onClick = { onItemClick(row.expense) },
-                            onLongClick = { onItemLongClick(row.expense) }
-                    )
+            LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(rows, key = { row ->
+                    when (row) {
+                        is DetailsRow.GroupHeader -> "group_${row.date.time}"
+                        is DetailsRow.Entry -> "expense_${row.expense.id}"
+                    }
+                }) { row ->
+                    when (row) {
+                        is DetailsRow.GroupHeader -> GroupHeaderRow(row, amountsHidden)
+                        is DetailsRow.Entry -> ExpenseRow(
+                                expense = row.expense,
+                                amountsHidden = amountsHidden,
+                                onClick = { onItemClick(row.expense) },
+                                onLongClick = { onItemLongClick(row.expense) }
+                        )
+                    }
                 }
             }
-        }
         }
     }
 }
 
 @Composable
-private fun GroupHeaderRow(row: DetailsRow.GroupHeader) {
+private fun GroupHeaderRow(row: DetailsRow.GroupHeader, amountsHidden: Boolean) {
     val dateOnly = SimpleDateFormat("MM月dd日 · EEEE", Locale.getDefault()).format(row.date)
-    val summary = if (row.incomeTotal > 0.0) {
+    val summary = if (amountsHidden) {
+        stringResource(R.string.amount_hidden_mask)
+    } else if (row.incomeTotal > 0.0) {
         stringResource(
                 R.string.details_group_summary_both,
                 formatAmountWithComma(row.incomeTotal),
@@ -619,132 +760,206 @@ private fun GroupHeaderRow(row: DetailsRow.GroupHeader) {
     Row(
             modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                    .padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 2.dp),
             verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
                 dateOnly,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 14.sp,
+                fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold
         )
         Spacer(Modifier.weight(1f))
         Text(
                 summary,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 13.sp
-        )
-    }
-}
-
-@Composable
-private fun ExpenseRow(expense: Expense, onClick: () -> Unit, onLongClick: () -> Unit) {
-    val title = buildExpenseTitle(expense)
-    val subtitle = buildExpenseSubtitle(expense)
-    Row(
-            modifier = Modifier
-                    .fillMaxWidth()
-                    .combinedClickableCompatible(onClick = onClick, onLongClick = onLongClick)
-                    .padding(horizontal = 20.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
-                modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .background(categoryColor(expense.category))
-        ) {
-            IconRes(
-                    CategoryCatalog.getIconForName(expense.category),
-                    modifier = Modifier
-                            .fillMaxSize()
-                            .padding(11.dp),
-                    contentDescription = expense.category,
-                    tint = Color.White
-            )
-        }
-        Spacer(Modifier.width(14.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                    title,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-            )
-            if (subtitle.isNotEmpty()) {
-                Text(
-                        subtitle,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-        val amountColor = when (expense.type) {
-            2 -> MaterialTheme.colorScheme.onSurfaceVariant
-            0 -> Color(0xFFD64545)
-            else -> Color(0xFF1F8A70)
-        }
-        val prefix = when (expense.type) {
-            2 -> "⇄"
-            0 -> "-"
-            else -> "+"
-        }
-        Text(
-                prefix + formatAmountWithComma(expense.amount),
-                color = amountColor,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
+                fontSize = 12.sp,
                 fontFamily = AmountFontFamily
         )
     }
 }
 
-/** 主标题：分类 · 备注（设计稿「餐饮 · 午餐」样式）。 */
-private fun buildExpenseTitle(expense: Expense): String {
-    val note = expense.note?.trim() ?: ""
-    return if (note.isEmpty()) expense.category else "${expense.category} · $note"
-}
+@Composable
+private fun ExpenseRow(
+    expense: Expense,
+    amountsHidden: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit
+) {
+    val note = expense.note?.trim().orEmpty()
+    val timeText = expense.date?.let { SimpleDateFormat("HH:mm", Locale.getDefault()).format(it) }.orEmpty()
+    val tags = expense.tags
+        ?.split(",")
+        ?.map { it.trim() }
+        ?.filter { it.isNotEmpty() }
+        .orEmpty()
 
-private fun buildExpenseSubtitle(expense: Expense): String {
-    val time = expense.date?.let { SimpleDateFormat("HH:mm", Locale.getDefault()).format(it) } ?: ""
-    val tags = expense.tags?.trim() ?: ""
-    val builder = StringBuilder(time)
-    if (tags.isNotEmpty()) {
-        for (tag in tags.split(",")) {
-            val trimmed = tag.trim()
-            if (trimmed.isNotEmpty()) {
-                builder.append("  #").append(trimmed)
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+        shadowElevation = 0.5.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .combinedClickableCompatible(onClick = onClick, onLongClick = onLongClick)
+    ) {
+        Row(
+                modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+        ) {
+            CategoryBadge(
+                categoryName = expense.category,
+                iconResId = CategoryCatalog.getIconForName(expense.category),
+                size = 44.dp,
+                iconSize = 22.dp
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                            expense.category ?: "",
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                    )
+                    if (note.isNotEmpty()) {
+                        Text(
+                            " · $note",
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Spacer(Modifier.height(3.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (timeText.isNotEmpty()) {
+                        Text(
+                                timeText,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontSize = 12.sp
+                        )
+                    }
+                    tags.take(3).forEach { tag ->
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant
+                        ) {
+                            Text(
+                                "#$tag",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
             }
+            val amountColor = when (expense.type) {
+                2 -> MaterialTheme.colorScheme.onSurfaceVariant
+                0 -> ExpenseRed
+                else -> IncomeGreen
+            }
+            val prefix = when (expense.type) {
+                2 -> "⇄ "
+                0 -> "-¥"
+                else -> "+¥"
+            }
+            Text(
+                    if (amountsHidden) stringResource(R.string.amount_hidden_mask)
+                    else prefix + formatAmountWithComma(expense.amount),
+                    color = amountColor,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = AmountFontFamily
+            )
         }
     }
-    return builder.toString()
 }
 
 /** combinedClickable 需要 ExperimentalFoundationApi，统一封装减少注解散布。 */
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class)
 private fun Modifier.combinedClickableCompatible(
         onClick: () -> Unit,
         onLongClick: () -> Unit
 ): Modifier = this.combinedClickable(onClick = onClick, onLongClick = onLongClick)
 
 @Composable
-private fun EmptyListView() {
+private fun EmptyListView(onOpenRecord: () -> Unit) {
     Column(
             modifier = Modifier
                     .fillMaxSize()
-                    .padding(bottom = 40.dp),
+                    .padding(horizontal = 32.dp, vertical = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
     ) {
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+            modifier = Modifier.size(72.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Outlined.Receipt,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(34.dp)
+                )
+            }
+        }
+        Spacer(Modifier.height(14.dp))
         Text(
                 stringResource(R.string.details_empty_hint),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 13.sp
+                color = MaterialTheme.colorScheme.onSurface,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold
         )
+        Spacer(Modifier.height(6.dp))
+        Text(
+                "轻点下方按钮，5 秒快速记下一笔收支",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 12.sp,
+                textAlign = TextAlign.Center
+        )
+        Spacer(Modifier.height(16.dp))
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.primaryContainer,
+            shadowElevation = 2.dp,
+            modifier = Modifier
+                .clip(RoundedCornerShape(20.dp))
+                .clickable(onClick = onOpenRecord)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Add,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    stringResource(R.string.details_action_record),
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
     }
 }
 
@@ -763,8 +978,9 @@ private fun ExpenseEditorDialog(
             properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(28.dp),
                 color = MaterialTheme.colorScheme.surface,
+                shadowElevation = 12.dp,
                 modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp)
@@ -773,7 +989,7 @@ private fun ExpenseEditorDialog(
                 Row(
                         modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp),
+                                .padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
@@ -789,55 +1005,71 @@ private fun ExpenseEditorDialog(
                             color = MaterialTheme.colorScheme.onSurface,
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Bold,
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            textAlign = TextAlign.Center,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                            formatAmountTextForDisplay(state.amountText),
-                            color = MaterialTheme.colorScheme.onSurface,
+                            "¥" + formatAmountTextForDisplay(state.amountText),
+                            color = MaterialTheme.colorScheme.primary,
                             fontSize = 24.sp,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.ExtraBold,
+                            fontFamily = AmountFontFamily
                     )
                 }
                 if (state.fullEdit) {
                     Row(
                             modifier = Modifier
                                     .fillMaxWidth()
-                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-                                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text(
-                                timeFormat.format(state.date),
-                                modifier = Modifier
-                                        .weight(1f)
-                                        .clickable(onClick = onPickTime),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontSize = 13.sp
-                        )
-                        Text(
-                                if (state.note.isBlank()) stringResource(R.string.add_note_hint)
-                                else stringResource(R.string.note_prefix, state.note.trim()),
-                                modifier = Modifier
-                                        .weight(1f)
-                                        .clickable(onClick = onEditNote),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontSize = 13.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                textAlign = androidx.compose.ui.text.style.TextAlign.End
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable(onClick = onPickTime)
+                        ) {
+                            Text(
+                                    "🕒 " + timeFormat.format(state.date),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable(onClick = onEditNote)
+                        ) {
+                            Text(
+                                    if (state.note.isBlank()) "✏️ " + stringResource(R.string.add_note_hint)
+                                    else "✏️ " + state.note.trim(),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                     LazyVerticalGrid(
                             columns = GridCells.Fixed(4),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalArrangement = Arrangement.spacedBy(14.dp),
-                            contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                                    start = 16.dp, end = 16.dp, top = 14.dp, bottom = 10.dp
+                            contentPadding = PaddingValues(
+                                    start = 16.dp, end = 16.dp, top = 12.dp, bottom = 10.dp
                             ),
                             modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(220.dp)
+                                    .height(210.dp)
                     ) {
                         items(state.categories, key = { it.name }) { category ->
                             CategoryCell(
@@ -864,32 +1096,25 @@ private fun CategoryCell(category: Category, selected: Boolean, onClick: () -> U
     Column(
             modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(onClick = onClick),
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable(onClick = onClick)
+                    .padding(vertical = 4.dp),
             horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Box(
-                modifier = Modifier
-                        .size(56.dp)
-                        .clip(CircleShape)
-                        .background(
-                                if (selected) colorResource(R.color.categorySelected)
-                                else colorResource(R.color.surfaceMuted)
-                        )
-        ) {
-            IconRes(
-                    category.iconResId,
-                    modifier = Modifier
-                            .fillMaxSize()
-                            .padding(14.dp),
-                    contentDescription = category.name
-            )
-        }
-        Spacer(Modifier.height(8.dp))
+        CategoryBadge(
+            categoryName = category.name,
+            iconResId = category.iconResId,
+            size = 50.dp,
+            iconSize = 24.dp,
+            selected = selected
+        )
+        Spacer(Modifier.height(6.dp))
         Text(
                 category.name,
-                color = if (selected) colorResource(R.color.primaryDark)
+                color = if (selected) MaterialTheme.colorScheme.primary
                 else MaterialTheme.colorScheme.onSurface,
-                fontSize = 12.sp
+                fontSize = 12.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
         )
     }
 }
@@ -903,34 +1128,59 @@ private fun ExpenseDetailDialog(detail: ExpenseDetailUi, onDismiss: () -> Unit) 
         1 -> stringResource(R.string.income)
         else -> stringResource(R.string.transfer)
     }
-    val detailText = stringResource(
-            R.string.expense_detail_template,
-            dateFormat.format(expense.date ?: Date()),
-            expense.category,
-            typeLabel,
-            String.format(Locale.getDefault(), "%.2f", expense.amount),
-            expense.note?.trim()?.ifEmpty { stringResource(R.string.common_none) }
-                    ?: stringResource(R.string.common_none),
-            expense.tags?.trim()?.ifEmpty { stringResource(R.string.common_none) }
-                    ?: stringResource(R.string.common_none)
-    )
     AlertDialog(
             onDismissRequest = onDismiss,
-            title = { Text(stringResource(R.string.expense_detail_title)) },
+            shape = RoundedCornerShape(24.dp),
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CategoryBadge(
+                        categoryName = expense.category,
+                        iconResId = CategoryCatalog.getIconForName(expense.category),
+                        size = 38.dp,
+                        iconSize = 20.dp
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        stringResource(R.string.expense_detail_title),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 18.sp
+                    )
+                }
+            },
             text = {
                 Column(
                         modifier = Modifier
                                 .fillMaxWidth()
                                 .verticalScrollCompat(),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(
-                            detailText,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            fontSize = 14.sp
+                    DetailMetricRow("类型", typeLabel)
+                    DetailMetricRow("类目", expense.category ?: "-")
+                    DetailMetricRow("金额", "¥" + String.format(Locale.getDefault(), "%,.2f", expense.amount))
+                    DetailMetricRow("时间", dateFormat.format(expense.date ?: Date()))
+                    DetailMetricRow(
+                        "备注",
+                        expense.note?.trim()?.ifEmpty { stringResource(R.string.common_none) }
+                            ?: stringResource(R.string.common_none)
+                    )
+                    DetailMetricRow(
+                        "标签",
+                        expense.tags?.trim()?.ifEmpty { stringResource(R.string.common_none) }
+                            ?: stringResource(R.string.common_none)
                     )
                     if (detail.receipts.isNotEmpty()) {
-                        detail.receipts.chunked(3).forEachIndexed { rowIndex, rowImages ->
+                        HorizontalDivider(
+                            modifier = Modifier.padding(vertical = 4.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant
+                        )
+                        Text(
+                            "关联票据（${detail.receipts.size} 张）",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        detail.receipts.chunked(3).forEach { rowImages ->
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 rowImages.forEach { image ->
                                     UriImage(
@@ -938,7 +1188,7 @@ private fun ExpenseDetailDialog(detail: ExpenseDetailUi, onDismiss: () -> Unit) 
                                             modifier = Modifier
                                                     .weight(1f)
                                                     .height(90.dp)
-                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .clip(RoundedCornerShape(10.dp))
                                     )
                                 }
                                 repeat(3 - rowImages.size) {
@@ -950,9 +1200,35 @@ private fun ExpenseDetailDialog(detail: ExpenseDetailUi, onDismiss: () -> Unit) 
                 }
             },
             confirmButton = {
-                TextButton(onClick = onDismiss) { Text(stringResource(R.string.confirm)) }
+                TextButton(onClick = onDismiss) {
+                    Text(stringResource(R.string.confirm), fontWeight = FontWeight.Bold)
+                }
             }
     )
+}
+
+@Composable
+private fun DetailMetricRow(label: String, value: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            label,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontSize = 13.sp
+        )
+        Spacer(Modifier.width(12.dp))
+        Text(
+            value,
+            color = MaterialTheme.colorScheme.onSurface,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.End
+        )
+    }
 }
 
 @Composable
@@ -972,7 +1248,15 @@ internal fun TextInputDialog(
     var text by remember { mutableStateOf(initialValue) }
     AlertDialog(
             onDismissRequest = onDismiss,
-            title = { Text(title) },
+            shape = RoundedCornerShape(24.dp),
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = {
+                Text(
+                    title,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp
+                )
+            },
             text = {
                 OutlinedTextField(
                         value = text,
@@ -980,6 +1264,7 @@ internal fun TextInputDialog(
                         placeholder = { Text(placeholder) },
                         singleLine = singleLine,
                         minLines = minLines,
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth()
                 )
             },
@@ -988,7 +1273,10 @@ internal fun TextInputDialog(
             },
             confirmButton = {
                 TextButton(onClick = { onConfirm(text.trim()) }) {
-                    Text(stringResource(R.string.confirm))
+                    Text(
+                        stringResource(R.string.confirm),
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
     )

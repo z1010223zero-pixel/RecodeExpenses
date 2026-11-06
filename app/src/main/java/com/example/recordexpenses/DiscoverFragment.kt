@@ -121,7 +121,10 @@ class DiscoverFragment : Fragment() {
                                 }
                             },
                             onDaySelected = ::selectDay,
-                            onPickImages = { imagePickerLauncher?.launch("image/*") },
+                            onPickImages = {
+                                RecordExpensesApp.suppressNextForegroundLock(requireContext())
+                                imagePickerLauncher?.launch("image/*")
+                            },
                             onInputChange = { inputText = it },
                             onSend = ::sendInlineJournal,
                             onRemoveSelectedImage = { index ->

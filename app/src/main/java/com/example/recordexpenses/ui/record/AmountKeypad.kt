@@ -1,25 +1,32 @@
 package com.example.recordexpenses.ui.record
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.colorResource
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.recordexpenses.R
+import com.example.recordexpenses.ui.theme.AmountFontFamily
 
 /** 金额整数位上限（不含小数），防止无限追加产生超出业务语义的天文数字。 */
 private const val MAX_INTEGER_DIGITS = 12
@@ -78,8 +85,8 @@ fun formatAmountTextForDisplay(amountText: String): String {
 }
 
 /**
- * 金额键盘（明细编辑弹窗与记账页共用）：
- * 7 8 9 清除 / 4 5 6 删除 / 1 2 3 完成(跨两行) / . 0 00。
+ * 现代圆角按键金额键盘（明细编辑弹窗与记账页共用）：
+ * 告别生硬的 1px 表格线，改为独立圆角软键 + 琥珀金主完成键。
  */
 @Composable
 fun AmountKeypad(
@@ -89,39 +96,69 @@ fun AmountKeypad(
         onDone: () -> Unit,
         modifier: Modifier = Modifier
 ) {
-    val keyBg = colorResource(R.color.keySurface)
-    val keyBorder = colorResource(R.color.keyBorder)
-    val keyText = colorResource(R.color.textPrimary)
-    val doneBg = colorResource(R.color.keyAction)
-    Column(modifier = modifier.fillMaxWidth()) {
-        Row(modifier = Modifier.fillMaxWidth().height(64.dp)) {
-            KeyCell("7", keyBg, keyBorder, keyText, Modifier.weight(1f)) { onKey("7") }
-            KeyCell("8", keyBg, keyBorder, keyText, Modifier.weight(1f)) { onKey("8") }
-            KeyCell("9", keyBg, keyBorder, keyText, Modifier.weight(1f)) { onKey("9") }
-            KeyCell(stringResource(R.string.clear), keyBg, keyBorder, keyText, Modifier.weight(1f)) { onClear() }
+    val numBg = MaterialTheme.colorScheme.background
+    val actionBg = MaterialTheme.colorScheme.surfaceVariant
+    val doneBg = MaterialTheme.colorScheme.primaryContainer
+    val textColor = MaterialTheme.colorScheme.onSurface
+    val doneTextColor = MaterialTheme.colorScheme.onPrimaryContainer
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surface)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().height(54.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            KeyCell("7", numBg, textColor, Modifier.weight(1f), isNumber = true) { onKey("7") }
+            KeyCell("8", numBg, textColor, Modifier.weight(1f), isNumber = true) { onKey("8") }
+            KeyCell("9", numBg, textColor, Modifier.weight(1f), isNumber = true) { onKey("9") }
+            KeyCell(stringResource(R.string.clear), actionBg, textColor, Modifier.weight(1f)) { onClear() }
         }
-        Row(modifier = Modifier.fillMaxWidth().height(64.dp)) {
-            KeyCell("4", keyBg, keyBorder, keyText, Modifier.weight(1f)) { onKey("4") }
-            KeyCell("5", keyBg, keyBorder, keyText, Modifier.weight(1f)) { onKey("5") }
-            KeyCell("6", keyBg, keyBorder, keyText, Modifier.weight(1f)) { onKey("6") }
-            KeyCell(stringResource(R.string.delete), keyBg, keyBorder, keyText, Modifier.weight(1f)) { onDelete() }
+        Row(
+            modifier = Modifier.fillMaxWidth().height(54.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            KeyCell("4", numBg, textColor, Modifier.weight(1f), isNumber = true) { onKey("4") }
+            KeyCell("5", numBg, textColor, Modifier.weight(1f), isNumber = true) { onKey("5") }
+            KeyCell("6", numBg, textColor, Modifier.weight(1f), isNumber = true) { onKey("6") }
+            KeyCell("⌫", actionBg, textColor, Modifier.weight(1f)) { onDelete() }
         }
-        Row(modifier = Modifier.fillMaxWidth().height(128.dp)) {
-            Column(modifier = Modifier.weight(3f)) {
-                Row(modifier = Modifier.fillMaxWidth().height(64.dp)) {
-                    KeyCell("1", keyBg, keyBorder, keyText, Modifier.weight(1f)) { onKey("1") }
-                    KeyCell("2", keyBg, keyBorder, keyText, Modifier.weight(1f)) { onKey("2") }
-                    KeyCell("3", keyBg, keyBorder, keyText, Modifier.weight(1f)) { onKey("3") }
+        Row(
+            modifier = Modifier.fillMaxWidth().height(116.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Column(
+                modifier = Modifier.weight(3f).fillMaxHeight(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    KeyCell("1", numBg, textColor, Modifier.weight(1f), isNumber = true) { onKey("1") }
+                    KeyCell("2", numBg, textColor, Modifier.weight(1f), isNumber = true) { onKey("2") }
+                    KeyCell("3", numBg, textColor, Modifier.weight(1f), isNumber = true) { onKey("3") }
                 }
-                Row(modifier = Modifier.fillMaxWidth().height(64.dp)) {
-                    KeyCell(".", keyBg, keyBorder, keyText, Modifier.weight(1f)) { onKey(".") }
-                    KeyCell("0", keyBg, keyBorder, keyText, Modifier.weight(1f)) { onKey("0") }
-                    KeyCell("00", keyBg, keyBorder, keyText, Modifier.weight(1f)) { onKey("00") }
+                Row(
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    KeyCell(".", numBg, textColor, Modifier.weight(1f), isNumber = true) { onKey(".") }
+                    KeyCell("0", numBg, textColor, Modifier.weight(1f), isNumber = true) { onKey("0") }
+                    KeyCell("00", numBg, textColor, Modifier.weight(1f), isNumber = true) { onKey("00") }
                 }
             }
             KeyCell(
-                    stringResource(R.string.done), doneBg, keyBorder, keyText,
-                    Modifier.weight(1f).fillMaxHeight(), bold = true, onClick = onDone
+                label = stringResource(R.string.done),
+                bg = doneBg,
+                textColor = doneTextColor,
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+                bold = true,
+                onClick = onDone
             )
         }
     }
@@ -130,39 +167,31 @@ fun AmountKeypad(
 @Composable
 private fun KeyCell(
         label: String,
-        bg: androidx.compose.ui.graphics.Color,
-        border: androidx.compose.ui.graphics.Color,
-        textColor: androidx.compose.ui.graphics.Color,
+        bg: Color,
+        textColor: Color,
         modifier: Modifier,
         bold: Boolean = false,
+        isNumber: Boolean = false,
         onClick: () -> Unit
 ) {
-    Box(
-            modifier = modifier
-                    .background(bg)
-                    .clickable(onClick = onClick)
+    val shape = RoundedCornerShape(14.dp)
+    Surface(
+        shape = shape,
+        color = bg,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+        modifier = modifier
+            .fillMaxHeight()
+            .clip(shape)
+            .clickable(onClick = onClick)
     ) {
-        // 底部与右侧 1px 分隔线（对齐原 keypad_button_bg layer-list）
-        Box(
-                Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .height(1.dp)
-                        .background(border)
-        )
-        Box(
-                Modifier
-                        .align(Alignment.CenterEnd)
-                        .fillMaxHeight()
-                        .width(1.dp)
-                        .background(border)
-        )
-        Text(
-                label,
-                color = textColor,
-                fontSize = 22.sp,
-                fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
-                modifier = Modifier.align(Alignment.Center)
-        )
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+            Text(
+                    label,
+                    color = textColor,
+                    fontSize = if (isNumber) 21.sp else 16.sp,
+                    fontFamily = if (isNumber) AmountFontFamily else null,
+                    fontWeight = if (bold || isNumber) FontWeight.Bold else FontWeight.SemiBold
+            )
+        }
     }
 }

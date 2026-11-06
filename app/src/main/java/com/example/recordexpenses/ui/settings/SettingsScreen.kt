@@ -1,5 +1,6 @@
 package com.example.recordexpenses.ui.settings
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -9,23 +10,24 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -38,15 +40,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.recordexpenses.R
 import com.example.recordexpenses.domain.PinLockPolicy
+import com.example.recordexpenses.ui.common.PageHeader
+import com.example.recordexpenses.ui.theme.IncomeGreen
 
-/** 设置页（Compose + M3）：分组卡 + 行组件；对话框在校验通过后回调持久化。 */
+/** 设置页（现代分组卡片升级版）：统一 PageHeader + 纯白圆角分组卡 + 细腻分割线与右侧箭头。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
@@ -86,13 +92,9 @@ fun SettingsScreen(
 
     Scaffold(
         topBar = {
-            CenterAlignedTopAppBar(
-                title = { Text(stringResource(R.string.settings)) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
-                    }
-                }
+            PageHeader(
+                title = stringResource(R.string.settings),
+                onBack = onBack
             )
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -103,8 +105,8 @@ fun SettingsScreen(
                 .fillMaxSize()
                 .padding(padding)
                 .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             SectionCard(title = stringResource(R.string.import_export)) {
                 SettingsRow(
@@ -112,54 +114,95 @@ fun SettingsScreen(
                     subtitle = stringResource(R.string.export_desc),
                     onClick = onExportClick
                 )
-                SettingsRow(
-                    title = stringResource(R.string.recycle_bin),
-                    subtitle = stringResource(R.string.recycle_bin_hint),
-                    onClick = onRecycleBinClick
-                )
+                RowDivider()
                 SettingsRow(
                     title = stringResource(R.string.import_excel),
                     subtitle = stringResource(R.string.import_desc),
                     onClick = onImportClick
                 )
+                RowDivider()
+                SettingsRow(
+                    title = stringResource(R.string.recycle_bin),
+                    subtitle = stringResource(R.string.recycle_bin_hint),
+                    onClick = onRecycleBinClick
+                )
             }
 
             SectionCard(title = stringResource(R.string.preferences)) {
+                SettingsRow(
+                    title = stringResource(R.string.category_manage),
+                    subtitle = stringResource(R.string.category_manage_desc),
+                    onClick = onCategoryManageClick
+                )
+                RowDivider()
+                SettingsRow(
+                    title = stringResource(R.string.ledger_manage),
+                    subtitle = stringResource(R.string.ledger_manage_desc),
+                    onClick = onLedgerManageClick
+                )
+                RowDivider()
                 SwitchRow(
                     title = stringResource(R.string.reminder_switch),
                     checked = reminderEnabled,
                     onCheckedChange = onReminderEnabledChange
                 )
+                RowDivider()
                 SettingsRow(
                     title = stringResource(R.string.reminder_time),
-                    trailing = { Text(reminderTime, color = MaterialTheme.colorScheme.primary) },
+                    trailing = {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer
+                        ) {
+                            Text(
+                                reminderTime,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    },
                     onClick = { showTimePicker = true }
                 )
+                RowDivider()
                 SettingsRow(
                     title = stringResource(R.string.cycle_reminder_manage),
                     subtitle = stringResource(R.string.cycle_reminder_manage_desc),
                     onClick = onCycleRemindersClick
                 )
+                RowDivider()
                 SettingsRow(
                     title = stringResource(R.string.ai_config),
                     subtitle = stringResource(R.string.ai_config_desc),
                     onClick = { showAiDialog = true }
                 )
+                RowDivider()
                 SettingsRow(
                     title = stringResource(R.string.payment_notice),
                     subtitle = stringResource(R.string.payment_notice_desc),
                     trailing = {
-                        Text(
-                            stringResource(
-                                if (paymentNoticeEnabled) R.string.payment_notice_enabled
-                                else R.string.payment_notice_disabled
-                            ),
-                            color = if (paymentNoticeEnabled) MaterialTheme.colorScheme.tertiary
-                            else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (paymentNoticeEnabled) MaterialTheme.colorScheme.tertiaryContainer
+                            else MaterialTheme.colorScheme.surfaceVariant
+                        ) {
+                            Text(
+                                stringResource(
+                                    if (paymentNoticeEnabled) R.string.payment_notice_enabled
+                                    else R.string.payment_notice_disabled
+                                ),
+                                color = if (paymentNoticeEnabled) IncomeGreen
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
                     },
                     onClick = onPaymentNoticeClick
                 )
+                RowDivider()
                 SwitchRow(
                     title = stringResource(R.string.security_switch),
                     checked = securityEnabled,
@@ -167,21 +210,13 @@ fun SettingsScreen(
                         if (checked) showSetPinDialog = true else showDisablePinDialog = true
                     }
                 )
-                SettingsRow(
-                    title = stringResource(R.string.category_manage),
-                    subtitle = stringResource(R.string.category_manage_desc),
-                    onClick = onCategoryManageClick
-                )
-                SettingsRow(
-                    title = stringResource(R.string.ledger_manage),
-                    subtitle = stringResource(R.string.ledger_manage_desc),
-                    onClick = onLedgerManageClick
-                )
+                RowDivider()
                 SettingsRow(
                     title = stringResource(R.string.about_app),
                     onClick = { showAboutDialog = true }
                 )
             }
+            Spacer(Modifier.height(16.dp))
         }
     }
 
@@ -194,7 +229,9 @@ fun SettingsScreen(
         )
         AlertDialog(
             onDismissRequest = { showTimePicker = false },
-            title = { Text(stringResource(R.string.reminder_time)) },
+            shape = RoundedCornerShape(24.dp),
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = { Text(stringResource(R.string.reminder_time), fontWeight = FontWeight.Bold) },
             text = { TimePicker(state = timePickerState) },
             confirmButton = {
                 TextButton(onClick = {
@@ -202,7 +239,7 @@ fun SettingsScreen(
                     onReminderTimeChange(
                         String.format("%02d:%02d", timePickerState.hour, timePickerState.minute)
                     )
-                }) { Text(stringResource(R.string.confirm)) }
+                }) { Text(stringResource(R.string.confirm), fontWeight = FontWeight.Bold) }
             },
             dismissButton = {
                 TextButton(onClick = { showTimePicker = false }) {
@@ -246,7 +283,6 @@ fun SettingsScreen(
     }
 
     if (showAiDialog) {
-        // 回填已保存配置：否则用户只想改模型名时确认会把 endpoint/key 覆盖为空
         AiConfigDialog(
             initialEndpoint = aiEndpoint,
             initialModel = aiModel,
@@ -262,11 +298,13 @@ fun SettingsScreen(
     if (showAboutDialog) {
         AlertDialog(
             onDismissRequest = { showAboutDialog = false },
-            title = { Text(stringResource(R.string.about_app)) },
-            text = { Text(aboutMessage) },
+            shape = RoundedCornerShape(24.dp),
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = { Text(stringResource(R.string.about_app), fontWeight = FontWeight.Bold) },
+            text = { Text(aboutMessage, lineHeight = 20.sp) },
             confirmButton = {
                 TextButton(onClick = { showAboutDialog = false }) {
-                    Text(stringResource(R.string.confirm))
+                    Text(stringResource(R.string.confirm), fontWeight = FontWeight.Bold)
                 }
             }
         )
@@ -274,19 +312,27 @@ fun SettingsScreen(
 }
 
 @Composable
+private fun RowDivider() {
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+}
+
+@Composable
 private fun SectionCard(title: String, content: @Composable () -> Unit) {
-    Card(
+    Surface(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+        shadowElevation = 1.dp
     ) {
-        Column(Modifier.padding(16.dp)) {
+        Column(Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
             Text(
                 title,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary
             )
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp))
             content()
         }
     }
@@ -302,6 +348,7 @@ private fun SettingsRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
             .then(
                 if (onClick != null) {
                     Modifier.clickable(onClick = onClick)
@@ -313,16 +360,32 @@ private fun SettingsRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(
+                title,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
             if (subtitle != null) {
+                Spacer(Modifier.height(2.dp))
                 Text(
                     subtitle,
-                    style = MaterialTheme.typography.bodySmall,
+                    fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
-        trailing?.invoke()
+        Spacer(Modifier.width(8.dp))
+        if (trailing != null) {
+            trailing.invoke()
+        } else if (onClick != null) {
+            Icon(
+                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp)
+            )
+        }
     }
 }
 
@@ -331,10 +394,16 @@ private fun SwitchRow(title: String, checked: Boolean, onCheckedChange: (Boolean
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 12.dp),
+            .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+        Text(
+            title,
+            modifier = Modifier.weight(1f),
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface
+        )
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
@@ -350,7 +419,9 @@ private fun PinInputDialog(
     var confirm by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(title) },
+        shape = RoundedCornerShape(24.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = { Text(title, fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
@@ -359,6 +430,7 @@ private fun PinInputDialog(
                     modifier = Modifier.fillMaxWidth(),
                     label = { Text(hints.getOrElse(0) { "" }) },
                     singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword)
                 )
@@ -369,6 +441,7 @@ private fun PinInputDialog(
                         modifier = Modifier.fillMaxWidth(),
                         label = { Text(hints[1]) },
                         singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
                         visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword)
                     )
@@ -380,7 +453,7 @@ private fun PinInputDialog(
         },
         confirmButton = {
             TextButton(onClick = { onConfirm(pin.trim(), confirm.trim()) }) {
-                Text(stringResource(R.string.confirm))
+                Text(stringResource(R.string.confirm), fontWeight = FontWeight.Bold)
             }
         }
     )
@@ -399,7 +472,9 @@ private fun AiConfigDialog(
     var key by remember { mutableStateOf(initialApiKey) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.ai_config)) },
+        shape = RoundedCornerShape(24.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = { Text(stringResource(R.string.ai_config), fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
@@ -409,6 +484,7 @@ private fun AiConfigDialog(
                     label = { Text(stringResource(R.string.ai_config_endpoint_label)) },
                     placeholder = { Text(stringResource(R.string.ai_config_endpoint_hint)) },
                     singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri)
                 )
                 OutlinedTextField(
@@ -417,7 +493,8 @@ private fun AiConfigDialog(
                     modifier = Modifier.fillMaxWidth(),
                     label = { Text(stringResource(R.string.ai_config_model_label)) },
                     placeholder = { Text(stringResource(R.string.ai_config_model_hint)) },
-                    singleLine = true
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp)
                 )
                 OutlinedTextField(
                     value = key,
@@ -426,7 +503,7 @@ private fun AiConfigDialog(
                     label = { Text(stringResource(R.string.ai_config_key_label)) },
                     placeholder = { Text(stringResource(R.string.ai_config_key_hint)) },
                     singleLine = true,
-                    // 与 PIN 输入一致：API Key 不明文回显
+                    shape = RoundedCornerShape(14.dp),
                     visualTransformation = PasswordVisualTransformation()
                 )
             }
@@ -437,7 +514,7 @@ private fun AiConfigDialog(
         confirmButton = {
             TextButton(onClick = {
                 onConfirm(endpoint.trim(), model.trim(), key.trim())
-            }) { Text(stringResource(R.string.confirm)) }
+            }) { Text(stringResource(R.string.confirm), fontWeight = FontWeight.Bold) }
         }
     )
 }

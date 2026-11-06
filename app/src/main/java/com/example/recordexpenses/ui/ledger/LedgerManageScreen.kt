@@ -1,9 +1,12 @@
 package com.example.recordexpenses.ui.ledger
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -25,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -34,7 +39,7 @@ import com.example.recordexpenses.model.Ledger
 import com.example.recordexpenses.ui.common.PageHeader
 
 /**
- * 账本管理页（Ivy 风格）：标题行 + 新增按钮 + 账本列表（当前账本徽标，点击切换）。
+ * 账本管理页（现代独立卡片升级版）：标题行 + 新增按钮 + 独立圆角账本卡片（当前激活账本高亮描边）。
  */
 @Composable
 fun LedgerManageScreen(
@@ -54,60 +59,100 @@ fun LedgerManageScreen(
                 onBack = onBack
         ) {
             Surface(
-                    shape = CircleShape,
+                    shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.primaryContainer,
                     modifier = Modifier
-                            .padding(end = 12.dp)
+                            .clip(RoundedCornerShape(14.dp))
                             .clickable(onClick = onAddClick)
             ) {
-                Icon(
-                        Icons.Filled.Add,
-                        contentDescription = stringResource(R.string.ledger_add),
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier
-                                .padding(8.dp)
-                                .size(22.dp)
-                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                            Icons.Filled.Add,
+                            contentDescription = stringResource(R.string.ledger_add),
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        stringResource(R.string.ledger_add),
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
         }
 
         Text(
                 stringResource(R.string.ledger_tip),
-                modifier = Modifier.padding(horizontal = 20.dp),
+                modifier = Modifier.padding(horizontal = 18.dp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 12.sp
         )
 
-        Spacer(Modifier.height(16.dp))
-        Surface(
-                shape = RoundedCornerShape(24.dp),
-                color = MaterialTheme.colorScheme.surface,
-                shadowElevation = 1.dp,
-                modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp)
+        Spacer(Modifier.height(12.dp))
+        LazyColumn(
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            LazyColumn(
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                            horizontal = 20.dp, vertical = 8.dp
-                    )
-            ) {
-                itemsIndexed(ledgers, key = { _, ledger -> ledger.id }) { _, ledger ->
-                    val isCurrent = ledger.id == activeLedgerId
+            itemsIndexed(ledgers, key = { _, ledger -> ledger.id }) { _, ledger ->
+                val isCurrent = ledger.id == activeLedgerId
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(
+                        if (isCurrent) 1.5.dp else 1.dp,
+                        if (isCurrent) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                    ),
+                    shadowElevation = if (isCurrent) 2.dp else 0.5.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .clickable { onSwitchLedger(ledger) }
+                ) {
                     Row(
                             modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { onSwitchLedger(ledger) }
-                                    .padding(vertical = 14.dp),
+                                    .padding(horizontal = 16.dp, vertical = 16.dp),
                             verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                                ledger.name,
-                                modifier = Modifier.weight(1f),
-                                color = MaterialTheme.colorScheme.onSurface,
-                                fontSize = 16.sp,
-                                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isCurrent) MaterialTheme.colorScheme.primaryContainer
+                            else MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.size(42.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Outlined.AccountBalanceWallet,
+                                    contentDescription = null,
+                                    tint = if (isCurrent) MaterialTheme.colorScheme.onPrimaryContainer
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                    ledger.name,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold
+                            )
+                            if (!ledger.createdAt.isNullOrEmpty()) {
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    "创建于 ${ledger.createdAt}",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
                         if (isCurrent) {
                             Surface(
                                     shape = CircleShape,
@@ -115,7 +160,7 @@ fun LedgerManageScreen(
                             ) {
                                 Text(
                                         stringResource(R.string.ledger_current_badge),
-                                        color = MaterialTheme.colorScheme.onSurface,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold,
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
@@ -126,6 +171,5 @@ fun LedgerManageScreen(
                 }
             }
         }
-        Spacer(Modifier.height(20.dp))
     }
 }

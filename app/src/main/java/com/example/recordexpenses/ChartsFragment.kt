@@ -5,6 +5,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
@@ -18,8 +19,8 @@ import com.example.recordexpenses.ui.theme.RecordExpensesTheme
 class ChartsFragment : Fragment() {
 
     private var viewModel: ChartsViewModel? = null
-    private var currentType = ExpenseRepository.TYPE_EXPENSE
-    private var currentPeriod = ExpenseRepository.PERIOD_MONTH
+    private var currentType by mutableIntStateOf(ExpenseRepository.TYPE_EXPENSE)
+    private var currentPeriod by mutableIntStateOf(ExpenseRepository.PERIOD_MONTH)
     private var chartData by mutableStateOf<ExpenseRepository.ChartData?>(null)
     private var errorText by mutableStateOf<String?>(null)
 
@@ -31,6 +32,11 @@ class ChartsFragment : Fragment() {
         val appContainer = (requireActivity().application as RecordExpensesApp).container
         viewModel = ViewModelProvider(requireActivity(), appContainer.viewModelFactory)
                 .get(ChartsViewModel::class.java)
+
+        if (savedInstanceState != null) {
+            currentType = savedInstanceState.getInt(KEY_CURRENT_TYPE, ExpenseRepository.TYPE_EXPENSE)
+            currentPeriod = savedInstanceState.getInt(KEY_CURRENT_PERIOD, ExpenseRepository.PERIOD_MONTH)
+        }
 
         return ComposeView(requireContext()).apply {
             setContent {
@@ -58,6 +64,12 @@ class ChartsFragment : Fragment() {
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt(KEY_CURRENT_TYPE, currentType)
+        outState.putInt(KEY_CURRENT_PERIOD, currentPeriod)
+    }
+
     private fun refresh() {
         viewModel?.loadChart(currentType, currentPeriod,
                 { data ->
@@ -72,5 +84,10 @@ class ChartsFragment : Fragment() {
     override fun onResume() {
         super.onResume()
         refresh()
+    }
+
+    companion object {
+        private const val KEY_CURRENT_TYPE = "charts_current_type"
+        private const val KEY_CURRENT_PERIOD = "charts_current_period"
     }
 }

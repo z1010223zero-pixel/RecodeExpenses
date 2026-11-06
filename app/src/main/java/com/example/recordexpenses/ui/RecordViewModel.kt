@@ -83,7 +83,10 @@ class RecordViewModel(
         onError: Consumer<Throwable>
     ) {
         launchIo(onError, {
-            val categoryNames = repository.getCategoriesByType(type).map { it.getName() }
+            // 汇总支出与收入全量分类传给大模型，避免在支出 tab 粘贴收入账单时因候选分类缺失而无法匹配
+            val expenseNames = repository.getCategoriesByType(ExpenseRepository.TYPE_EXPENSE).map { it.getName() }
+            val incomeNames = repository.getCategoriesByType(ExpenseRepository.TYPE_INCOME).map { it.getName() }
+            val categoryNames = (expenseNames + incomeNames).distinct()
             val prompt = com.example.recordexpenses.domain.AiEntryPolicy.buildPrompt(userText, categoryNames)
             val response = com.example.recordexpenses.AiChatClient.chatCompletion(
                 endpoint, model, apiKey, prompt,
@@ -91,7 +94,17 @@ class RecordViewModel(
             )
             val content = com.example.recordexpenses.domain.AiEntryPolicy.extractContent(response)
                 ?: throw IllegalStateException("AI 返回内容无法解析")
-            com.example.recordexpenses.domain.AiEntryPolicy.extractDraftFromContent(content, categoryNames)
+            val rawDraft = com.example.recordexpenses.domain.AiEntryPolicy.extractDraftFromContent(content, categoryNames)
+                ?: return@launchIo null
+            // 按解析出的实际收支方向二次校验分类，确保落入对应类型的分类集合
+            val targetCategories = if (rawDraft.type == ExpenseRepository.TYPE_INCOME) incomeNames else expenseNames
+            com.example.recordexpenses.domain.AiEntryPolicy.normalizeDraft(
+                if (rawDraft.type == ExpenseRepository.TYPE_INCOME) "income" else "expense",
+                rawDraft.amount,
+                rawDraft.category,
+                rawDraft.note,
+                targetCategories
+            )
         }) { onResult.accept(it) }
     }
 

@@ -242,3 +242,27 @@
 3. **导出 CSV 增加账本列**：目前导出跨全部账本、导入写入当前账本，多账本往返会坍缩；需与第三方 6 列 schema 探测逻辑协调（列数不再足以区分格式）。
 4. **targetSdk 35 + minifyEnabled**：Play 2026 年已强制 targetSdk 35，建议独立处理并回归。
 5. **RecordActivity 表单状态收敛 ViewModel + SavedStateHandle**：本轮 onSaveInstanceState 兜底已修复症状，架构收敛随 Compose 迁移推进。
+
+
+## 2026-11-05 二轮代码审查与缺陷收口（#49–#54）
+
+| # | 级别 | 问题 | 状态 |
+|---|------|------|------|
+| 49 | P0 | `ExpenseDao.insertExpense` 返回 `void` 未回填自增 ID，票据图片全部绑到 `expenseId=0` 导致详情页无法显示 | ✅ |
+| 50 | P1 | 转账账单点击/修改被空分类拦截无法改金额；`DetailsFragment.copyExpense` 漏拷 `toLedgerId` 与 `tags` 导致修改账单静默丢字段 | ✅ |
+| 51 | P1 | `ExpenseRepository.getYearBillRows()` 与 `getUserStats()` 将 `type=2`（转账）误计入年度支出与累计金额 | ✅ |
+| 52 | P1 | 选图/语音/SAF 导入导出/跳系统通知设置返回时误触发 `ProcessLifecycleOwner.ON_START` 弹 PIN 锁；`LockActivity` 补 `singleTop` 与 `lockPending` 防重入 | ✅ |
+| 53 | P2 | 删除含票据账单入回收站时未快照票据 URI，恢复后丢失票据；回收站列表转账记录符号与颜色修正为 `⇄` 中性色 | ✅ |
+| 54 | P2 | AI 解析传入收支全量分类并通过 `pendingSelectedCategoryName` 消除跨类型异步回填竞态；`DetailsFragment`/`ChartsFragment` 筛选状态改 `mutableIntStateOf` 并支持旋转恢复 | ✅ |
+
+
+## 2026-11-05 UI 视觉体系全面升级（#55–#60）
+
+| # | 级别 | 改进项 | 状态 |
+|---|------|------|------|
+| 55 | UI | **高对比度现代配色与沉浸式状态栏（`Color.kt` / `Theme.kt` / `styles.xml`）**：解决原先背景与卡片同为暗黄 `#FBF7EA` 导致卡片隐形、无层级感的问题；升级为柔和云灰底色（`#F5F6FA`）+ 纯白卡片表面（`#FFFFFF`）+ 琥珀金主色（`#D97706`/`#FFE566`）+ 翠绿/珊瑚红收支语义色，并自动同步深浅色状态栏 | ✅ |
+| 56 | UI | **淘汰 Android 2.3 模糊系统位图，升级双色超椭圆矢量分类徽章（`CommonUi.kt`）**：为全部 30+ 个收支分类映射高清 Material 矢量图标，打造柔和浅色底 + 饱和图标色的 `CategoryBadge`，彻底修复原先白图标叠在浅黄底上无法辨识的对比度缺陷 | ✅ |
+| 57 | UI | **重构底部悬浮胶囊导航栏（`MainNavScreen.kt` / `activity_main_with_nav.xml`）**：改用 `FrameLayout` 消除 `-24dp` 负边距遮挡，升级为选中态实心矢量图标 + 胶囊高亮指示器 + 带描边的中央凸起琥珀金记账主按钮 | ✅ |
+| 58 | UI | **重构首页明细与账单页（`DetailsScreen.kt` / `BillScreen.kt`）**：结余大卡内嵌收入/支出双栏对比子卡，快捷入口加入矢量图标，每条账单升级为独立圆角白卡并支持 `#标签` 胶囊展示，空状态增加「记一笔」引导按钮 | ✅ |
+| 59 | UI | **重构记账页与圆角金额键盘（`RecordScreen.kt` / `AmountKeypad.kt`）**：顶部改为现代分段控制器（`支出 / 收入 / 转账`），转账页新增可视化账本切换卡，底部抽屉增加拖拽指示条与四宫格工具胶囊（票据/标签/语音/AI），数字键盘改为独立圆角软键 | ✅ |
+| 60 | UI | **升级图表页、发现页、我的页与二级设置页（`ChartsScreen.kt` / `DiscoverScreen.kt` / `MyScreen.kt` / `SettingsScreen.kt` 等）**：折线图增加渐变填充，高消费日 Top 5 与分类排行榜增加可视化占比进度条，「我的」页菜单增加彩色矢量图标与副标题说明 | ✅ |

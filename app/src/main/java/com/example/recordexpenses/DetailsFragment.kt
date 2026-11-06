@@ -10,6 +10,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Toast
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
@@ -17,13 +18,13 @@ import androidx.fragment.app.Fragment
 import androidx.lifecycle.ViewModelProvider
 import com.example.recordexpenses.model.Expense
 import com.example.recordexpenses.ui.DetailsViewModel
-import com.example.recordexpenses.ui.details.DetailsRow
 import com.example.recordexpenses.ui.details.DetailsScreen
 import com.example.recordexpenses.ui.details.ExpenseDetailUi
 import com.example.recordexpenses.ui.details.ExpenseEditorState
 import com.example.recordexpenses.ui.details.groupDetailsRows
 import com.example.recordexpenses.ui.record.formatAmountTextForDisplay
 import com.example.recordexpenses.ui.theme.RecordExpensesTheme
+import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
@@ -34,8 +35,8 @@ class DetailsFragment : Fragment() {
     private var viewModel: DetailsViewModel? = null
     private var profileStore: ProfileStore? = null
 
-    private var selectedYear = 0
-    private var selectedMonth = 0
+    private var selectedYear by mutableIntStateOf(0)
+    private var selectedMonth by mutableIntStateOf(0)
     private var refreshGeneration = 0
 
     private var income by mutableStateOf(0.0)
@@ -62,8 +63,13 @@ class DetailsFragment : Fragment() {
         amountsHidden = profileStore?.isDetailsAmountHidden() ?: false
 
         val calendar = Calendar.getInstance()
-        selectedYear = calendar.get(Calendar.YEAR)
-        selectedMonth = calendar.get(Calendar.MONTH)
+        if (savedInstanceState != null) {
+            selectedYear = savedInstanceState.getInt(KEY_SELECTED_YEAR, calendar.get(Calendar.YEAR))
+            selectedMonth = savedInstanceState.getInt(KEY_SELECTED_MONTH, calendar.get(Calendar.MONTH))
+        } else {
+            selectedYear = calendar.get(Calendar.YEAR)
+            selectedMonth = calendar.get(Calendar.MONTH)
+        }
 
         return ComposeView(requireContext()).apply {
             setContent {
@@ -139,6 +145,12 @@ class DetailsFragment : Fragment() {
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt(KEY_SELECTED_YEAR, selectedYear)
+        outState.putInt(KEY_SELECTED_MONTH, selectedMonth)
+    }
+
     override fun onResume() {
         super.onResume()
         refresh()
@@ -212,7 +224,7 @@ class DetailsFragment : Fragment() {
 
     private fun showEditExpenseDialog(expense: Expense) {
         // 转账记录无分类语义，编辑入口降级为快速金额编辑
-        if (expense.type == 2) {
+        if (expense.type == ExpenseRepository.TYPE_TRANSFER) {
             showQuickAmountEditDialog(expense)
             return
         }
@@ -222,6 +234,10 @@ class DetailsFragment : Fragment() {
     }
 
     private fun showQuickAmountEditDialog(expense: Expense) {
+        if (expense.type == ExpenseRepository.TYPE_TRANSFER) {
+            openEditor(expense, emptyList(), fullEdit = false)
+            return
+        }
         viewModel?.loadCategories(expense.type, { categories ->
             openEditor(expense, categories, fullEdit = false)
         }, ::onLoadCategoriesFailed)
@@ -231,7 +247,7 @@ class DetailsFragment : Fragment() {
         if (!isAdded) {
             return
         }
-        if (categories.isEmpty()) {
+        if (fullEdit && categories.isEmpty()) {
             Toast.makeText(requireContext(), "当前类型没有可用分类", Toast.LENGTH_SHORT).show()
             return
         }
@@ -310,6 +326,9 @@ class DetailsFragment : Fragment() {
         updatedExpense.setAmount(amount)
         updatedExpense.setDate(date)
         updatedExpense.setNote(note)
+        updatedExpense.setUpdatedAt(
+                SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
+        )
         viewModel?.updateExpense(updatedExpense, {
             if (isAdded) {
                 Toast.makeText(requireContext(), "账单已更新", Toast.LENGTH_SHORT).show()
@@ -363,10 +382,14 @@ class DetailsFragment : Fragment() {
                 source.updatedAt
         )
         copy.setId(source.id)
+        copy.setToLedgerId(source.toLedgerId)
+        copy.setTags(source.tags)
         return copy
     }
 
     companion object {
         private const val TAG = "DetailsScreen"
+        private const val KEY_SELECTED_YEAR = "details_selected_year"
+        private const val KEY_SELECTED_MONTH = "details_selected_month"
     }
 }
