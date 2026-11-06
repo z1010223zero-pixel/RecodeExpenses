@@ -17,7 +17,7 @@ import java.util.zip.ZipOutputStream
 
 /**
  * 整包 ZIP 备份与恢复管理器（阶段八）：
- * 将全量账单 CSV（`expenses.csv`）、手帐与灵感 JSON（`journals.json`）以及应用私有图片目录（`images/*`）
+ * 将全量账单 CSV（`expenses.csv`）、手帐与灵感 JSON（`journals.json`）以及应用私有图片目录（`images` 目录）
  * 一键打包导出为单个 `.zip` 归档，并支持跨设备完整恢复（自动重映射本地图片 `file://` 路径）。
  */
 class BackupArchiveManager(private val context: Context) {

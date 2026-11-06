@@ -1594,7 +1594,7 @@ private fun CategoryCell(category: Category, selected: Boolean, onClick: () -> U
             categoryName = category.name,
             iconResId = category.iconResId,
             size = 50.dp,
-            iconResId.let { 24.dp },
+            iconSize = 24.dp,
             selected = selected
         )
         Spacer(Modifier.height(6.dp))
