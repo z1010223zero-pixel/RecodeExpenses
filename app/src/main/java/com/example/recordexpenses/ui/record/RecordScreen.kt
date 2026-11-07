@@ -19,8 +19,10 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -221,6 +223,7 @@ fun RecordScreen(
             hostState = snackbarHostState,
             modifier = Modifier
                 .align(Alignment.TopCenter)
+                .statusBarsPadding()
                 .padding(top = 64.dp, start = 16.dp, end = 16.dp)
         )
     }
@@ -355,6 +358,7 @@ private fun RecordTopBar(
     Row(
             modifier = Modifier
                     .fillMaxWidth()
+                    .statusBarsPadding()
                     .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
     ) {
@@ -580,7 +584,11 @@ private fun AmountPanel(
                     .fillMaxWidth()
                     .onSizeChanged { onHeightChanged(it.height) }
     ) {
-        Column(modifier = Modifier.padding(top = 8.dp)) {
+        Column(
+            modifier = Modifier
+                .navigationBarsPadding()
+                .padding(top = 8.dp)
+        ) {
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterHorizontally)

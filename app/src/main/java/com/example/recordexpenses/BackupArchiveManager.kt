@@ -3,22 +3,27 @@ package com.example.recordexpenses
 import android.content.Context
 import android.net.Uri
 import com.example.recordexpenses.database.DatabaseProvider
+import com.example.recordexpenses.domain.CloudSyncPolicy
+import com.example.recordexpenses.model.Expense
 import com.example.recordexpenses.model.Journal
 import com.example.recordexpenses.model.JournalImage
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.text.SimpleDateFormat
+import java.util.Locale
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
 /**
- * 整包 ZIP 备份与恢复管理器（阶段八）：
+ * 整包 ZIP 备份、恢复与多端增量合并管理器（阶段八 & 阶段九）：
  * 将全量账单 CSV（`expenses.csv`）、手帐与灵感 JSON（`journals.json`）以及应用私有图片目录（`images` 目录）
- * 一键打包导出为单个 `.zip` 归档，并支持跨设备完整恢复（自动重映射本地图片 `file://` 路径）。
+ * 打包为 `.zip` 归档，支持本地文件恢复与云端多设备双向去重合并（Merge Sync）。
  */
 class BackupArchiveManager(private val context: Context) {
 
@@ -30,12 +35,22 @@ class BackupArchiveManager(private val context: Context) {
 
     private val appContext = context.applicationContext
     private val dataTransferManager = DataTransferManager(appContext)
+    private val expenseRepository = ExpenseRepository(appContext)
     private val database = DatabaseProvider.getDatabase(appContext)
 
     fun exportBackupZip(targetUri: Uri): BackupRestoreSummary {
         val outputStream = appContext.contentResolver.openOutputStream(targetUri)
             ?: throw IllegalStateException("无法打开备份输出流")
+        val (zipBytes, summary) = buildBackupZipBytes()
+        outputStream.use { out ->
+            out.write(zipBytes)
+            out.flush()
+        }
+        return summary
+    }
 
+    /** 构建内存 ZIP 字节数组（供云同步上传与本地导出共用）。 */
+    fun buildBackupZipBytes(): Pair<ByteArray, BackupRestoreSummary> {
         val csvContent = dataTransferManager.buildFullCsvString()
         val expenseCount = maxOf(csvContent.lines().filter { it.isNotBlank() }.size - 1, 0)
         val journals = database.journalDao().allJournals
@@ -50,7 +65,8 @@ class BackupArchiveManager(private val context: Context) {
         val imagesDir = File(appContext.filesDir, "images")
         val imageFiles = imagesDir.listFiles()?.filter { it.isFile } ?: emptyList()
 
-        ZipOutputStream(outputStream.buffered()).use { zos ->
+        val byteOut = ByteArrayOutputStream()
+        ZipOutputStream(byteOut).use { zos ->
             zos.putNextEntry(ZipEntry(ENTRY_EXPENSES_CSV))
             zos.write(csvContent.toByteArray(Charsets.UTF_8))
             zos.closeEntry()
@@ -66,17 +82,28 @@ class BackupArchiveManager(private val context: Context) {
             }
             zos.flush()
         }
-        return BackupRestoreSummary(
+        val summary = BackupRestoreSummary(
             expenseCount = expenseCount,
             journalCount = journals.size,
             imageCount = imageFiles.size
         )
+        return byteOut.toByteArray() to summary
     }
 
     fun restoreBackupZip(sourceUri: Uri): BackupRestoreSummary {
         val inputStream = appContext.contentResolver.openInputStream(sourceUri)
             ?: throw IllegalStateException("无法读取备份文件")
+        val bytes = inputStream.use { it.readBytes() }
+        return mergeFromZipBytes(bytes)
+    }
 
+    /**
+     * 从 ZIP 字节数组执行智能双向去重合并（多设备云同步核心）：
+     * - 仅入库本地尚不存在的账单（按日期+类型+分类+分值金额+备注+账本名计算唯一指纹）
+     * - 仅入库本地尚不存在的灵感或更新/合并同日日记
+     * - 增量补齐 `images/` 缺失图片文件
+     */
+    fun mergeFromZipBytes(zipBytes: ByteArray): BackupRestoreSummary {
         val imagesDir = File(appContext.filesDir, "images")
         if (!imagesDir.exists()) {
             imagesDir.mkdirs()
@@ -86,7 +113,7 @@ class BackupArchiveManager(private val context: Context) {
         var journalsJsonText: String? = null
         var restoredImages = 0
 
-        ZipInputStream(inputStream.buffered()).use { zis ->
+        ZipInputStream(ByteArrayInputStream(zipBytes)).use { zis ->
             var entry = zis.nextEntry
             while (entry != null) {
                 val name = entry.name
@@ -102,8 +129,10 @@ class BackupArchiveManager(private val context: Context) {
                             val fileName = File(name).name
                             if (fileName.isNotEmpty()) {
                                 val dest = File(imagesDir, fileName)
-                                FileOutputStream(dest).use { fos -> zis.copyTo(fos) }
-                                restoredImages++
+                                if (!dest.exists() || dest.length() == 0L) {
+                                    FileOutputStream(dest).use { fos -> zis.copyTo(fos) }
+                                    restoredImages++
+                                }
                             }
                         }
                     }
@@ -113,14 +142,104 @@ class BackupArchiveManager(private val context: Context) {
             }
         }
 
-        val importedExpenses = csvBytes?.let { dataTransferManager.importFromCsvBytes(it) } ?: 0
-        val importedJournals = journalsJsonText?.let { restoreJournalsFromJson(it, imagesDir) } ?: 0
+        val mergedExpenses = csvBytes?.let { mergeExpensesFromCsvBytes(it) } ?: 0
+        val mergedJournals = journalsJsonText?.let { mergeJournalsFromJson(it, imagesDir) } ?: 0
 
         return BackupRestoreSummary(
-            expenseCount = importedExpenses,
-            journalCount = importedJournals,
+            expenseCount = mergedExpenses,
+            journalCount = mergedJournals,
             imageCount = restoredImages
         )
+    }
+
+    private fun mergeExpensesFromCsvBytes(bytes: ByteArray): Int {
+        val dateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+        val ledgersById = expenseRepository.allLedgers.associateBy({ it.id }, { it.name })
+        val existingFingerprints = HashSet<String>()
+        for (existing in database.expenseDao().allExpenses) {
+            val d = existing.date ?: continue
+            val ledgerName = ledgersById[existing.ledgerId] ?: ""
+            existingFingerprints.add(
+                CloudSyncPolicy.expenseFingerprint(
+                    dateFormat.format(d),
+                    existing.type,
+                    existing.category,
+                    existing.amount,
+                    existing.note,
+                    ledgerName
+                )
+            )
+        }
+
+        val content = String(bytes, Charsets.UTF_8).removePrefix("\uFEFF")
+        val records = CsvExpenseParser.splitCsvRecords(content)
+        if (records.size <= 1) return 0
+
+        val fallbackLedgerId = expenseRepository.resolveWriteLedgerId()
+        val toInsert = ArrayList<Expense>()
+
+        for (i in 1 until records.size) {
+            val outcome = CsvExpenseParser.parse(records[i])
+            if (!outcome.success || outcome.row == null) continue
+            val row = outcome.row
+            val dateStr = row.date?.let { dateFormat.format(it) } ?: continue
+            val ledgerName = row.ledgerName?.trim().takeUnless { it.isNullOrEmpty() }
+                ?: (ledgersById[fallbackLedgerId] ?: "")
+            val cleanNote = if (row.type == CsvExpenseParser.TYPE_TRANSFER &&
+                row.note != null && row.note.startsWith(CsvExpenseParser.TRANSFER_NOTE_PREFIX)
+            ) {
+                val rest = row.note.substring(CsvExpenseParser.TRANSFER_NOTE_PREFIX.length).trim()
+                val spaceIdx = rest.indexOf(' ')
+                if (spaceIdx > 0) rest.substring(spaceIdx + 1).trim() else ""
+            } else {
+                row.note?.trim().orEmpty()
+            }
+            val category = if (row.type == CsvExpenseParser.TYPE_TRANSFER) "转账" else row.category
+            val fp = CloudSyncPolicy.expenseFingerprint(
+                dateStr,
+                row.type,
+                category,
+                row.amount,
+                cleanNote,
+                ledgerName
+            )
+            if (!existingFingerprints.add(fp)) {
+                continue
+            }
+            val targetLedgerId = resolveOrCreateLedgerId(ledgerName, fallbackLedgerId)
+            val exp = Expense(
+                category,
+                row.amount,
+                row.type,
+                row.date,
+                cleanNote
+            )
+            exp.ledgerId = targetLedgerId
+            if (!row.tags.isNullOrEmpty()) {
+                exp.tags = row.tags
+            }
+            toInsert.add(exp)
+        }
+
+        if (toInsert.isNotEmpty()) {
+            database.runInTransaction {
+                for (exp in toInsert) {
+                    database.expenseDao().insertExpense(exp)
+                }
+            }
+        }
+        return toInsert.size
+    }
+
+    private fun resolveOrCreateLedgerId(name: String, fallbackId: Long): Long {
+        if (name.isBlank()) return fallbackId
+        val existing = expenseRepository.allLedgers.firstOrNull { it.name == name.trim() }
+        if (existing != null) return existing.id
+        return try {
+            expenseRepository.createLedger(name.trim())
+        } catch (_: Exception) {
+            fallbackId
+        }
     }
 
     private fun buildJournalsJson(
@@ -157,9 +276,13 @@ class BackupArchiveManager(private val context: Context) {
         return array.toString()
     }
 
-    private fun restoreJournalsFromJson(jsonText: String, imagesDir: File): Int {
+    private fun mergeJournalsFromJson(jsonText: String, imagesDir: File): Int {
+        val existingFingerprints = database.journalDao().allJournals
+            .map { CloudSyncPolicy.journalFingerprint(it.journalDate, it.kind, it.content) }
+            .toMutableSet()
+
         val array = JSONArray(jsonText)
-        var restored = 0
+        var mergedCount = 0
         database.runInTransaction {
             for (i in 0 until array.length()) {
                 val obj = array.optJSONObject(i) ?: continue
@@ -170,6 +293,11 @@ class BackupArchiveManager(private val context: Context) {
                 val createdAt = obj.optString("createdAt", "")
                 val updatedAt = obj.optString("updatedAt", "")
                 if (date.isEmpty()) continue
+
+                val fp = CloudSyncPolicy.journalFingerprint(date, kind, content)
+                if (!existingFingerprints.add(fp)) {
+                    continue
+                }
 
                 val journalId = database.journalDao().insertJournal(
                     Journal(date, kind, mood, content, createdAt, updatedAt)
@@ -198,10 +326,10 @@ class BackupArchiveManager(private val context: Context) {
                         }
                     }
                 }
-                restored++
+                mergedCount++
             }
         }
-        return restored
+        return mergedCount
     }
 
     private fun readEntryBytes(zis: ZipInputStream): ByteArray {

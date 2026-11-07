@@ -301,3 +301,13 @@
 | 75 | 生态 | **桌面快捷记账小组件（`QuickRecordWidgetProvider.kt` / `widget_quick_record.xml`）**：新增 4×1 桌面微件，实时展示今日支出、本月支出及预算进度，提供「＋ 记一笔」与「🎤 语音」一键直达按钮，并在记账/修改/撤销/导入后自动刷新 | ✅ |
 | 76 | 备份 | **全量 ZIP 备份与跨机恢复（`BackupArchiveManager.kt`）**：设置页新增「导出全量备份包（ZIP）」与「从全量备份包恢复（ZIP）」，将全量账单 CSV、手帐与灵感 JSON 以及 `filesDir/images` 下的全部票据与手帐原图打包为单个 `.zip` 并支持跨机重映射恢复 | ✅ |
 | 77 | 构建 | **升级 TargetSdk 35 与 R8 混淆加固（`app/build.gradle` / `app/proguard-rules.pro`）**：升级 `compileSdk 35` / `targetSdk 35`，开启 Release 构建 `minifyEnabled true` 与 `shrinkResources true`，补齐 `proguard-rules.pro` 保护 Room、MPAndroidChart、WorkManager 与 AppWidget | ✅ |
+| 78 | P0 UI | **修复 Android 15 (`targetSdk 35`) 强制 Edge-to-Edge 导致顶栏与状态栏重叠、底栏与手势条重叠 + 预算引导条折行孤字问题**：`NavigationActivity` 根布局接入 `ViewCompat.setOnApplyWindowInsetsListener`（避让 `systemBars` 与 `displayCutout`），`styles.xml` 增加 `windowOptOutEdgeToEdgeEnforcement`，二级页 `PageHeader` 与 `RecordScreen` 增加 `statusBarsPadding()`/`navigationBarsPadding()`；首页 `MonthlyBudgetStrip` 改为单行自适应不折行，消除末尾「进度」二字单独掉行问题 | ✅ |
+
+
+## 2026-11-06 阶段九：多设备云端自动同步（坚果云 / 自定义 WebDAV / S3 兼容协议）（#79–#81）
+
+| # | 级别 | 新增/优化项 | 状态 |
+|---|------|-------------|------|
+| 79 | 功能 | **云同步协议策略与 AWS S3 Signature V4 签名（`CloudSyncPolicy.kt` / `CloudSyncPolicyTest.kt` / `ProfileStore.java`）**：实现坚果云 WebDAV 默认地址补全、WebDAV 逐级父目录 URL 推导、标准 AWS S3 Signature V4（`HMAC-SHA256`）请求签名算法，以及跨设备账单/手帐 SHA-256 业务去重指纹；应用密码与 S3 SecretKey 独立存入 `secure_prefs` | ✅ |
+| 80 | 功能 | **原生 WebDAV + S3 云存储客户端与多设备双向合并引擎（`CloudStorageClient.kt` / `CloudSyncManager.kt` / `BackupArchiveManager.kt`）**：零第三方 SDK 依赖支持 WebDAV（`MKCOL` 自动建目录 + `PUT`/`GET`）与 S3 对象存储；双向同步时先拉取云端归档按唯一指纹增量合并其他设备新增账单、手帐与图片，再将最新全量归档推回云端，避免多机覆盖丢数据 | ✅ |
+| 81 | 功能 | **WorkManager 自动后台同步与设置页云同步面板（`CloudSyncWorker.kt` / `SettingsScreen.kt`）**：支持开启「记账后与后台自动云同步」（记账保存后静默触发 + 6 小时周期联网同步），设置页新增「☁️ 多设备云端同步（坚果云 / WebDAV / S3）」分组卡片与三合一协议配置弹窗 | ✅ |

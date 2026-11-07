@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -455,6 +456,7 @@ private fun DetailsHeader(
     Column(
             modifier = Modifier
                     .fillMaxWidth()
+                    .statusBarsPadding()
                     .padding(horizontal = 16.dp, vertical = 12.dp)
     ) {
         Row(
@@ -464,8 +466,10 @@ private fun DetailsHeader(
             Text(
                     stringResource(R.string.app_name),
                     color = MaterialTheme.colorScheme.onSurface,
-                    fontSize = 21.sp,
-                    fontWeight = FontWeight.ExtraBold
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                    softWrap = false
             )
             Spacer(Modifier.width(8.dp))
             Surface(
@@ -493,6 +497,7 @@ private fun DetailsHeader(
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
+                        softWrap = false,
                         overflow = TextOverflow.Ellipsis
                     )
                     Icon(
@@ -513,7 +518,7 @@ private fun DetailsHeader(
                         .clickable(onClick = onSelectMonth)
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
@@ -522,12 +527,14 @@ private fun DetailsHeader(
                         tint = MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier.size(15.dp)
                     )
-                    Spacer(Modifier.width(5.dp))
+                    Spacer(Modifier.width(4.dp))
                     Text(
                             stringResource(R.string.details_month_title, year, month + 1),
                             color = MaterialTheme.colorScheme.onPrimaryContainer,
                             fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false
                     )
                     Icon(
                         imageVector = Icons.Outlined.ArrowDropDown,
@@ -689,7 +696,7 @@ private fun DetailsHeader(
     }
 }
 
-/** 结余卡底部的月度预算进度监控条（支持点击设置预算，按 80%/100% 变色预警）。 */
+/** 结余卡底部的月度预算进度监控条（支持点击设置预算，单行对齐不折行，按 80%/100% 变色预警）。 */
 @Composable
 private fun MonthlyBudgetStrip(
     year: Int,
@@ -716,21 +723,26 @@ private fun MonthlyBudgetStrip(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    "🎯 点击设置本月支出预算，实时掌控消费进度",
+                    "🎯 点击设置本月预算，掌控消费进度",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
+                Spacer(Modifier.width(8.dp))
                 Text(
                     "去设置 ›",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
         } else {
@@ -761,8 +773,11 @@ private fun MonthlyBudgetStrip(
                         fontWeight = FontWeight.Bold,
                         color = if (status.level == BudgetPolicy.BudgetLevel.OVER_BUDGET) ExpenseRed
                         else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
+                    Spacer(Modifier.width(8.dp))
                     val rightLabel = if (amountsHidden) {
                         "****"
                     } else if (status.dailyAllowance > 0.0) {
@@ -776,7 +791,9 @@ private fun MonthlyBudgetStrip(
                         rightLabel,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
                 Spacer(Modifier.height(6.dp))

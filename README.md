@@ -1,16 +1,20 @@
 # RecordExpenses
 
-`RecordExpenses` 是一个基于原生 Android（Java 17 + Kotlin + Jetpack Compose）的个人记账与轻手帐应用。当前项目按照 [doc/prd.md](doc/prd.md) 推进，已完成 V1 核心功能、V1.5 增强能力、V2 智能记账能力以及桌面微件与整包备份生态，界面已全面迁移至 Material 3 Compose。
+`RecordExpenses` 是一个基于原生 Android（Java 17 + Kotlin + Jetpack Compose）的个人记账与轻手帐应用。当前项目按照 [doc/prd.md](doc/prd.md) 推进，已完成 V1 核心功能、V1.5 增强能力、V2 智能记账能力、桌面微件以及**多设备自带云（坚果云 / 自定义 WebDAV / S3 兼容协议）自动双向同步**，界面已全面迁移至 Material 3 Compose。
 
 ## 当前状态
 
-- **产品阶段**：V1 / V1.5 / V2 全量功能闭环（含阶段一至阶段八共 **77 项**代码修复、UI 焕新与功能升级）
+- **产品阶段**：V1 / V1.5 / V2 全量功能与多端云同步闭环（含阶段一至阶段九共 **81 项**代码修复、UI 焕新与功能升级）
 - **数据库版本**：Room Schema **v8**（支持多账本、手帐与灵感、周期提醒、回收站、转账、标签、支付账户、账单票据图片，并建有复合索引）
 - **UI 架构**：`Activity/Fragment 宿主 + Jetpack Compose (Material 3) + ViewModel (Coroutines) + UseCase + Repository + Room`
 - **进度与审查记录**：详见 [doc/progress.md](doc/progress.md) 与 [REVIEW_FIXES.md](REVIEW_FIXES.md)
 
 ## 已落地功能范围
 
+- **多设备云端自动同步（BYOC：坚果云 / 自定义 WebDAV / S3 兼容对象存储）**：
+  - ☁️ **三合一协议支持（`CloudStorageClient` + `CloudSyncPolicy`）**：零重型 SDK 依赖，原生支持**坚果云 WebDAV**（内置默认服务器地址 `https://dav.jianguoyun.com/dav/`，`MKCOL` 自动建目录）、**自定义 WebDAV**（Nextcloud / 群晖 NAS / Alist）以及 **S3 兼容对象存储**（AWS S3 / Cloudflare R2 / 阿里云 OSS / 腾讯云 COS / MinIO，基于标准 AWS Signature V4 `HMAC-SHA256` 签名）
+  - 🔄 **多端双向去重合并（`CloudSyncManager`）**：基于账单与手帐唯一业务指纹（日期 + 类型 + 分类 + 分值金额 + 备注 + 账本名），先从云端拉取并增量合并其他设备新增的账单、手帐与图片，再将合并后的全量包上传回云端，多台设备登录同一云账号不会产生重复账单或互相覆盖丢数据
+  - ⚡ **自动后台同步（`CloudSyncWorker`）**：支持记账保存后静默后台同步与 `WorkManager` 周期联网同步；云端应用密码与 S3 SecretKey 独立存储于加密排除备份的 `secure_prefs`
 - **快速记账与定点数精度**：
   - 支持支出、收入、账本间转账；内置自定义圆角金额键盘、历史日期与时间自由补录、`＋ 再记一笔` 连续录入、保存后顶部 `撤销` Snackbar
   - 支持**支付账户维度（`💳 微信 / 支付宝 / 银行卡 / 现金`）**、最近使用分类前置、基于历史备注的分类自动推荐、标签（逗号分隔）、票据图片附件（最多 9 张，持久化至应用私有目录）
@@ -57,6 +61,7 @@
 ## 关键目录与入口
 
 - **应用入口与安全锁闸门**：[RecordExpensesApp.kt](app/src/main/java/com/example/recordexpenses/RecordExpensesApp.kt)、[AppContainer.kt](app/src/main/java/com/example/recordexpenses/AppContainer.kt)
+- **云端同步引擎**：[CloudStorageClient.kt](app/src/main/java/com/example/recordexpenses/sync/CloudStorageClient.kt)、[CloudSyncManager.kt](app/src/main/java/com/example/recordexpenses/sync/CloudSyncManager.kt)、[CloudSyncWorker.kt](app/src/main/java/com/example/recordexpenses/sync/CloudSyncWorker.kt)
 - **桌面快捷小组件**：[QuickRecordWidgetProvider.kt](app/src/main/java/com/example/recordexpenses/widget/QuickRecordWidgetProvider.kt)
 - **主导航**：[NavigationActivity.kt](app/src/main/java/com/example/recordexpenses/NavigationActivity.kt)、[MainNavScreen.kt](app/src/main/java/com/example/recordexpenses/ui/nav/MainNavScreen.kt)
 - **四大主 Tab**：
@@ -68,7 +73,7 @@
   - 记一笔：[RecordActivity.kt](app/src/main/java/com/example/recordexpenses/RecordActivity.kt)、[RecordScreen.kt](app/src/main/java/com/example/recordexpenses/ui/record/RecordScreen.kt)、[RecordViewModel.kt](app/src/main/java/com/example/recordexpenses/ui/RecordViewModel.kt)
   - 账单汇总：[BillActivity.kt](app/src/main/java/com/example/recordexpenses/BillActivity.kt)、[BillScreen.kt](app/src/main/java/com/example/recordexpenses/ui/bill/BillScreen.kt)
   - 分类/账本/回收站/周期提醒/设置/锁屏：[CategoryManagementActivity.kt](app/src/main/java/com/example/recordexpenses/CategoryManagementActivity.kt)、[LedgerManagementActivity.kt](app/src/main/java/com/example/recordexpenses/LedgerManagementActivity.kt)、[RecycleBinActivity.kt](app/src/main/java/com/example/recordexpenses/RecycleBinActivity.kt)、[CycleReminderActivity.kt](app/src/main/java/com/example/recordexpenses/CycleReminderActivity.kt)、[SettingsActivity.kt](app/src/main/java/com/example/recordexpenses/SettingsActivity.kt)、[LockActivity.kt](app/src/main/java/com/example/recordexpenses/LockActivity.kt)
-- **领域策略（纯函数可单测）**：`app/src/main/java/com/example/recordexpenses/domain/`（`RecordTransactionUseCase`、`MoneyMath`、`BudgetPolicy`、`ReceiptOcrPolicy`、`PinLockPolicy`、`VoiceEntryPolicy`、`AiEntryPolicy`、`PaymentNotificationPolicy`、`CategoryLearningPolicy`、`AnomalyPolicy`、`CycleReminderPolicy`、`ReminderTimePolicy`）
+- **领域策略（纯函数可单测）**：`app/src/main/java/com/example/recordexpenses/domain/`（`RecordTransactionUseCase`、`CloudSyncPolicy`、`MoneyMath`、`BudgetPolicy`、`ReceiptOcrPolicy`、`PinLockPolicy`、`VoiceEntryPolicy`、`AiEntryPolicy`、`PaymentNotificationPolicy`、`CategoryLearningPolicy`、`AnomalyPolicy`、`CycleReminderPolicy`、`ReminderTimePolicy`）
 - **数据与备份持久化**：[AppDatabase.java](app/src/main/java/com/example/recordexpenses/database/AppDatabase.java)、[DatabaseProvider.java](app/src/main/java/com/example/recordexpenses/database/DatabaseProvider.java)、[ExpenseRepository.java](app/src/main/java/com/example/recordexpenses/ExpenseRepository.java)、[JournalRepository.java](app/src/main/java/com/example/recordexpenses/JournalRepository.java)、[ReminderRepository.java](app/src/main/java/com/example/recordexpenses/ReminderRepository.java)、[DataTransferManager.java](app/src/main/java/com/example/recordexpenses/DataTransferManager.java)、[BackupArchiveManager.kt](app/src/main/java/com/example/recordexpenses/BackupArchiveManager.kt)
 
 ## 构建与测试

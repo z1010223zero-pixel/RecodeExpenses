@@ -23,6 +23,7 @@ import com.example.recordexpenses.domain.ReminderTimePolicy
 import com.example.recordexpenses.notify.DailyReminderWorker
 import com.example.recordexpenses.notify.PaymentNotificationAccess
 import com.example.recordexpenses.notify.ReminderNotifier
+import com.example.recordexpenses.sync.CloudSyncWorker
 import com.example.recordexpenses.ui.SettingsViewModel
 import com.example.recordexpenses.ui.settings.SettingsScreen
 import com.example.recordexpenses.ui.theme.RecordExpensesTheme
@@ -32,7 +33,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** 设置页（Compose 迁移版）：支持按时间范围/账本筛选导出 CSV 与整包 ZIP 备份恢复。 */
+/** 设置页（Compose 迁移版）：支持坚果云/WebDAV/S3 多端自动云同步、按范围导出 CSV 与整包 ZIP 备份恢复。 */
 class SettingsActivity : ComponentActivity() {
 
     private lateinit var profileStore: ProfileStore
@@ -47,6 +48,8 @@ class SettingsActivity : ComponentActivity() {
     private var reminderTime by mutableStateOf(ReminderTimePolicy.DEFAULT_TIME_OF_DAY)
     private var securityEnabled by mutableStateOf(false)
     private var paymentNoticeEnabled by mutableStateOf(false)
+    private var cloudConfig by mutableStateOf<ProfileStore.CloudSyncConfig?>(null)
+    private var cloudSyncing by mutableStateOf(false)
 
     private var pendingExportTimeScope = DataTransferManager.SCOPE_ALL_TIME
     private var pendingExportCurrentLedgerOnly = false
@@ -82,6 +85,7 @@ class SettingsActivity : ComponentActivity() {
         reminderTime = effectiveReminderTime()
         securityEnabled = profileStore.isSecurityEnabled()
         paymentNoticeEnabled = PaymentNotificationAccess.isEnabled(this)
+        cloudConfig = profileStore.cloudSyncConfig
         val aboutMessage = buildAboutMessage()
 
         setContent {
@@ -94,6 +98,8 @@ class SettingsActivity : ComponentActivity() {
                     aiEndpoint = profileStore.aiEndpoint,
                     aiModel = profileStore.aiModel,
                     aiApiKey = profileStore.aiApiKey,
+                    cloudConfig = cloudConfig ?: profileStore.cloudSyncConfig,
+                    cloudSyncing = cloudSyncing,
                     aboutMessage = aboutMessage,
                     snackbarHostState = snackbarHostState,
                     onShowMessage = { showMessage(it) },
@@ -130,6 +136,37 @@ class SettingsActivity : ComponentActivity() {
                         profileStore.setAiConfig(endpoint, model, key)
                         showMessage(getString(R.string.ai_config_saved))
                     },
+                    onSaveCloudConfig = { protocol, endpoint, username, secret, bucket, region, remotePath, autoSync ->
+                        profileStore.saveCloudSyncConfig(
+                            protocol, endpoint, username, secret, bucket, region, remotePath, autoSync
+                        )
+                        val refreshed = profileStore.cloudSyncConfig
+                        cloudConfig = refreshed
+                        if (refreshed.autoSyncEnabled && refreshed.isConfigured) {
+                            CloudSyncWorker.schedulePeriodic(this)
+                        } else {
+                            CloudSyncWorker.cancelPeriodic(this)
+                        }
+                        showMessage("云同步配置已保存")
+                    },
+                    onToggleCloudAutoSync = { enabled ->
+                        val current = profileStore.cloudSyncConfig
+                        if (enabled && !current.isConfigured) {
+                            showMessage("请先点击「云端同步设置」填写坚果云/WebDAV/S3 账号信息")
+                        } else {
+                            profileStore.setCloudAutoSyncEnabled(enabled)
+                            cloudConfig = profileStore.cloudSyncConfig
+                            if (enabled) {
+                                CloudSyncWorker.schedulePeriodic(this)
+                                showMessage("已开启多设备自动云同步")
+                            } else {
+                                CloudSyncWorker.cancelPeriodic(this)
+                                showMessage("已关闭自动云同步")
+                            }
+                        }
+                    },
+                    onSyncCloudNow = ::performBidirectionalCloudSync,
+                    onPullCloudNow = ::performPullFromCloud,
                     onExportScoped = { timeScope, currentLedgerOnly ->
                         pendingExportTimeScope = timeScope
                         pendingExportCurrentLedgerOnly = currentLedgerOnly
@@ -175,6 +212,45 @@ class SettingsActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         paymentNoticeEnabled = PaymentNotificationAccess.isEnabled(this)
+        cloudConfig = profileStore.cloudSyncConfig
+    }
+
+    private fun performBidirectionalCloudSync() {
+        if (cloudSyncing) return
+        val cfg = profileStore.cloudSyncConfig
+        if (!cfg.isConfigured) {
+            showMessage("请先配置坚果云 / WebDAV / S3 连接信息")
+            return
+        }
+        cloudSyncing = true
+        showMessage("正在与云端双向同步…")
+        viewModel.syncCloudBidirectional({ outcome ->
+            cloudSyncing = false
+            cloudConfig = profileStore.cloudSyncConfig
+            showMessage(outcome.message)
+        }, { error ->
+            cloudSyncing = false
+            showMessage("云同步失败：" + (error.message ?: "请检查网络或配置"))
+        })
+    }
+
+    private fun performPullFromCloud() {
+        if (cloudSyncing) return
+        val cfg = profileStore.cloudSyncConfig
+        if (!cfg.isConfigured) {
+            showMessage("请先配置坚果云 / WebDAV / S3 连接信息")
+            return
+        }
+        cloudSyncing = true
+        showMessage("正在从云端拉取并合并…")
+        viewModel.pullFromCloud({ outcome ->
+            cloudSyncing = false
+            cloudConfig = profileStore.cloudSyncConfig
+            showMessage(outcome.message)
+        }, { error ->
+            cloudSyncing = false
+            showMessage("拉取失败：" + (error.message ?: "请检查网络或配置"))
+        })
     }
 
     private fun showMessage(message: String) {

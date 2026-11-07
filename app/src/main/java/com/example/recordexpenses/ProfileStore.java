@@ -9,8 +9,12 @@ import java.util.Set;
 
 public class ProfileStore {
 
+    public static final String CLOUD_PROTOCOL_NUTSTORE = "NUTSTORE";
+    public static final String CLOUD_PROTOCOL_WEBDAV = "WEBDAV";
+    public static final String CLOUD_PROTOCOL_S3 = "S3";
+
     private static final String PREFS_NAME = "profile_prefs";
-    /** PIN 摘要、AI API Key 等敏感凭据单独存放，备份规则整体排除该文件。 */
+    /** PIN 摘要、AI API Key、云同步密码/SecretKey 等敏感凭据单独存放，备份规则整体排除该文件。 */
     private static final String SECURE_PREFS_NAME = "secure_prefs";
     private static final String KEY_ACCOUNT_ID = "account_id";
     private static final String KEY_NICKNAME = "nickname";
@@ -30,6 +34,18 @@ public class ProfileStore {
     private static final String KEY_DETAILS_AMOUNT_HIDDEN = "details_amount_hidden";
     private static final String KEY_IMPORTED_CSV_HASHES = "imported_csv_hashes";
     private static final String KEY_MONTHLY_BUDGET_PREFIX = "monthly_budget_";
+
+    // 云端同步配置项
+    private static final String KEY_CLOUD_PROTOCOL = "cloud_protocol";
+    private static final String KEY_CLOUD_ENDPOINT = "cloud_endpoint";
+    private static final String KEY_CLOUD_USERNAME = "cloud_username";
+    private static final String KEY_CLOUD_SECRET = "cloud_secret";
+    private static final String KEY_CLOUD_BUCKET = "cloud_bucket";
+    private static final String KEY_CLOUD_REGION = "cloud_region";
+    private static final String KEY_CLOUD_REMOTE_PATH = "cloud_remote_path";
+    private static final String KEY_CLOUD_AUTO_SYNC = "cloud_auto_sync";
+    private static final String KEY_CLOUD_LAST_SYNC_TIME = "cloud_last_sync_time";
+    private static final String KEY_CLOUD_LAST_SYNC_STATUS = "cloud_last_sync_status";
 
     private final SharedPreferences preferences;
     private final SharedPreferences securePreferences;
@@ -202,6 +218,76 @@ public class ProfileStore {
         return !getAiEndpoint().isEmpty() && !getAiModel().isEmpty();
     }
 
+    /** 读取当前云同步配置（含坚果云 / 自定义 WebDAV / S3 兼容协议）。 */
+    public CloudSyncConfig getCloudSyncConfig() {
+        String protocol = preferences.getString(KEY_CLOUD_PROTOCOL, CLOUD_PROTOCOL_NUTSTORE);
+        String defaultEndpoint = CLOUD_PROTOCOL_NUTSTORE.equals(protocol)
+                ? "https://dav.jianguoyun.com/dav/"
+                : "";
+        return new CloudSyncConfig(
+                protocol == null ? CLOUD_PROTOCOL_NUTSTORE : protocol,
+                preferences.getString(KEY_CLOUD_ENDPOINT, defaultEndpoint),
+                preferences.getString(KEY_CLOUD_USERNAME, ""),
+                securePreferences.getString(KEY_CLOUD_SECRET, ""),
+                preferences.getString(KEY_CLOUD_BUCKET, ""),
+                preferences.getString(KEY_CLOUD_REGION, "auto"),
+                preferences.getString(KEY_CLOUD_REMOTE_PATH, "RecordExpenses/record-expenses-sync.zip"),
+                preferences.getBoolean(KEY_CLOUD_AUTO_SYNC, false),
+                preferences.getString(KEY_CLOUD_LAST_SYNC_TIME, ""),
+                preferences.getString(KEY_CLOUD_LAST_SYNC_STATUS, "")
+        );
+    }
+
+    /** 保存云同步连接配置，应用密码 / SecretKey 存入 secure_prefs。 */
+    public void saveCloudSyncConfig(
+            String protocol,
+            String endpoint,
+            String username,
+            String secret,
+            String bucket,
+            String region,
+            String remotePath,
+            boolean autoSyncEnabled
+    ) {
+        String cleanProtocol = (protocol == null || protocol.trim().isEmpty())
+                ? CLOUD_PROTOCOL_NUTSTORE : protocol.trim();
+        String cleanEndpoint = endpoint == null ? "" : endpoint.trim();
+        if (CLOUD_PROTOCOL_NUTSTORE.equals(cleanProtocol) && cleanEndpoint.isEmpty()) {
+            cleanEndpoint = "https://dav.jianguoyun.com/dav/";
+        }
+        String cleanRemotePath = (remotePath == null || remotePath.trim().isEmpty())
+                ? "RecordExpenses/record-expenses-sync.zip"
+                : remotePath.trim();
+        preferences.edit()
+                .putString(KEY_CLOUD_PROTOCOL, cleanProtocol)
+                .putString(KEY_CLOUD_ENDPOINT, cleanEndpoint)
+                .putString(KEY_CLOUD_USERNAME, username == null ? "" : username.trim())
+                .putString(KEY_CLOUD_BUCKET, bucket == null ? "" : bucket.trim())
+                .putString(KEY_CLOUD_REGION, (region == null || region.trim().isEmpty()) ? "auto" : region.trim())
+                .putString(KEY_CLOUD_REMOTE_PATH, cleanRemotePath)
+                .putBoolean(KEY_CLOUD_AUTO_SYNC, autoSyncEnabled)
+                .apply();
+        securePreferences.edit()
+                .putString(KEY_CLOUD_SECRET, secret == null ? "" : secret.trim())
+                .apply();
+    }
+
+    public void setCloudAutoSyncEnabled(boolean enabled) {
+        preferences.edit().putBoolean(KEY_CLOUD_AUTO_SYNC, enabled).apply();
+    }
+
+    public boolean isCloudSyncConfigured() {
+        CloudSyncConfig cfg = getCloudSyncConfig();
+        return cfg.isConfigured();
+    }
+
+    public void recordCloudSyncStatus(String timeText, String statusText) {
+        preferences.edit()
+                .putString(KEY_CLOUD_LAST_SYNC_TIME, timeText == null ? "" : timeText)
+                .putString(KEY_CLOUD_LAST_SYNC_STATUS, statusText == null ? "" : statusText)
+                .apply();
+    }
+
     public boolean hasFlag(String key) {
         return preferences.getBoolean("flag_" + key, false);
     }
@@ -275,6 +361,50 @@ public class ProfileStore {
             this.gender = gender;
             this.phone = phone;
             this.wechat = wechat;
+        }
+    }
+
+    public static class CloudSyncConfig {
+        public final String protocol;
+        public final String endpoint;
+        public final String username;
+        public final String secret;
+        public final String bucket;
+        public final String region;
+        public final String remotePath;
+        public final boolean autoSyncEnabled;
+        public final String lastSyncTime;
+        public final String lastSyncStatus;
+
+        public CloudSyncConfig(
+                String protocol,
+                String endpoint,
+                String username,
+                String secret,
+                String bucket,
+                String region,
+                String remotePath,
+                boolean autoSyncEnabled,
+                String lastSyncTime,
+                String lastSyncStatus
+        ) {
+            this.protocol = protocol == null ? CLOUD_PROTOCOL_NUTSTORE : protocol;
+            this.endpoint = endpoint == null ? "" : endpoint;
+            this.username = username == null ? "" : username;
+            this.secret = secret == null ? "" : secret;
+            this.bucket = bucket == null ? "" : bucket;
+            this.region = region == null ? "auto" : region;
+            this.remotePath = remotePath == null ? "RecordExpenses/record-expenses-sync.zip" : remotePath;
+            this.autoSyncEnabled = autoSyncEnabled;
+            this.lastSyncTime = lastSyncTime == null ? "" : lastSyncTime;
+            this.lastSyncStatus = lastSyncStatus == null ? "" : lastSyncStatus;
+        }
+
+        public boolean isConfigured() {
+            if (CLOUD_PROTOCOL_S3.equals(protocol)) {
+                return !endpoint.isEmpty() && !username.isEmpty() && !secret.isEmpty() && !bucket.isEmpty();
+            }
+            return !endpoint.isEmpty() && !username.isEmpty() && !secret.isEmpty();
         }
     }
 }

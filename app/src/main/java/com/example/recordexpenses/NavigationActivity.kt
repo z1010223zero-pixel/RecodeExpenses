@@ -2,18 +2,21 @@ package com.example.recordexpenses
 
 import android.content.Intent
 import android.os.Bundle
+import android.view.View
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.fragment.app.Fragment
 import com.example.recordexpenses.ui.nav.NavBottomBar
 import com.example.recordexpenses.ui.nav.NavTab
 import com.example.recordexpenses.ui.theme.RecordExpensesTheme
 
-/** 主界面（Compose 迁移版）：Fragment 容器 + Compose 底部导航栏。 */
+/** 主界面（Compose 迁移版）：Fragment 容器 + Compose 底部导航栏 + 系统状态栏/导航栏安全区自动避让。 */
 class NavigationActivity : AppCompatActivity() {
 
     private var recordLauncher: ActivityResultLauncher<Intent>? = null
@@ -25,6 +28,15 @@ class NavigationActivity : AppCompatActivity() {
         // （冷启动与后台返回都会触发，此处不再自查避免双重跳转）
 
         setContentView(R.layout.activity_main_with_nav)
+        val rootView = findViewById<View>(R.id.main_root)
+        ViewCompat.setOnApplyWindowInsetsListener(rootView) { view, windowInsets ->
+            val insets = windowInsets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            view.setPadding(insets.left, insets.top, insets.right, insets.bottom)
+            WindowInsetsCompat.CONSUMED
+        }
+
         val navBar = findViewById<androidx.compose.ui.platform.ComposeView>(R.id.compose_nav_bar)
         navBar.setContent {
             RecordExpensesTheme {

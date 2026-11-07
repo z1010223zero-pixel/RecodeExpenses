@@ -36,6 +36,7 @@ import com.example.recordexpenses.model.Category
 import com.example.recordexpenses.model.Expense
 import com.example.recordexpenses.model.Ledger
 import com.example.recordexpenses.notify.ReminderNotifier
+import com.example.recordexpenses.sync.CloudSyncWorker
 import com.example.recordexpenses.ui.RecordViewModel
 import com.example.recordexpenses.ui.record.RecordScreen
 import com.example.recordexpenses.ui.record.appendAmountValue
@@ -50,7 +51,7 @@ import java.util.Locale
 /**
  * 记账页（Compose 升级版）：
  * 支持历史日期补录、「再记一笔（保存并继续）」、保存后即时撤销 Snackbar、
- * 支付账户选择（微信/支付宝/银行卡/现金）与小票票据智能识别（PRD V1.5）。
+ * 支付账户选择（微信/支付宝/银行卡/现金）、小票票据智能识别与保存后自动云同步。
  */
 class RecordActivity : ComponentActivity() {
 
@@ -499,6 +500,7 @@ class RecordActivity : ComponentActivity() {
                         }
                         checkAnomalyQuietly(category.name)
                         QuickRecordWidgetProvider.updateAllWidgets(applicationContext)
+                        CloudSyncWorker.enqueueImmediateIfEnabled(applicationContext)
                         if (finishAfterSave) {
                             Toast.makeText(this,
                                     getString(R.string.record_saved_snackbar, category.name),
@@ -545,6 +547,7 @@ class RecordActivity : ComponentActivity() {
                         lastSavedExpense = saved
                         savedCount++
                         QuickRecordWidgetProvider.updateAllWidgets(applicationContext)
+                        CloudSyncWorker.enqueueImmediateIfEnabled(applicationContext)
                         if (finishAfterSave) {
                             Toast.makeText(this, getString(R.string.transfer_saved_toast), Toast.LENGTH_SHORT).show()
                             finishWithResult()
@@ -588,6 +591,7 @@ class RecordActivity : ComponentActivity() {
             if (result == SnackbarResult.ActionPerformed) {
                 viewModel?.undoSave(savedExpense, {
                     QuickRecordWidgetProvider.updateAllWidgets(applicationContext)
+                    CloudSyncWorker.enqueueImmediateIfEnabled(applicationContext)
                     Toast.makeText(this@RecordActivity, undoneToast, Toast.LENGTH_SHORT).show()
                 }, { error ->
                     Log.e(TAG, "undoSave failed", error)

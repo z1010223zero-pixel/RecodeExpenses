@@ -50,12 +50,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.recordexpenses.DataTransferManager
+import com.example.recordexpenses.ProfileStore
 import com.example.recordexpenses.R
+import com.example.recordexpenses.domain.CloudSyncPolicy
 import com.example.recordexpenses.domain.PinLockPolicy
 import com.example.recordexpenses.ui.common.PageHeader
 import com.example.recordexpenses.ui.theme.IncomeGreen
 
-/** 设置页（现代分组卡片升级版）：统一 PageHeader + 纯白圆角分组卡 + 筛选导出 CSV 弹窗 + 整包 ZIP 备份恢复。 */
+/** 设置页（现代分组卡片升级版）：新增「多设备云端同步（坚果云 / WebDAV / S3）」分组卡片与配置弹窗。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
@@ -66,6 +68,8 @@ fun SettingsScreen(
     aiEndpoint: String,
     aiModel: String,
     aiApiKey: String,
+    cloudConfig: ProfileStore.CloudSyncConfig? = null,
+    cloudSyncing: Boolean = false,
     aboutMessage: String,
     snackbarHostState: SnackbarHostState,
     onShowMessage: (String) -> Unit,
@@ -75,6 +79,10 @@ fun SettingsScreen(
     onSetPin: (String) -> Unit,
     onDisablePin: (String) -> Unit,
     onSaveAiConfig: (String, String, String) -> Unit,
+    onSaveCloudConfig: (String, String, String, String, String, String, String, Boolean) -> Unit = { _, _, _, _, _, _, _, _ -> },
+    onToggleCloudAutoSync: (Boolean) -> Unit = {},
+    onSyncCloudNow: () -> Unit = {},
+    onPullCloudNow: () -> Unit = {},
     onExportClick: () -> Unit = {},
     onExportScoped: (Int, Boolean) -> Unit = { _, _ -> onExportClick() },
     onImportClick: () -> Unit,
@@ -92,6 +100,7 @@ fun SettingsScreen(
     var showSetPinDialog by remember { mutableStateOf(false) }
     var showDisablePinDialog by remember { mutableStateOf(false) }
     var showAiDialog by remember { mutableStateOf(false) }
+    var showCloudDialog by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
     var showExportScopeDialog by remember { mutableStateOf(false) }
     val pinFormatError = stringResource(R.string.lock_pin_format_error)
@@ -115,6 +124,66 @@ fun SettingsScreen(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            // 多设备云端同步卡片（坚果云 / 自定义 WebDAV / S3）
+            SectionCard(title = "多设备云端同步（坚果云 / WebDAV / S3）") {
+                val configured = cloudConfig?.isConfigured == true
+                val protocolLabel = when (cloudConfig?.protocol) {
+                    ProfileStore.CLOUD_PROTOCOL_S3 -> "S3 对象存储"
+                    ProfileStore.CLOUD_PROTOCOL_WEBDAV -> "自定义 WebDAV"
+                    else -> "坚果云 WebDAV"
+                }
+                val configSubtitle = if (configured) {
+                    "$protocolLabel · ${cloudConfig?.username ?: ""}"
+                } else {
+                    "配置坚果云、Nextcloud/群晖 WebDAV 或 S3 存储桶实现多设备同步"
+                }
+                SettingsRow(
+                    title = "云端同步连接配置",
+                    subtitle = configSubtitle,
+                    trailing = {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (configured) MaterialTheme.colorScheme.tertiaryContainer
+                            else MaterialTheme.colorScheme.surfaceVariant
+                        ) {
+                            Text(
+                                if (configured) "已配置" else "未配置",
+                                color = if (configured) IncomeGreen
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    },
+                    onClick = { showCloudDialog = true }
+                )
+                RowDivider()
+                SwitchRow(
+                    title = "记账后与后台自动云同步",
+                    checked = cloudConfig?.autoSyncEnabled == true,
+                    onCheckedChange = onToggleCloudAutoSync
+                )
+                RowDivider()
+                val lastSyncSubtitle = when {
+                    cloudSyncing -> "正在与云端传输并合并数据…"
+                    !cloudConfig?.lastSyncTime.isNullOrEmpty() ->
+                        "${cloudConfig?.lastSyncTime} · ${cloudConfig?.lastSyncStatus}"
+                    else -> "先拉取云端其他设备新增记录合并入库，再上传最新全量归档"
+                }
+                SettingsRow(
+                    title = if (cloudSyncing) "正在同步…" else "立即双向合并同步",
+                    subtitle = lastSyncSubtitle,
+                    onClick = if (cloudSyncing) null else onSyncCloudNow
+                )
+                RowDivider()
+                SettingsRow(
+                    title = "仅从云端拉取并合并",
+                    subtitle = "从坚果云 / WebDAV / S3 下载归档并去重合并到本地（不覆盖云端）",
+                    onClick = if (cloudSyncing) null else onPullCloudNow
+                )
+            }
+
             SectionCard(title = stringResource(R.string.import_export)) {
                 SettingsRow(
                     title = stringResource(R.string.export_excel),
@@ -239,6 +308,17 @@ fun SettingsScreen(
         }
     }
 
+    if (showCloudDialog) {
+        CloudSyncConfigDialog(
+            initialConfig = cloudConfig,
+            onDismiss = { showCloudDialog = false },
+            onConfirm = { protocol, endpoint, username, secret, bucket, region, remotePath, autoSync ->
+                showCloudDialog = false
+                onSaveCloudConfig(protocol, endpoint, username, secret, bucket, region, remotePath, autoSync)
+            }
+        )
+    }
+
     if (showExportScopeDialog) {
         ExportCsvScopeDialog(
             onDismiss = { showExportScopeDialog = false },
@@ -338,6 +418,195 @@ fun SettingsScreen(
             }
         )
     }
+}
+
+@Composable
+private fun CloudSyncConfigDialog(
+    initialConfig: ProfileStore.CloudSyncConfig?,
+    onDismiss: () -> Unit,
+    onConfirm: (String, String, String, String, String, String, String, Boolean) -> Unit
+) {
+    var protocol by remember {
+        mutableStateOf(initialConfig?.protocol ?: ProfileStore.CLOUD_PROTOCOL_NUTSTORE)
+    }
+    var endpoint by remember {
+        mutableStateOf(
+            initialConfig?.endpoint?.ifEmpty { CloudSyncPolicy.NUTSTORE_DEFAULT_ENDPOINT }
+                ?: CloudSyncPolicy.NUTSTORE_DEFAULT_ENDPOINT
+        )
+    }
+    var username by remember { mutableStateOf(initialConfig?.username ?: "") }
+    var secret by remember { mutableStateOf(initialConfig?.secret ?: "") }
+    var bucket by remember { mutableStateOf(initialConfig?.bucket ?: "") }
+    var region by remember { mutableStateOf(initialConfig?.region?.ifEmpty { "auto" } ?: "auto") }
+    var remotePath by remember {
+        mutableStateOf(
+            initialConfig?.remotePath?.ifEmpty { CloudSyncPolicy.DEFAULT_REMOTE_PATH }
+                ?: CloudSyncPolicy.DEFAULT_REMOTE_PATH
+        )
+    }
+    val autoSync = initialConfig?.autoSyncEnabled ?: true
+
+    val protocols = listOf(
+        ProfileStore.CLOUD_PROTOCOL_NUTSTORE to "坚果云",
+        ProfileStore.CLOUD_PROTOCOL_WEBDAV to "WebDAV",
+        ProfileStore.CLOUD_PROTOCOL_S3 to "S3 存储"
+    )
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(24.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = {
+            Text(
+                "云端同步连接配置",
+                fontWeight = FontWeight.Bold,
+                fontSize = 18.sp
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    protocols.forEach { (key, label) ->
+                        val selected = protocol == key
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (selected) MaterialTheme.colorScheme.primaryContainer
+                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                            border = if (selected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    protocol = key
+                                    if (key == ProfileStore.CLOUD_PROTOCOL_NUTSTORE &&
+                                        (endpoint.isBlank() || !endpoint.contains("jianguoyun"))
+                                    ) {
+                                        endpoint = CloudSyncPolicy.NUTSTORE_DEFAULT_ENDPOINT
+                                    }
+                                }
+                        ) {
+                            Text(
+                                label,
+                                fontSize = 12.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                textAlign = TextAlign.Center,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(vertical = 8.dp)
+                            )
+                        }
+                    }
+                }
+
+                val isS3 = protocol == ProfileStore.CLOUD_PROTOCOL_S3
+                OutlinedTextField(
+                    value = endpoint,
+                    onValueChange = { endpoint = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = {
+                        Text(
+                            if (isS3) "S3 Endpoint 地址"
+                            else "WebDAV 服务器地址"
+                        )
+                    },
+                    placeholder = {
+                        Text(
+                            if (isS3) "https://s3.us-east-1.amazonaws.com"
+                            else "https://dav.jianguoyun.com/dav/"
+                        )
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri)
+                )
+
+                OutlinedTextField(
+                    value = username,
+                    onValueChange = { username = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = {
+                        Text(
+                            when (protocol) {
+                                ProfileStore.CLOUD_PROTOCOL_NUTSTORE -> "坚果云注册邮箱账号"
+                                ProfileStore.CLOUD_PROTOCOL_S3 -> "AccessKey ID"
+                                else -> "WebDAV 用户名"
+                            }
+                        )
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp)
+                )
+
+                OutlinedTextField(
+                    value = secret,
+                    onValueChange = { secret = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = {
+                        Text(
+                            when (protocol) {
+                                ProfileStore.CLOUD_PROTOCOL_NUTSTORE -> "坚果云第三方应用密码"
+                                ProfileStore.CLOUD_PROTOCOL_S3 -> "SecretAccessKey"
+                                else -> "WebDAV 密码"
+                            }
+                        )
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    visualTransformation = PasswordVisualTransformation()
+                )
+
+                if (isS3) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = bucket,
+                            onValueChange = { bucket = it },
+                            modifier = Modifier.weight(1.2f),
+                            label = { Text("Bucket 名称") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp)
+                        )
+                        OutlinedTextField(
+                            value = region,
+                            onValueChange = { region = it },
+                            modifier = Modifier.weight(0.8f),
+                            label = { Text("Region") },
+                            placeholder = { Text("auto") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp)
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = remotePath,
+                    onValueChange = { remotePath = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("远端同步文件路径") },
+                    placeholder = { Text(CloudSyncPolicy.DEFAULT_REMOTE_PATH) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp)
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.cancel))
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                onConfirm(protocol, endpoint, username, secret, bucket, region, remotePath, autoSync)
+            }) {
+                Text(stringResource(R.string.confirm), fontWeight = FontWeight.Bold)
+            }
+        }
+    )
 }
 
 @Composable

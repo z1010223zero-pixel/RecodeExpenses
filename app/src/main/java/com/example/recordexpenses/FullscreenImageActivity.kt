@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
@@ -27,7 +28,7 @@ import androidx.compose.ui.unit.sp
 import com.example.recordexpenses.ui.discover.UriImage
 import com.example.recordexpenses.ui.theme.RecordExpensesTheme
 
-/** 全屏图片查看器（Compose 迁移版）：黑底横向翻页 + 关闭按钮 + 页码。 */
+/** 全屏图片查看器（Compose 迁移版）：黑底横向翻页 + 关闭按钮 + 页码（含系统状态栏与导航栏安全区避让）。 */
 class FullscreenImageActivity : ComponentActivity() {
 
     private var uris by mutableStateOf<List<String>>(emptyList())
@@ -70,6 +71,7 @@ private fun FullscreenImageViewer(uris: List<String>, initialIndex: Int, onClose
             modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Black)
+                    .systemBarsPadding()
     ) {
         if (uris.isEmpty()) {
             Text(

@@ -7,6 +7,7 @@ import com.example.recordexpenses.BackupArchiveManager
 import com.example.recordexpenses.CsvExpenseParser
 import com.example.recordexpenses.DataTransferManager
 import com.example.recordexpenses.ExpenseRepository
+import com.example.recordexpenses.sync.CloudSyncManager
 import java.util.function.Consumer
 
 /** 导入结果：成功条数 + 失败行错误 + 写入的账本名（沿用 DataTransferManager 的行级语义）。 */
@@ -19,6 +20,7 @@ class SettingsViewModel(
 ) : ViewModel() {
 
     private val backupArchiveManager = BackupArchiveManager(appContext)
+    private val cloudSyncManager = CloudSyncManager(appContext)
 
     fun exportToExcel(uri: Uri, onDone: Runnable, onError: Consumer<Throwable>) {
         launchIo(onError, {
@@ -55,6 +57,26 @@ class SettingsViewModel(
     ) {
         launchIo(onError, {
             backupArchiveManager.restoreBackupZip(uri)
+        }) { onResult.accept(it) }
+    }
+
+    /** 立即执行双向云同步（坚果云 / 自定义 WebDAV / S3）。 */
+    fun syncCloudBidirectional(
+        onResult: Consumer<CloudSyncManager.SyncOutcome>,
+        onError: Consumer<Throwable>
+    ) {
+        launchIo(onError, {
+            cloudSyncManager.syncBidirectional()
+        }) { onResult.accept(it) }
+    }
+
+    /** 仅从云端拉取并合并到本地。 */
+    fun pullFromCloud(
+        onResult: Consumer<CloudSyncManager.SyncOutcome>,
+        onError: Consumer<Throwable>
+    ) {
+        launchIo(onError, {
+            cloudSyncManager.pullAndMergeFromCloud()
         }) { onResult.accept(it) }
     }
 
