@@ -134,6 +134,39 @@ fun SettingsScreen(
         )
     }
     var showAboutDialog by remember { mutableStateOf(false) }
+    var showPrivacy by remember { mutableStateOf(false) }
+    if (showPrivacy) {
+        val context = androidx.compose.ui.platform.LocalContext.current
+        AlertDialog(
+            onDismissRequest = { showPrivacy = false },
+            title = { Text("隐私与数据管理") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("本机存储", fontWeight = FontWeight.Bold)
+                    Text("账单、手帐和所选图片保存在应用私有目录。PIN 限制访问，不等于数据库加密。CSV 与旧 ZIP 是明文，请妥善保管。")
+                    Text("票据、语音和通知", fontWeight = FontWeight.Bold)
+                    Text("Google ML Kit 在本机识别图片，不向 Google 发送图片或识别结果，可能发送使用和性能指标。语音交给系统识别服务，服务商可能联网处理。支付通知识别在本机进行，可从支付通知设置撤销授权。")
+                    Text("AI 与同步", fontWeight = FontWeight.Bold)
+                    Text("使用 AI 解析时，输入内容会发送至你配置的 AI 服务。同步会将加密账单、手帐及附件发送至你选择的存储服务。请查阅对应服务商的隐私说明。")
+                    Text("删除数据", fontWeight = FontWeight.Bold)
+                    Text("先关闭自动同步并核对备份。进入系统应用信息 → 存储 → 清除数据，可清除本机账本、附件和口令。外部导出、云端文件和历史版本需另行删除。重新同步可能恢复云端记录。")
+                }
+            },
+            confirmButton = { TextButton(onClick = { showPrivacy = false }) { Text("关闭") } },
+            dismissButton = {
+                TextButton(onClick = {
+                    try {
+                        context.startActivity(android.content.Intent(
+                            android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            android.net.Uri.fromParts("package", context.packageName, null)
+                        ))
+                    } catch (_: android.content.ActivityNotFoundException) {
+                        onShowMessage("请在系统设置的应用管理中打开本应用")
+                    }
+                }) { Text("打开系统应用信息") }
+            }
+        )
+    }
     var showExportScopeDialog by remember { mutableStateOf(false) }
     val pinFormatError = stringResource(R.string.lock_pin_format_error)
     val pinMismatch = stringResource(R.string.lock_pin_mismatch)
@@ -241,7 +274,7 @@ fun SettingsScreen(
                 RowDivider()
                 SettingsRow(
                     title = "导出加密备份（REBK）",
-                    subtitle = "含账单、手帐及关联图片，压缩后上限 32 MiB，不含设置与预算",
+                    subtitle = "本地备份支持 512 MiB 原始数据，需预留临时空间；云同步仍限 32 MiB",
                     onClick = { if (configuredPassword) onExportBackupZipClick() else showPassword = true }
                 )
                 RowDivider()
@@ -339,6 +372,12 @@ fun SettingsScreen(
                     onCheckedChange = { checked ->
                         if (checked) showSetPinDialog = true else showDisablePinDialog = true
                     }
+                )
+                RowDivider()
+                SettingsRow(
+                    title = "隐私与数据管理",
+                    subtitle = "数据存放、联网说明与清除方式",
+                    onClick = { showPrivacy = true }
                 )
                 RowDivider()
                 SettingsRow(

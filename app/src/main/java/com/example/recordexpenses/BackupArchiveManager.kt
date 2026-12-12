@@ -14,14 +14,12 @@ import java.util.UUID
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
+import java.io.OutputStream
+import java.io.IOException
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
-/**
- * 整包 ZIP 备份、恢复与多端增量合并管理器（阶段八 & 阶段九）：
- * 将全量账单 CSV（`expenses.csv`）、手帐与灵感 JSON（`journals.json`）以及应用私有图片目录（`images` 目录）
- * 打包为 `.zip` 归档，支持本地文件恢复与云端多设备双向去重合并（Merge Sync）。
- */
+/** 本地加密归档与旧版 ZIP 合并恢复；云端使用独立的同步协议。 */
 class BackupArchiveManager(private val context: Context) {
 
     data class BackupRestoreSummary(
@@ -38,19 +36,29 @@ class BackupArchiveManager(private val context: Context) {
     fun exportBackupZip(targetUri: Uri): BackupRestoreSummary {
         val password = ProfileStore(appContext).backupPassword
         require(password.isNotBlank()) { "请先设置备份口令" }
-        val (zipBytes, summary) = buildBackupZipBytes()
-        val encrypted = BackupCipher.encrypt(zipBytes, password)
-        val outputStream = appContext.contentResolver.openOutputStream(targetUri, "wt")
-            ?: throw IllegalStateException("无法打开备份输出流")
-        outputStream.use { out ->
-            out.write(encrypted)
-            out.flush()
+        // 先完成加密再打开目标文件，避免源图缺失或本机空间不足时截断已有备份。
+        val temp = File.createTempFile("export-", ".rebk", appContext.cacheDir)
+        try {
+            val summary = temp.outputStream().buffered().use {
+                writeZip(BackupCipher.encryptingStream(it, password), ArchiveIO.MAX_LOCAL)
+            }
+            val output = appContext.contentResolver.openOutputStream(targetUri, "wt")
+                ?: error("无法打开备份输出流")
+            output.use { out -> temp.inputStream().use { it.copyTo(out) } }
+            return summary
+        } finally {
+            temp.delete()
         }
-        return summary
     }
 
-    /** 构建内存 ZIP 字节数组（供云同步上传与本地导出共用）。 */
-    fun buildBackupZipBytes(): Pair<ByteArray, BackupRestoreSummary> {
+    internal fun buildBackupZipBytes(): Pair<ByteArray, BackupRestoreSummary> {
+        val out = ByteArrayOutputStream()
+        val summary = writeZip(out, ArchiveIO.MAX_TOTAL)
+        require(out.size() <= ArchiveIO.MAX_ZIP)
+        return out.toByteArray() to summary
+    }
+
+    private fun writeZip(output: OutputStream, maxTotal: Int): BackupRestoreSummary {
         val texts = linkedMapOf<String, ByteArray>()
         val names = linkedSetOf<String>()
         var expenseCount = 0
@@ -88,11 +96,11 @@ class BackupArchiveManager(private val context: Context) {
         val imageFiles = names.map { File(imagesDir, it) }
         require(imageFiles.all { it.isFile && it.length() > 0 }) { "图片缺失，未生成不完整备份" }
         require(names.size + texts.size <= 4096 && texts.values.all { it.size <= ArchiveIO.MAX_TEXT }
-            && texts.values.sumOf { it.size } + imageFiles.sumOf { it.length() } <= ArchiveIO.MAX_TOTAL) {
+            && texts.values.sumOf { it.size } + imageFiles.sumOf { it.length() } <= maxTotal) {
             "备份内容超过限制，请分批导出 CSV"
         }
-        val byteOut = ByteArrayOutputStream()
-        ZipOutputStream(byteOut).use { zos ->
+        var remaining = maxTotal - texts.values.sumOf { it.size }
+        ZipOutputStream(output).use { zos ->
             for ((name, data) in texts) {
                 zos.putNextEntry(ZipEntry(name))
                 zos.write(data)
@@ -100,18 +108,16 @@ class BackupArchiveManager(private val context: Context) {
             }
             for (imgFile in imageFiles) {
                 zos.putNextEntry(ZipEntry("images/${imgFile.name}"))
-                FileInputStream(imgFile).use { fis -> fis.copyTo(zos) }
+                remaining -= FileInputStream(imgFile).use { fis -> ArchiveIO.copy(fis, zos, remaining) }
                 zos.closeEntry()
             }
             zos.flush()
         }
-        require(byteOut.size() <= ArchiveIO.MAX_ZIP) { "备份超过 32 MiB，未上传" }
-        val summary = BackupRestoreSummary(
+        return BackupRestoreSummary(
             expenseCount = expenseCount,
             journalCount = journalCount,
             imageCount = imageFiles.size
         )
-        return byteOut.toByteArray() to summary
     }
 
     private fun localName(uri: String): String {
@@ -123,24 +129,41 @@ class BackupArchiveManager(private val context: Context) {
     fun restoreBackupZip(sourceUri: Uri): BackupRestoreSummary {
         val inputStream = appContext.contentResolver.openInputStream(sourceUri)
             ?: throw IllegalStateException("无法读取备份文件")
-        val bytes = inputStream.use { ArchiveIO.read(it, BackupCipher.MAX_BYTES) }
-        val legacy = bytes.size >= 4 && bytes[0] == 80.toByte() && bytes[1] == 75.toByte()
-        return mergeFromZipBytes(if (legacy) bytes else BackupCipher.decrypt(bytes, ProfileStore(appContext).backupPassword))
+        return inputStream.buffered().use { input ->
+            input.mark(8)
+            val header = ByteArray(8)
+            java.io.DataInputStream(input).readFully(header)
+            input.reset()
+            if (header.contentEquals(BackupCipher.streamMagic)) {
+                val password = ProfileStore(appContext).backupPassword
+                mergeStaged { stage ->
+                    try {
+                        BackupCipher.decryptingStream(input, password).use { plain ->
+                            ArchiveIO.unpackStream(plain) { File(stage, it).outputStream() }
+                        }
+                    } catch (e: IOException) {
+                        throw IllegalArgumentException("恢复失败，请检查口令、文件完整性和可用空间", e)
+                    }
+                }
+            } else {
+                val bytes = ArchiveIO.read(input, BackupCipher.MAX_BYTES)
+                val legacy = header[0] == 80.toByte() && header[1] == 75.toByte()
+                mergeFromZipBytes(if (legacy) bytes else BackupCipher.decrypt(bytes, ProfileStore(appContext).backupPassword))
+            }
+        }
     }
 
-    /**
-     * 从 ZIP 字节数组执行智能双向去重合并（多设备云同步核心）：
-     * - 仅入库本地尚不存在的账单（按日期+类型+分类+分值金额+备注+账本名计算唯一指纹）
-     * - 仅入库本地尚不存在的灵感或更新/合并同日日记
-     * - 增量补齐 `images/` 缺失图片文件
-     */
-    fun mergeFromZipBytes(zipBytes: ByteArray): BackupRestoreSummary {
+    internal fun mergeFromZipBytes(zipBytes: ByteArray) = mergeStaged { stage ->
+        ArchiveIO.unpack(zipBytes) { File(stage, it).outputStream() }
+    }
+
+    private fun mergeStaged(unpack: (File) -> Map<String, String>): BackupRestoreSummary {
         val imagesDir = File(appContext.filesDir, "images")
         val stage = File(appContext.cacheDir, "restore-" + UUID.randomUUID())
         check(stage.mkdir())
         val added = mutableListOf<File>()
         try {
-            val texts = ArchiveIO.unpack(zipBytes) { File(stage, it).outputStream() }
+            val texts = unpack(stage)
             val records = CsvExpenseParser.splitCsvRecords(texts.getValue(ENTRY_EXPENSES_CSV).removePrefix("\uFEFF"))
             require(records.firstOrNull() == "日期,分类,类型,金额,备注,账本,标签") { "备份账单表头无效" }
             val details = texts[ENTRY_DETAILS]?.let { JSONArray(it) }

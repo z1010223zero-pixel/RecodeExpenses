@@ -4,10 +4,11 @@
 
 ## 当前产物
 
-项目当前可以生成以下 APK：
+构建产物（相对项目根目录，未随源码分发）：
 
-- 调试包：[`app-debug.apk`](D:\test\agent\record-expenses\RecordExpenses\app\build\outputs\apk\debug\app-debug.apk)
-- 已签名发布包：[`app-release.apk`](D:\test\agent\record-expenses\RecordExpenses\app\build\outputs\apk\release\app-release.apk)
+- 调试包：`app/build/outputs/apk/debug/app-debug.apk`
+- 已签名发布包：`app/build/outputs/apk/release/app-release.apk`
+- Android App Bundle：`app/build/outputs/bundle/release/app-release.aab`
 
 ## 构建命令
 
@@ -15,19 +16,22 @@
 
 ```powershell
 .\gradlew.bat assembleDebug
-.\gradlew.bat assembleRelease
+.\gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:connectedDebugAndroidTest
+.\gradlew.bat assembleRelease bundleRelease
 ```
 
 说明：
 
 - `assembleDebug` 生成调试包
-- `assembleRelease` 生成发布包
+- `connectedDebugAndroidTest` 需要独立的模拟器或测试设备。
+- `assembleRelease` 生成可安装的通用 APK，含各架构的本机中文识别模型。
+- `bundleRelease` 生成上架测试用 AAB，不可作为 APK 直接安装。请分别用 `apksigner verify --verbose --print-certs` 和 `jarsigner -verify` 校验签名。
 
 ## 环境要求
 
 - JDK 17 及以上
-- Android SDK 已正确安装
-- [`local.properties`](D:\test\agent\record-expenses\RecordExpenses\local.properties) 中的 `sdk.dir` 指向可用 SDK
+- Android SDK 平台 36.1 已安装
+- `local.properties` 中的 `sdk.dir` 指向可用 SDK
 
 ## 当前签名配置
 
@@ -35,8 +39,8 @@
 
 相关文件：
 
-- Gradle 配置：[`app/build.gradle`](D:\test\agent\record-expenses\RecordExpenses\app\build.gradle)
-- 签名参数：[`keystore.properties`](D:\test\agent\record-expenses\RecordExpenses\keystore.properties)
+- Gradle 配置：[`app/build.gradle`](app/build.gradle)
+- 签名参数：`keystore.properties`
 - Keystore：项目根目录 `recordexpenses-release.jks`
 
 当前签名参数结构：
@@ -63,8 +67,8 @@
 
 如果要用于长期发布或交付真实用户，建议：
 
-1. 生成并妥善保管正式 keystore
-2. 替换 [`keystore.properties`](D:\test\agent\record-expenses\RecordExpenses\keystore.properties) 中的签名参数
+1. 先确定应用 ID、签名和升级策略。已分发的 APK 不能直接换用无关联证书覆盖升级。仅在确认发行路径后才创建或更换密钥。
+2. 替换 `keystore.properties` 中的签名参数
 3. 保证 `app/build.gradle` 中的签名路径与别名同步更新
 4. 对正式 keystore 做离线备份
 
@@ -73,9 +77,9 @@
 以下文件不应提交到远程仓库：
 
 - `recordexpenses-release.jks`
-- [`keystore.properties`](D:\test\agent\record-expenses\RecordExpenses\keystore.properties)
+- `keystore.properties`
 
-项目已经通过 [`\.gitignore`](D:\test\agent\record-expenses\RecordExpenses\.gitignore) 排除了这些敏感文件。
+项目已经通过 [`.gitignore`](.gitignore) 排除了这些敏感文件。
 
 ## 常见问题
 
@@ -84,23 +88,23 @@
 当 `release` 未配置签名时，Gradle 默认产出未签名包。  
 当前项目已经接入签名，正常产物应为：
 
-- [`app-release.apk`](D:\test\agent\record-expenses\RecordExpenses\app\build\outputs\apk\release\app-release.apk)
+- `app/build/outputs/apk/release/app-release.apk`
 
 ### 2. 生成的 release APK 能不能直接安装
 
-当前的 [`app-release.apk`](D:\test\agent\record-expenses\RecordExpenses\app\build\outputs\apk\release\app-release.apk) 是已签名包，可以直接安装到 Android 手机上。
+当前的 `app/build/outputs/apk/release/app-release.apk` 是已签名包，可以直接安装到 Android 手机上。
 
 ### 3. 后续修改签名应该改哪里
 
 优先修改：
 
-- [`keystore.properties`](D:\test\agent\record-expenses\RecordExpenses\keystore.properties)
-- [`app/build.gradle`](D:\test\agent\record-expenses\RecordExpenses\app\build.gradle)
+- `keystore.properties`
+- [`app/build.gradle`](app/build.gradle)
 
 ## 推荐发布流程
 
 1. 确认代码已通过本地构建
 2. 执行 `.\gradlew.bat assembleRelease`
-3. 检查 [`app-release.apk`](D:\test\agent\record-expenses\RecordExpenses\app\build\outputs\apk\release\app-release.apk) 是否生成
+3. 检查 `app/build/outputs/apk/release/app-release.apk` 是否生成
 4. 在真机上安装验证核心功能
 5. 再对外分发

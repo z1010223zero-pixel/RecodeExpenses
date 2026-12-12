@@ -4,7 +4,7 @@
 
 ## 当前状态
 
-- **当前版本**：1.3.0-rc2（versionCode 4），仅供候选版本测试，详见[商用验收记录](doc/release-readiness.md)。
+- **当前版本**：1.3.0-rc3（versionCode 5），仅供候选版本测试，详见[商用验收记录](doc/release-readiness.md)。
 - **数据库版本**：Room Schema **v9**（支持多账本、手帐与灵感、周期提醒、回收站、转账、标签、支付账户、账单票据图片，并建有复合索引）
 - **UI 架构**：`Activity/Fragment 宿主 + Jetpack Compose (Material 3) + ViewModel (Coroutines) + UseCase + Repository + Room`
 - **进度与审查记录**：详见 [doc/progress.md](doc/progress.md) 与 [REVIEW_FIXES.md](REVIEW_FIXES.md)
@@ -27,7 +27,7 @@
   - 支持**支付账户维度（`💳 微信 / 支付宝 / 银行卡 / 现金`）**、最近使用分类前置、基于历史备注的分类自动推荐、标签（逗号分隔）、票据图片附件（最多 9 张，持久化至应用私有目录）
   - **分（Cents）级定点化运算（`MoneyMath`）**：Room 的账单金额以整数分保存，SQL 汇总先按分累加，显示时再转换成元。部分界面、输入和统计接口仍使用 Double。
 - **智能记账（V1.5 / V2 能力）**：
-  - 🧾 **票据 OCR 文本解析（`ReceiptOcrPolicy`）**：从票据/小票文本自动提取实付金额、商户名称、支付方式与推荐分类并一键预填草稿
+  - **中文图片识别**：在记账页选择票据后点击“识别这张票据”，核对商户、支付方式和金额，再点击“填入草稿”。仅保存图片无需识别。多图时按张选择，不自动汇总；金额不明确时应手工填写。
   - 🎤 **语音记账（`VoiceEntryPolicy`）**：中文口语数字（含十/百/千/万/亿）与分类自动提取
   - 🤖 **AI 解析记账（`AiEntryPolicy`）**：接入 OpenAI 兼容 `chat/completions` 接口，粘贴文本自动解析收支方向、金额、分类与备注草稿
   - 🔔 **支付通知监听（`PaymentNotificationPolicy`）**：监听微信/支付宝/云闪付支付通知，60 秒去重后推送本地提醒，点击一键带入记账页预填（自动识别对应支付账户）
@@ -49,11 +49,17 @@
   - 支持点击任意日记卡片或灵感气泡**查看当日收支摘要、编辑内容/心情或删除记录**，支持全屏图片预览与关键字转义搜索
 - **CSV 筛选导出与加密备份恢复**：
   - **按范围筛选导出 CSV（`ExportCsvScopeDialog`）**：支持按时间范围（本月 / 本年 / 全部时间）与账本范围（仅当前账本 / 全部账本）导出 7 列 CSV（`日期,分类,类型,金额,备注,账本,标签`）
-  - **本地加密备份**：`.rebk` 使用 PBKDF2-HMAC-SHA256（600,000 次）和 AES-256-GCM 加密 ZIP。兼容导入旧 ZIP。归档包含账单 CSV、扩展字段、手帐和关联图片。压缩包最多 32 MiB，解包最多 64 MiB，每个文本文件最多 8 MiB。不包含预算、提醒、回收站、未使用的账本或设置。旧包没有票据关联，无法从文件名推断归属。
+  - **本地加密备份**：新 `.rebk` 使用 PBKDF2-HMAC-SHA256（600,000 次）与 Tink 流式 AES-256-GCM-HKDF；可导入 RC2 旧加密备份和更早的 ZIP。账单 CSV、扩展字段、手帐和关联图片合计最多 512 MiB（解压后），每个文本条目 8 MiB，最多 4096 个条目。请预留临时文件空间。云端仍使用 RC2 协议，压缩上限 32 MiB。备份不包含预算、提醒、回收站、未使用的账本或设置。
   - **智能 CSV 导入**：兼容 5 列、7 列本机格式与 6 列第三方账单（UTF-8 / GBK 编码与多行引号字段）、SHA-256 文件指纹防重复导入警告、导入前预览、单事务批量入库、失败行批量重试、单行编辑重试与错误报告导出
 - **安全与提醒**：
   - PBKDF2-HMAC-SHA256 加盐 PIN 启动锁（兼容旧无盐哈希自动升级、错误次数指数退避锁定、后台/息屏亮屏闸门、外部选择器免锁、`FLAG_SECURE` 防截屏泄露）
   - 每日定时记账提醒 + 周期提醒（按月几号 / 每 N 天，支持错期补发）
+
+## 隐私与数据管理
+
+设置中可查看数据位置、联网说明和清除本机数据的系统入口。清除前请另行保管口令和备份；此操作不会删除云端文件和导出副本。不要将口令和文件存放在一起。
+
+票据识别使用随包安装的中文模型。根据 [ML Kit 隐私说明](https://developers.google.com/ml-kit/terms)，图像及识别结果在本机处理，SDK 可能向 Google 发送使用与性能指标；不能将此应用描述为全程不联网。AI 和语音是独立的可选服务。
 
 ## 技术栈
 
@@ -91,7 +97,7 @@
 
 ```bash
 ./gradlew :app:lintDebug :app:testDebugUnitTest
-./gradlew :app:assembleDebug
+./gradlew :app:assembleDebug :app:assembleRelease :app:bundleRelease
 ./gradlew :app:connectedDebugAndroidTest
 ```
 

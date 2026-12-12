@@ -1,5 +1,9 @@
 package com.example.recordexpenses
 
+import com.google.crypto.tink.subtle.AesGcmHkdfStreaming
+import java.io.DataInputStream
+import java.io.InputStream
+import java.io.OutputStream
 import java.security.GeneralSecurityException
 import java.security.SecureRandom
 import javax.crypto.Cipher
@@ -11,8 +15,35 @@ import javax.crypto.spec.SecretKeySpec
 internal object BackupCipher {
     private const val ROUNDS = 600_000
     private val magic = "REBK0001".toByteArray()
+    val streamMagic = "REBK0002".toByteArray()
     private val random = SecureRandom()
     const val MAX_BYTES = ArchiveIO.MAX_ZIP + 8 + 16 + 12 + 16
+
+    private fun streaming(password: String, salt: ByteArray): AesGcmHkdfStreaming {
+        require(password.isNotBlank()) { "请先设置原备份口令" }
+        val material = key(password, salt).encoded
+        return try {
+            AesGcmHkdfStreaming(material, "HmacSha256", 32, 1024 * 1024, 0)
+        } finally {
+            material.fill(0)
+        }
+    }
+
+    fun encryptingStream(output: OutputStream, password: String): OutputStream {
+        require(password.length >= 12) { "请先设置至少 12 位备份口令" }
+        val salt = ByteArray(16).also(random::nextBytes)
+        val cipher = streaming(password, salt)
+        val header = streamMagic + salt
+        output.write(header)
+        return cipher.newEncryptingStream(output, header)
+    }
+
+    fun decryptingStream(input: InputStream, password: String): InputStream {
+        val header = ByteArray(24)
+        DataInputStream(input).readFully(header)
+        require(header.copyOf(8).contentEquals(streamMagic)) { "备份版本不支持" }
+        return streaming(password, header.copyOfRange(8, 24)).newDecryptingStream(input, header)
+    }
 
     // Android 7 没有系统 PBKDF2-HMAC-SHA256 工厂，使用同一算法的兼容实现。
     private fun key(password: String, salt: ByteArray): SecretKeySpec {

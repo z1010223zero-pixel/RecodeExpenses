@@ -13,13 +13,11 @@ object ReceiptOcrPolicy {
         val note: String
     )
 
-    private val TOTAL_AMOUNT_REGEX = Regex(
-        """(?:实付|应付|合计|总计|交易金额|付款金额|消费|金额|TOTAL|Amount)\s*[：:¥￥RMB\s]*([0-9]+(?:\.[0-9]{1,2})?)""",
-        RegexOption.IGNORE_CASE
-    )
-    private val CURRENCY_AMOUNT_REGEX = Regex(
-        """[¥￥]\s*([0-9]+(?:\.[0-9]{1,2})?)"""
-    )
+    private const val PRICE = """([0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(\.[0-9]{1,2})?(?![0-9.,])"""
+    private const val SEPARATOR = """\s*(?:金额)?\s*[:：]?\s*(?:¥|￥|RMB|CNY)?\s*"""
+    private val PAID = Regex("""(?:实\s*付|实际支付|付款金额|支付金额|交易金额|到账金额|AMOUNT PAID)""" + SEPARATOR + PRICE, RegexOption.IGNORE_CASE)
+    private val TOTAL = Regex("""(?:应付|合计|总计|消费|(?<!优惠)金额|\bTOTAL\b|\bAmount\b)""" + SEPARATOR + PRICE, RegexOption.IGNORE_CASE)
+    private val CURRENCY = Regex("""[¥￥]\s*""" + PRICE)
     private val MERCHANT_REGEX = Regex(
         """(?:商户(?:名称)?|店名|收款方|门店)\s*[：:]\s*([^\n\r，,。]{2,24})"""
     )
@@ -28,7 +26,7 @@ object ReceiptOcrPolicy {
     fun parse(rawText: String?, availableCategories: List<String>): ReceiptDraft {
         val text = rawText?.trim().orEmpty()
         if (text.isEmpty()) {
-            return ReceiptDraft(null, null, "微信", "")
+            return ReceiptDraft(null, null, "", "")
         }
 
         val amount = extractAmount(text)
@@ -51,14 +49,15 @@ object ReceiptOcrPolicy {
     }
 
     private fun extractAmount(text: String): Double? {
-        TOTAL_AMOUNT_REGEX.find(text)?.groupValues?.getOrNull(1)?.toDoubleOrNull()?.let {
-            if (it > 0 && it.isFinite()) return MoneyMath.roundToCents(it)
+        val normalized = java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFKC)
+        for (pattern in listOf(PAID, TOTAL, CURRENCY)) {
+            val matches = pattern.findAll(normalized).map {
+                (it.groupValues[1].replace(",", "") + it.groupValues[2]).toDoubleOrNull()
+            }.distinct().take(2).toList()
+            if (matches.isNotEmpty()) {
+                return matches.singleOrNull()?.takeIf { it > 0 && it <= 999999999999.99 }
+            }
         }
-        CURRENCY_AMOUNT_REGEX.findAll(text)
-            .mapNotNull { it.groupValues.getOrNull(1)?.toDoubleOrNull() }
-            .filter { it > 0 && it.isFinite() }
-            .maxOrNull()
-            ?.let { return MoneyMath.roundToCents(it) }
         return null
     }
 
@@ -68,7 +67,7 @@ object ReceiptOcrPolicy {
             text.contains("微信") || text.contains("WeChat", ignoreCase = true) -> "微信"
             text.contains("银行") || text.contains("信用卡") || text.contains("储蓄卡") || text.contains("云闪付") -> "银行卡"
             text.contains("现金") || text.contains("Cash", ignoreCase = true) -> "现金"
-            else -> "微信"
+            else -> ""
         }
     }
 

@@ -89,7 +89,7 @@ fun RecordScreen(
         tagsText: String,
         accountName: String = "微信",
         selectedDate: Date = Date(),
-        receiptCount: Int,
+        receiptUris: List<String>,
         panelVisible: Boolean,
         snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
         noteDialogVisible: Boolean,
@@ -114,7 +114,6 @@ fun RecordScreen(
         onTagsConfirm: (String) -> Unit,
         onTagsDismiss: () -> Unit,
         onReceiptClick: () -> Unit,
-        onReceiptOcrClick: () -> Unit = {},
         onReceiptOcrConfirm: (String) -> Unit = {},
         onReceiptOcrDismiss: () -> Unit = {},
         onVoiceClick: () -> Unit,
@@ -199,7 +198,7 @@ fun RecordScreen(
                     tagsText = tagsText,
                     accountName = accountName,
                     selectedDate = selectedDate,
-                    receiptCount = receiptCount,
+                    receiptCount = receiptUris.size,
                     onSelectedCategoryClick = onSelectedCategoryClick,
                     onPanelBack = onPanelBack,
                     onCycleAccount = onCycleAccount,
@@ -249,15 +248,7 @@ fun RecordScreen(
     }
 
     if (receiptOcrDialogVisible) {
-        TextInputDialog(
-                title = "票据智能识别（已附 $receiptCount 张票据）",
-                initialValue = "",
-                placeholder = "可粘贴小票识别文本（如：商户名称：瑞幸咖啡 实付：¥18.50 支付宝），留空直接点取消即可仅保存图片",
-                singleLine = false,
-                minLines = 3,
-                onDismiss = onReceiptOcrDismiss,
-                onConfirm = onReceiptOcrConfirm
-        )
+        ReceiptDialog(receiptUris, onReceiptOcrDismiss, onReceiptOcrConfirm)
     }
 
     if (aiDialogVisible) {

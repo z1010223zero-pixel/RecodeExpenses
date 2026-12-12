@@ -9,6 +9,7 @@ internal object ArchiveIO {
     const val MAX_ZIP = 32 * 1024 * 1024
     const val MAX_TEXT = 8 * 1024 * 1024
     const val MAX_TOTAL = 64 * 1024 * 1024
+    const val MAX_LOCAL = 512 * 1024 * 1024
     private const val MAX_ENTRIES = 4096
 
     fun imageName(name: String): String {
@@ -42,10 +43,15 @@ internal object ArchiveIO {
         val tail = bytes.size - 22
         require(bytes[tail] == 80.toByte() && bytes[tail+1] == 75.toByte() &&
             bytes[tail+2] == 5.toByte() && bytes[tail+3] == 6.toByte()) { "备份文件不完整" }
+        return unpackStream(bytes.inputStream(), sync, MAX_TOTAL, image)
+    }
+
+    fun unpackStream(input: InputStream, sync: Boolean = false, limit: Int = MAX_LOCAL,
+                     image: (String) -> OutputStream): Map<String, String> {
         val texts = mutableMapOf<String, String>()
         val seen = HashSet<String>()
-        var remaining = MAX_TOTAL
-        ZipInputStream(bytes.inputStream()).use { zip ->
+        var remaining = limit
+        ZipInputStream(input).use { zip ->
             while (true) {
                 val entry = zip.nextEntry ?: break
                 val name = entry.name
@@ -64,6 +70,15 @@ internal object ArchiveIO {
                     else -> error("无法识别备份条目")
                 }
                 zip.closeEntry()
+            }
+            // ZipInputStream 在中央目录处就会停止；读到加密流 EOF 才验证了最后一段。
+            val tailBuffer = ByteArray(8192)
+            var trailing = 0L
+            while (true) {
+                val n = input.read(tailBuffer)
+                if (n < 0) break
+                trailing += n
+                require(trailing <= MAX_TEXT) { "备份目录过大" }
             }
         }
         if (sync) require(!texts["sync.json"].isNullOrBlank()) { "云端缺少同步清单" }

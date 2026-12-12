@@ -37,7 +37,7 @@ class CommercialReadinessTest {
         try {
             store.setBackupPassword(password)
             manager.exportBackupZip(uri)
-            assertEquals("REBK0001", String(file.readBytes(), 0, 8, Charsets.US_ASCII))
+            assertEquals("REBK0002", String(file.readBytes(), 0, 8, Charsets.US_ASCII))
             db.expenseDao().deleteExpense(id)
             store.setBackupPassword("wrong-" + password)
             assertTrue(runCatching { manager.restoreBackupZip(uri) }.isFailure)
@@ -45,6 +45,9 @@ class CommercialReadinessTest {
             store.setBackupPassword(password)
             assertEquals(1, manager.restoreBackupZip(uri).expenseCount)
             assertEquals(1234L, db.expenseDao().allExpenses.single { it.note == note }.amountCents)
+            val legacy = manager.buildBackupZipBytes().first
+            file.writeBytes(BackupCipher.encrypt(legacy, password))
+            assertEquals(0, manager.restoreBackupZip(uri).expenseCount)
         } finally {
             prefs.edit().putString("backup_password.gcm", original).apply()
             file.delete()

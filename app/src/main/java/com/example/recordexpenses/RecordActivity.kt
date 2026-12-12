@@ -120,7 +120,7 @@ class RecordActivity : ComponentActivity() {
                             tagsText = tagsText,
                             accountName = ACCOUNT_OPTIONS[accountIndex],
                             selectedDate = Date(selectedDateMillis),
-                            receiptCount = receiptUris.size,
+                            receiptUris = receiptUris,
                             panelVisible = panelVisible,
                             snackbarHostState = snackbarHostState,
                             noteDialogVisible = noteDialogVisible,
@@ -157,7 +157,6 @@ class RecordActivity : ComponentActivity() {
                                 RecordExpensesApp.suppressNextForegroundLock(this@RecordActivity)
                                 receiptLauncher.launch("image/*")
                             },
-                            onReceiptOcrClick = { receiptOcrDialogVisible = true },
                             onReceiptOcrConfirm = { ocrText ->
                                 receiptOcrDialogVisible = false
                                 applyReceiptOcrText(ocrText)

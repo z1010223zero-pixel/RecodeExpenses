@@ -8,6 +8,20 @@ class ReceiptOcrPolicyTest {
     private val categories = listOf("餐饮", "交通", "购物", "娱乐", "医疗", "居住")
 
     @Test
+    fun paidPriceWinsOverSubtotalAndDiscount() {
+        val draft = ReceiptOcrPolicy.parse("合计 ￥1,280.00\n优惠金额 30.50\n实 付 金额：\n￥１,２４９.５０", categories)
+        assertEquals(1249.5, draft.amount!!, 0.001)
+        assertEquals("", draft.accountName)
+    }
+
+    @Test
+    fun ambiguousOrMalformedPriceDoesNotOverwriteDraft() {
+        for (text in listOf("¥20.00 ¥25.00", "实付 2.333", "实付 100\n实付 30", "实付 0 合计 13")) {
+            assertEquals(null, ReceiptOcrPolicy.parse(text, categories).amount)
+        }
+    }
+
+    @Test
     fun parse_extractsMerchantAmountAccountAndCategory() {
         val sample = """
             商户名称：瑞幸咖啡（科技园店）
