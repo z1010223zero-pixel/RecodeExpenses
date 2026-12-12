@@ -3,7 +3,8 @@ package com.example.recordexpenses.domain
 import java.net.URI
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
-import java.util.Base64
+import kotlin.io.encoding.Base64
+import kotlin.io.encoding.ExperimentalEncodingApi
 import java.util.Locale
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
@@ -60,9 +61,10 @@ object CloudSyncPolicy {
 
     /** 生成 RFC 7617 HTTP Basic 认证头。 */
     @JvmStatic
+    @OptIn(ExperimentalEncodingApi::class)
     fun buildBasicAuthHeader(username: String, password: String): String {
         val raw = "${username.trim()}:${password.trim()}".toByteArray(StandardCharsets.UTF_8)
-        val encoded = Base64.getEncoder().encodeToString(raw)
+        val encoded = Base64.Default.encode(raw)
         return "Basic $encoded"
     }
 

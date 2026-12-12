@@ -3,21 +3,18 @@ package com.example.recordexpenses
 import android.content.Context
 import android.net.Uri
 import com.example.recordexpenses.database.DatabaseProvider
-import com.example.recordexpenses.domain.CloudSyncPolicy
 import com.example.recordexpenses.model.Expense
 import com.example.recordexpenses.model.Journal
 import com.example.recordexpenses.model.JournalImage
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.ByteArrayInputStream
+import com.example.recordexpenses.model.ExpenseImage
+import java.util.Date
+import java.util.UUID
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
-import java.io.FileOutputStream
-import java.text.SimpleDateFormat
-import java.util.Locale
 import java.util.zip.ZipEntry
-import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
 /**
@@ -39,9 +36,9 @@ class BackupArchiveManager(private val context: Context) {
     private val database = DatabaseProvider.getDatabase(appContext)
 
     fun exportBackupZip(targetUri: Uri): BackupRestoreSummary {
-        val outputStream = appContext.contentResolver.openOutputStream(targetUri)
-            ?: throw IllegalStateException("无法打开备份输出流")
         val (zipBytes, summary) = buildBackupZipBytes()
+        val outputStream = appContext.contentResolver.openOutputStream(targetUri, "wt")
+            ?: throw IllegalStateException("无法打开备份输出流")
         outputStream.use { out ->
             out.write(zipBytes)
             out.flush()
@@ -51,30 +48,53 @@ class BackupArchiveManager(private val context: Context) {
 
     /** 构建内存 ZIP 字节数组（供云同步上传与本地导出共用）。 */
     fun buildBackupZipBytes(): Pair<ByteArray, BackupRestoreSummary> {
-        val csvContent = dataTransferManager.buildFullCsvString()
-        val expenseCount = maxOf(csvContent.lines().filter { it.isNotBlank() }.size - 1, 0)
-        val journals = database.journalDao().allJournals
-        val journalIds = journals.map { it.id }
-        val imagesByJournal = if (journalIds.isEmpty()) {
-            emptyMap()
-        } else {
-            database.journalImageDao().getByJournalIds(journalIds).groupBy { it.journalId }
+        val texts = linkedMapOf<String, ByteArray>()
+        val names = linkedSetOf<String>()
+        var expenseCount = 0
+        var journalCount = 0
+        database.runInTransaction {
+            val expenses = database.expenseDao().allExpenses
+            expenseCount = expenses.size
+            val ledgers = expenseRepository.allLedgers.associate { it.id to it.name }
+            val receipts = database.expenseImageDao().allImages.groupBy { it.expenseId }
+            val details = JSONArray()
+            for (exp in expenses) {
+                val files = receipts[exp.id].orEmpty().map { localName(it.uri) }
+                names.addAll(files)
+                val target = if (exp.type == CsvExpenseParser.TYPE_TRANSFER) {
+                    requireNotNull(ledgers[exp.toLedgerId]) { "转账目标账本不存在" }
+                } else ""
+                details.put(JSONObject().apply {
+                    put("target", target)
+                    put("account", exp.accountName.orEmpty())
+                    put("note", exp.note.orEmpty())
+                    put("time", requireNotNull(exp.date).time)
+                    put("receipts", JSONArray(files))
+                })
+            }
+            val journals = database.journalDao().allJournals
+            journalCount = journals.size
+            val images = journals.map { it.id }.chunked(900)
+                .flatMap { database.journalImageDao().getByJournalIds(it) }
+            images.forEach { names.add(localName(it.uri)) }
+            texts[ENTRY_EXPENSES_CSV] = dataTransferManager.buildFullCsvString(expenses).toByteArray()
+            texts[ENTRY_JOURNALS_JSON] = buildJournalsJson(journals, images.groupBy { it.journalId }).toByteArray()
+            texts[ENTRY_DETAILS] = details.toString().toByteArray()
         }
-
-        val journalsJson = buildJournalsJson(journals, imagesByJournal)
         val imagesDir = File(appContext.filesDir, "images")
-        val imageFiles = imagesDir.listFiles()?.filter { it.isFile } ?: emptyList()
-
+        val imageFiles = names.map { File(imagesDir, it) }
+        require(imageFiles.all { it.isFile && it.length() > 0 }) { "图片缺失，未生成不完整备份" }
+        require(names.size + texts.size <= 4096 && texts.values.all { it.size <= ArchiveIO.MAX_TEXT }
+            && texts.values.sumOf { it.size } + imageFiles.sumOf { it.length() } <= ArchiveIO.MAX_TOTAL) {
+            "备份内容超过限制，请分批导出 CSV"
+        }
         val byteOut = ByteArrayOutputStream()
         ZipOutputStream(byteOut).use { zos ->
-            zos.putNextEntry(ZipEntry(ENTRY_EXPENSES_CSV))
-            zos.write(csvContent.toByteArray(Charsets.UTF_8))
-            zos.closeEntry()
-
-            zos.putNextEntry(ZipEntry(ENTRY_JOURNALS_JSON))
-            zos.write(journalsJson.toByteArray(Charsets.UTF_8))
-            zos.closeEntry()
-
+            for ((name, data) in texts) {
+                zos.putNextEntry(ZipEntry(name))
+                zos.write(data)
+                zos.closeEntry()
+            }
             for (imgFile in imageFiles) {
                 zos.putNextEntry(ZipEntry("images/${imgFile.name}"))
                 FileInputStream(imgFile).use { fis -> fis.copyTo(zos) }
@@ -82,18 +102,25 @@ class BackupArchiveManager(private val context: Context) {
             }
             zos.flush()
         }
+        require(byteOut.size() <= ArchiveIO.MAX_ZIP) { "备份超过 32 MiB，未上传" }
         val summary = BackupRestoreSummary(
             expenseCount = expenseCount,
-            journalCount = journals.size,
+            journalCount = journalCount,
             imageCount = imageFiles.size
         )
         return byteOut.toByteArray() to summary
     }
 
+    private fun localName(uri: String): String {
+        val parsed = Uri.parse(uri)
+        require(parsed.scheme == "file") { "图片还未保存到本地" }
+        return ArchiveIO.imageName(requireNotNull(parsed.lastPathSegment))
+    }
+
     fun restoreBackupZip(sourceUri: Uri): BackupRestoreSummary {
         val inputStream = appContext.contentResolver.openInputStream(sourceUri)
             ?: throw IllegalStateException("无法读取备份文件")
-        val bytes = inputStream.use { it.readBytes() }
+        val bytes = inputStream.use { ArchiveIO.read(it) }
         return mergeFromZipBytes(bytes)
     }
 
@@ -105,141 +132,110 @@ class BackupArchiveManager(private val context: Context) {
      */
     fun mergeFromZipBytes(zipBytes: ByteArray): BackupRestoreSummary {
         val imagesDir = File(appContext.filesDir, "images")
-        if (!imagesDir.exists()) {
-            imagesDir.mkdirs()
-        }
-
-        var csvBytes: ByteArray? = null
-        var journalsJsonText: String? = null
-        var restoredImages = 0
-
-        ZipInputStream(ByteArrayInputStream(zipBytes)).use { zis ->
-            var entry = zis.nextEntry
-            while (entry != null) {
-                val name = entry.name
-                if (!entry.isDirectory) {
-                    when {
-                        name == ENTRY_EXPENSES_CSV -> {
-                            csvBytes = readEntryBytes(zis)
-                        }
-                        name == ENTRY_JOURNALS_JSON -> {
-                            journalsJsonText = String(readEntryBytes(zis), Charsets.UTF_8)
-                        }
-                        name.startsWith("images/") -> {
-                            val fileName = File(name).name
-                            if (fileName.isNotEmpty()) {
-                                val dest = File(imagesDir, fileName)
-                                if (!dest.exists() || dest.length() == 0L) {
-                                    FileOutputStream(dest).use { fos -> zis.copyTo(fos) }
-                                    restoredImages++
-                                }
-                            }
-                        }
+        val stage = File(appContext.cacheDir, "restore-" + UUID.randomUUID())
+        check(stage.mkdir())
+        val added = mutableListOf<File>()
+        try {
+            val texts = ArchiveIO.unpack(zipBytes) { File(stage, it).outputStream() }
+            val records = CsvExpenseParser.splitCsvRecords(texts.getValue(ENTRY_EXPENSES_CSV).removePrefix("\uFEFF"))
+            require(records.firstOrNull() == "日期,分类,类型,金额,备注,账本,标签") { "备份账单表头无效" }
+            val details = texts[ENTRY_DETAILS]?.let { JSONArray(it) }
+            require(details == null || details.length() == records.size - 1) { "账单与票据索引不一致" }
+            val journals = JSONArray(texts.getValue(ENTRY_JOURNALS_JSON))
+            check(imagesDir.isDirectory || imagesDir.mkdirs())
+            val available = stage.listFiles().orEmpty().associateBy { it.name }
+            val validated = mutableSetOf<String>()
+            fun imageUri(name: String): String {
+                val src = requireNotNull(available[ArchiveIO.imageName(name)]) { "备份缺少引用的图片" }
+                val dest = File(imagesDir, name)
+                if (!validated.add(name)) return Uri.fromFile(dest).toString()
+                require(src.length() > 0) { "备份图片为空" }
+                if (!dest.exists()) {
+                    check(src.renameTo(dest)) { "无法恢复图片" }
+                    added.add(dest)
+                } else {
+                    require(src.length() == dest.length() && digest(src).contentEquals(digest(dest))) {
+                        "图片文件名冲突，恢复已取消"
                     }
                 }
-                zis.closeEntry()
-                entry = zis.nextEntry
+                return Uri.fromFile(dest).toString()
             }
-        }
-
-        val mergedExpenses = csvBytes?.let { mergeExpensesFromCsvBytes(it) } ?: 0
-        val mergedJournals = journalsJsonText?.let { mergeJournalsFromJson(it, imagesDir) } ?: 0
-
-        return BackupRestoreSummary(
-            expenseCount = mergedExpenses,
-            journalCount = mergedJournals,
-            imageCount = restoredImages
-        )
-    }
-
-    private fun mergeExpensesFromCsvBytes(bytes: ByteArray): Int {
-        val dateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
-        val ledgersById = expenseRepository.allLedgers.associateBy({ it.id }, { it.name })
-        val existingFingerprints = HashSet<String>()
-        for (existing in database.expenseDao().allExpenses) {
-            val d = existing.date ?: continue
-            val ledgerName = ledgersById[existing.ledgerId] ?: ""
-            existingFingerprints.add(
-                CloudSyncPolicy.expenseFingerprint(
-                    dateFormat.format(d),
-                    existing.type,
-                    existing.category,
-                    existing.amount,
-                    existing.note,
-                    ledgerName
-                )
-            )
-        }
-
-        val content = String(bytes, Charsets.UTF_8).removePrefix("\uFEFF")
-        val records = CsvExpenseParser.splitCsvRecords(content)
-        if (records.size <= 1) return 0
-
-        val fallbackLedgerId = expenseRepository.resolveWriteLedgerId()
-        val toInsert = ArrayList<Expense>()
-
-        for (i in 1 until records.size) {
-            val outcome = CsvExpenseParser.parse(records[i])
-            if (!outcome.success || outcome.row == null) continue
-            val row = outcome.row
-            val dateStr = row.date?.let { dateFormat.format(it) } ?: continue
-            val ledgerName = row.ledgerName?.trim().takeUnless { it.isNullOrEmpty() }
-                ?: (ledgersById[fallbackLedgerId] ?: "")
-            val cleanNote = if (row.type == CsvExpenseParser.TYPE_TRANSFER &&
-                row.note != null && row.note.startsWith(CsvExpenseParser.TRANSFER_NOTE_PREFIX)
-            ) {
-                val rest = row.note.substring(CsvExpenseParser.TRANSFER_NOTE_PREFIX.length).trim()
-                val spaceIdx = rest.indexOf(' ')
-                if (spaceIdx > 0) rest.substring(spaceIdx + 1).trim() else ""
-            } else {
-                row.note?.trim().orEmpty()
-            }
-            val category = if (row.type == CsvExpenseParser.TYPE_TRANSFER) "转账" else row.category
-            val fp = CloudSyncPolicy.expenseFingerprint(
-                dateStr,
-                row.type,
-                category,
-                row.amount,
-                cleanNote,
-                ledgerName
-            )
-            if (!existingFingerprints.add(fp)) {
-                continue
-            }
-            val targetLedgerId = resolveOrCreateLedgerId(ledgerName, fallbackLedgerId)
-            val exp = Expense(
-                category,
-                row.amount,
-                row.type,
-                row.date,
-                cleanNote
-            )
-            exp.ledgerId = targetLedgerId
-            if (!row.tags.isNullOrEmpty()) {
-                exp.tags = row.tags
-            }
-            toInsert.add(exp)
-        }
-
-        if (toInsert.isNotEmpty()) {
+            var expenses = 0
+            var journalCount = 0
             database.runInTransaction {
-                for (exp in toInsert) {
-                    database.expenseDao().insertExpense(exp)
-                }
+                expenses = mergeExpenses(records.drop(1), details, ::imageUri)
+                journalCount = mergeJournals(journals, ::imageUri)
             }
+            return BackupRestoreSummary(expenses, journalCount, added.size)
+        } catch (error: Exception) {
+            added.forEach { it.delete() }
+            throw error
+        } finally {
+            stage.deleteRecursively()
         }
-        return toInsert.size
     }
 
-    private fun resolveOrCreateLedgerId(name: String, fallbackId: Long): Long {
-        if (name.isBlank()) return fallbackId
-        val existing = expenseRepository.allLedgers.firstOrNull { it.name == name.trim() }
-        if (existing != null) return existing.id
-        return try {
-            expenseRepository.createLedger(name.trim())
-        } catch (_: Exception) {
-            fallbackId
+    private fun digest(file: File): ByteArray {
+        val hash = java.security.MessageDigest.getInstance("SHA-256")
+        file.forEachBlock { bytes, count -> hash.update(bytes, 0, count) }
+        return hash.digest()
+    }
+
+    private fun mergeExpenses(records: List<String>, details: JSONArray?, imageUri: (String) -> String): Int {
+        val ledgers = expenseRepository.allLedgers.associate { it.name to it.id }.toMutableMap()
+        fun resolve(name: String) = ledgers.getOrPut(name) {
+            require(name.isNotBlank()) { "账本名为空" }
+            expenseRepository.createLedger(name)
         }
+        val images = database.expenseImageDao().allImages.groupBy { it.expenseId }
+        // 消耗本地匹配次数，而非集合去重：同秒同金额的两笔合法消费都要保留。
+        fun key(exp: Expense, files: List<String>): List<Any?> = listOf(
+            exp.date.time / 1000, exp.type, exp.category, exp.amount, exp.note.orEmpty().trim(),
+            exp.ledgerId, exp.toLedgerId, exp.tags.orEmpty().trim(),
+            if (details != null) exp.accountName.orEmpty() else "",
+            if (details != null) files else emptyList<String>()
+        )
+        val counts = database.expenseDao().allExpenses.groupingBy { exp ->
+            key(exp, images[exp.id].orEmpty().map { Uri.parse(it.uri).lastPathSegment.orEmpty() })
+        }.eachCount().toMutableMap()
+        var inserted = 0
+        records.forEachIndexed { index, line ->
+            val row = requireNotNull(CsvExpenseParser.parse(line).row) { "备份账单第 ${index + 2} 行无效" }
+            val meta = details?.getJSONObject(index)
+            val date = if (meta == null) row.date else Date(meta.getLong("time"))
+            val exp = Expense(row.category, row.amount, row.type, date, meta?.getString("note") ?: row.note)
+            exp.ledgerId = resolve(row.ledgerName)
+            exp.tags = row.tags
+            exp.accountName = meta?.getString("account").orEmpty()
+            if (row.type == CsvExpenseParser.TYPE_TRANSFER) {
+                val target = if (meta != null) meta.getString("target") else {
+                    require(row.note.startsWith(CsvExpenseParser.TRANSFER_NOTE_PREFIX)) { "旧备份转账缺少目标" }
+                    val text = row.note.removePrefix(CsvExpenseParser.TRANSFER_NOTE_PREFIX)
+                    val name = ledgers.keys.filter { text == it || text.startsWith("$it ") }.singleOrNull()
+                        ?: text.takeIf { it.isNotBlank() && ' ' !in it }
+                        ?: error("旧备份的转账目标不明确，请先建立对应账本")
+                    exp.note = text.removePrefix(name).trim()
+                    name
+                }
+                exp.toLedgerId = resolve(target)
+                require(exp.toLedgerId != exp.ledgerId) { "转入、转出账本不能相同" }
+            }
+            val names = meta?.getJSONArray("receipts")
+            val files = List(names?.length() ?: 0) { names!!.getString(it) }
+            val uris = files.map(imageUri)
+            val fingerprint = key(exp, files)
+            val remaining = counts[fingerprint] ?: 0
+            if (remaining > 0) {
+                counts[fingerprint] = remaining - 1
+            } else {
+                val id = database.expenseDao().insertExpense(exp)
+                if (uris.isNotEmpty()) database.expenseImageDao().insertExpenseImages(
+                    uris.mapIndexed { order, uri -> ExpenseImage(id, uri, order, "") }
+                )
+                inserted++
+            }
+        }
+        return inserted
     }
 
     private fun buildJournalsJson(
@@ -276,73 +272,47 @@ class BackupArchiveManager(private val context: Context) {
         return array.toString()
     }
 
-    private fun mergeJournalsFromJson(jsonText: String, imagesDir: File): Int {
-        val existingFingerprints = database.journalDao().allJournals
-            .map { CloudSyncPolicy.journalFingerprint(it.journalDate, it.kind, it.content) }
-            .toMutableSet()
-
-        val array = JSONArray(jsonText)
-        var mergedCount = 0
-        database.runInTransaction {
-            for (i in 0 until array.length()) {
-                val obj = array.optJSONObject(i) ?: continue
-                val date = obj.optString("journalDate", "")
-                val kind = obj.optString("kind", Journal.KIND_DIARY)
-                val mood = obj.optString("mood", "")
-                val content = obj.optString("content", "")
-                val createdAt = obj.optString("createdAt", "")
-                val updatedAt = obj.optString("updatedAt", "")
-                if (date.isEmpty()) continue
-
-                val fp = CloudSyncPolicy.journalFingerprint(date, kind, content)
-                if (!existingFingerprints.add(fp)) {
-                    continue
-                }
-
-                val journalId = database.journalDao().insertJournal(
-                    Journal(date, kind, mood, content, createdAt, updatedAt)
-                )
-                val imgs = obj.optJSONArray("images")
-                if (imgs != null) {
-                    for (k in 0 until imgs.length()) {
-                        val imgObj = imgs.optJSONObject(k) ?: continue
-                        val fileName = imgObj.optString("fileName", "")
-                        val resolvedUri = if (fileName.isNotEmpty()) {
-                            val localFile = File(imagesDir, fileName)
-                            if (localFile.exists()) Uri.fromFile(localFile).toString()
-                            else imgObj.optString("uri", "")
-                        } else {
-                            imgObj.optString("uri", "")
-                        }
-                        if (resolvedUri.isNotEmpty()) {
-                            database.journalImageDao().insertJournalImage(
-                                JournalImage(
-                                    journalId,
-                                    resolvedUri,
-                                    imgObj.optInt("sortOrder", k),
-                                    imgObj.optString("createdAt", createdAt)
-                                )
-                            )
-                        }
-                    }
-                }
-                mergedCount++
+    private fun mergeJournals(array: JSONArray, imageUri: (String) -> String): Int {
+        val existing = database.journalDao().allJournals
+        val images = existing.map { it.id }.chunked(900)
+            .flatMap { database.journalImageDao().getByJournalIds(it) }.groupBy { it.journalId }
+        val counts = existing.groupingBy { j ->
+            listOf(j.journalDate, j.kind, j.mood.orEmpty(), j.content.orEmpty(),
+                images[j.id].orEmpty().map { it.uri })
+        }.eachCount().toMutableMap()
+        var merged = 0
+        for (i in 0 until array.length()) {
+            val obj = array.getJSONObject(i)
+            val date = obj.getString("journalDate")
+            val kind = obj.getString("kind")
+            val mood = obj.optString("mood")
+            val content = obj.getString("content")
+            val created = obj.optString("createdAt")
+            require(date.isNotBlank() && kind.isNotBlank()) { "手帐记录无效" }
+            val imgs = obj.getJSONArray("images")
+            val uris = List(imgs.length()) { imageUri(imgs.getJSONObject(it).getString("fileName")) }
+            val key = listOf(date, kind, mood, content, uris)
+            val remaining = counts[key] ?: 0
+            if (remaining > 0) {
+                counts[key] = remaining - 1
+                continue
             }
+            val id = database.journalDao().insertJournal(
+                Journal(date, kind, mood, content, created, obj.optString("updatedAt"))
+            )
+            uris.forEachIndexed { k, uri ->
+                val img = imgs.getJSONObject(k)
+                database.journalImageDao().insertJournalImage(
+                    JournalImage(id, uri, img.optInt("sortOrder", k), img.optString("createdAt", created))
+                )
+            }
+            merged++
         }
-        return mergedCount
-    }
-
-    private fun readEntryBytes(zis: ZipInputStream): ByteArray {
-        val buffer = ByteArrayOutputStream()
-        val chunk = ByteArray(4096)
-        var n: Int
-        while (zis.read(chunk).also { n = it } != -1) {
-            buffer.write(chunk, 0, n)
-        }
-        return buffer.toByteArray()
+        return merged
     }
 
     companion object {
+        private const val ENTRY_DETAILS = "expenses-v2.json"
         private const val ENTRY_EXPENSES_CSV = "expenses.csv"
         private const val ENTRY_JOURNALS_JSON = "journals.json"
     }

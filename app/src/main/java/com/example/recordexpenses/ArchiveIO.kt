@@ -1,0 +1,74 @@
+package com.example.recordexpenses
+
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.io.OutputStream
+import java.util.zip.ZipInputStream
+
+internal object ArchiveIO {
+    const val MAX_ZIP = 32 * 1024 * 1024
+    const val MAX_TEXT = 8 * 1024 * 1024
+    const val MAX_TOTAL = 64 * 1024 * 1024
+    private const val MAX_ENTRIES = 4096
+
+    fun imageName(name: String): String {
+        require(name.isNotBlank() && name != "." && name != ".." &&
+            name.none { it == '/' || it == '\\' || it.isISOControl() }) { "图片文件名不合法" }
+        return name
+    }
+
+    fun copy(input: InputStream, output: OutputStream, limit: Int): Int {
+        val buffer = ByteArray(8192)
+        var size = 0
+        while (true) {
+            val n = input.read(buffer)
+            if (n == -1) break
+            size += n
+            require(size <= limit) { "文件超过大小限制，已停止处理" }
+            output.write(buffer, 0, n)
+        }
+        return size
+    }
+
+    fun read(input: InputStream, limit: Int = MAX_ZIP): ByteArray {
+        val output = ByteArrayOutputStream()
+        copy(input, output, limit)
+        return output.toByteArray()
+    }
+
+    fun unpack(bytes: ByteArray, image: (String) -> OutputStream): Map<String, String> {
+        require(bytes.size in 22..MAX_ZIP) { "备份为空或超过 32 MiB" }
+        // 本应用写出的普通 ZIP 无尾注；拒绝被截断的下载。
+        val tail = bytes.size - 22
+        require(bytes[tail] == 80.toByte() && bytes[tail+1] == 75.toByte() &&
+            bytes[tail+2] == 5.toByte() && bytes[tail+3] == 6.toByte()) { "备份文件不完整" }
+        val texts = mutableMapOf<String, String>()
+        val seen = HashSet<String>()
+        var remaining = MAX_TOTAL
+        ZipInputStream(bytes.inputStream()).use { zip ->
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                val name = entry.name
+                require(seen.add(name) && seen.size <= MAX_ENTRIES) { "备份条目重复或过多" }
+                when {
+                    name in setOf("expenses.csv", "journals.json", "expenses-v2.json") -> {
+                        val data = read(zip, minOf(MAX_TEXT, remaining))
+                        remaining -= data.size
+                        texts[name] = data.decodeToString(throwOnInvalidSequence = true)
+                    }
+                    name.startsWith("images/") && !entry.isDirectory -> {
+                        image(imageName(name.removePrefix("images/"))).use {
+                            remaining -= copy(zip, it, remaining)
+                        }
+                    }
+                    else -> error("无法识别备份条目")
+                }
+                zip.closeEntry()
+            }
+        }
+        require(!texts["expenses.csv"].isNullOrBlank() && !texts["journals.json"].isNullOrBlank()) {
+            "缺少账单或手帐，未执行恢复"
+        }
+        return texts
+    }
+}

@@ -201,16 +201,14 @@ public class ProfileStore {
     }
 
     public String getAiApiKey() {
-        return securePreferences.getString(KEY_AI_API_KEY, "");
+        return CredentialStore.read(securePreferences, KEY_AI_API_KEY, getAiEndpoint());
     }
 
     public void setAiConfig(String endpoint, String model, String apiKey) {
+        CredentialStore.save(securePreferences, KEY_AI_API_KEY, apiKey, endpoint == null ? "" : endpoint.trim());
         preferences.edit()
                 .putString(KEY_AI_ENDPOINT, endpoint == null ? "" : endpoint.trim())
                 .putString(KEY_AI_MODEL, model == null ? "" : model.trim())
-                .apply();
-        securePreferences.edit()
-                .putString(KEY_AI_API_KEY, apiKey == null ? "" : apiKey.trim())
                 .apply();
     }
 
@@ -224,11 +222,12 @@ public class ProfileStore {
         String defaultEndpoint = CLOUD_PROTOCOL_NUTSTORE.equals(protocol)
                 ? "https://dav.jianguoyun.com/dav/"
                 : "";
+        String endpoint = preferences.getString(KEY_CLOUD_ENDPOINT, defaultEndpoint);
         return new CloudSyncConfig(
                 protocol == null ? CLOUD_PROTOCOL_NUTSTORE : protocol,
-                preferences.getString(KEY_CLOUD_ENDPOINT, defaultEndpoint),
+                endpoint,
                 preferences.getString(KEY_CLOUD_USERNAME, ""),
-                securePreferences.getString(KEY_CLOUD_SECRET, ""),
+                CredentialStore.read(securePreferences, KEY_CLOUD_SECRET, endpoint),
                 preferences.getString(KEY_CLOUD_BUCKET, ""),
                 preferences.getString(KEY_CLOUD_REGION, "auto"),
                 preferences.getString(KEY_CLOUD_REMOTE_PATH, "RecordExpenses/record-expenses-sync.zip"),
@@ -258,6 +257,7 @@ public class ProfileStore {
         String cleanRemotePath = (remotePath == null || remotePath.trim().isEmpty())
                 ? "RecordExpenses/record-expenses-sync.zip"
                 : remotePath.trim();
+        CredentialStore.save(securePreferences, KEY_CLOUD_SECRET, secret, cleanEndpoint);
         preferences.edit()
                 .putString(KEY_CLOUD_PROTOCOL, cleanProtocol)
                 .putString(KEY_CLOUD_ENDPOINT, cleanEndpoint)
@@ -266,9 +266,6 @@ public class ProfileStore {
                 .putString(KEY_CLOUD_REGION, (region == null || region.trim().isEmpty()) ? "auto" : region.trim())
                 .putString(KEY_CLOUD_REMOTE_PATH, cleanRemotePath)
                 .putBoolean(KEY_CLOUD_AUTO_SYNC, autoSyncEnabled)
-                .apply();
-        securePreferences.edit()
-                .putString(KEY_CLOUD_SECRET, secret == null ? "" : secret.trim())
                 .apply();
     }
 

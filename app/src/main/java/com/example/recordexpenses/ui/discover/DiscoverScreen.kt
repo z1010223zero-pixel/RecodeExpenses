@@ -37,6 +37,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.outlined.CalendarMonth
@@ -58,7 +59,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -82,7 +85,6 @@ import com.example.recordexpenses.model.Journal
 import com.example.recordexpenses.model.JournalImage
 import com.example.recordexpenses.ui.DailySummary
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -1567,7 +1569,6 @@ private fun SearchResultsDialog(
     )
 }
 
-/** 内容 URI 图片（沿用原 bindImageUri 的 setImageURI 加载与占位回退逻辑）。 */
 @Composable
 internal fun UriImage(
         uri: String?,
@@ -1575,45 +1576,56 @@ internal fun UriImage(
         crop: Boolean = true,
         fallbackRes: Int = android.R.drawable.ic_menu_report_image
 ) {
-    val scope = rememberCoroutineScope()
-    AndroidView(
-            modifier = modifier.background(MaterialTheme.colorScheme.surfaceVariant),
-            factory = { context ->
-                ImageView(context).apply {
-                    scaleType = if (crop) {
-                        ImageView.ScaleType.CENTER_CROP
-                    } else {
-                        ImageView.ScaleType.CENTER_INSIDE
-                    }
+    val context = LocalContext.current
+    var size by remember { mutableStateOf(IntSize.Zero) }
+    var retryNonce by remember(uri) { mutableStateOf(0) }
+    var bitmap by remember(uri, retryNonce) { mutableStateOf<Bitmap?>(null) }
+    var loadFailed by remember(uri, retryNonce) { mutableStateOf(false) }
+    LaunchedEffect(uri, size, retryNonce) {
+        if (uri.isNullOrBlank() || size.width <= 0 || size.height <= 0) return@LaunchedEffect
+        bitmap = withContext(Dispatchers.IO) {
+            decodeDownsampledBitmap(context, Uri.parse(uri), size.width, size.height)
+        }
+        loadFailed = bitmap == null
+    }
+    Box(modifier = modifier.onSizeChanged { size = it }) {
+        AndroidView(
+                modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceVariant),
+                factory = { ImageView(it) },
+                update = { view ->
+                    view.scaleType = if (crop) ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.CENTER_INSIDE
+                    val current = bitmap
+                    if (current == null) view.setImageResource(fallbackRes) else view.setImageBitmap(current)
                 }
-            },
-            update = { imageView ->
-                val targetWidth = maxOf(imageView.width, 512)
-                val targetHeight = maxOf(imageView.height, 512)
-                val key = (uri ?: "") + "@" + targetWidth + "x" + targetHeight
-                if (imageView.tag == key) {
-                    return@AndroidView
-                }
-                imageView.tag = key
-                if (uri.isNullOrEmpty()) {
-                    imageView.setImageResource(fallbackRes)
-                    return@AndroidView
-                }
-                val context = imageView.context
-                scope.launch(Dispatchers.IO) {
-                    val bitmap = decodeDownsampledBitmap(context, Uri.parse(uri), targetWidth, targetHeight)
-                    withContext(Dispatchers.Main) {
-                        if (imageView.tag == key) {
-                            if (bitmap != null) {
-                                imageView.setImageBitmap(bitmap)
-                            } else {
-                                imageView.setImageResource(fallbackRes)
+        )
+        if (loadFailed) {
+            Box(
+                    modifier = Modifier.align(Alignment.Center)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color.Black.copy(alpha = 0.6f))
+                            .clickable {
+                                loadFailed = false
+                                retryNonce++
                             }
-                        }
-                    }
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                            Icons.Filled.Refresh,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                            stringResource(R.string.journal_image_load_failed),
+                            color = Color.White,
+                            fontSize = 12.sp
+                    )
                 }
             }
-    )
+        }
+    }
 }
 
 private fun decodeDownsampledBitmap(context: android.content.Context, uri: Uri,
@@ -1622,7 +1634,8 @@ private fun decodeDownsampledBitmap(context: android.content.Context, uri: Uri,
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         context.contentResolver.openInputStream(uri)?.use { stream ->
             BitmapFactory.decodeStream(stream, null, bounds)
-        } ?: return null
+        }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
         val options = BitmapFactory.Options().apply {
             inSampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, targetWidth, targetHeight)
         }
@@ -1645,6 +1658,10 @@ private fun calculateInSampleSize(width: Int, height: Int, reqWidth: Int, reqHei
         while (halfWidth / sampleSize >= reqWidth && halfHeight / sampleSize >= reqHeight) {
             sampleSize *= 2
         }
+    }
+    // 极长的票据照片也要限制解码像素，不能只按短边采样。
+    while ((width / sampleSize).toLong() * (height / sampleSize) > 4_000_000L) {
+        sampleSize *= 2
     }
     return sampleSize
 }

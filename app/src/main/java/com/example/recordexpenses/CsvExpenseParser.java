@@ -1,6 +1,6 @@
 package com.example.recordexpenses;
 
-import java.text.ParseException;
+import java.text.ParsePosition;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
@@ -127,6 +127,9 @@ public final class CsvExpenseParser {
     }
 
     public static ParseOutcome parse(String csvLine) {
+        if (csvLine == null || csvLine.chars().filter(c -> c == '"').count() % 2 != 0) {
+            return ParseOutcome.fail("引号未闭合");
+        }
         String[] values = splitCsv(csvLine);
         if (values.length < 5) {
             return ParseOutcome.fail("字段数量不足");
@@ -135,7 +138,7 @@ public final class CsvExpenseParser {
             CsvSchema schema = detectSchema(values);
             Date date = parseDate(values[schema.dateIndex]);
             if (date == null) {
-                return ParseOutcome.fail("日期解析失败");
+                return ParseOutcome.fail("字段格式不合法");
             }
             String category = cleanCell(values[schema.categoryIndex]);
             String typeText = normalizeTypeText(values[schema.typeIndex]);
@@ -149,7 +152,13 @@ public final class CsvExpenseParser {
             } else {
                 return ParseOutcome.fail("类型仅支持“收入/支出/转账”");
             }
-            double amount = Double.parseDouble(cleanCell(values[schema.amountIndex]));
+            java.math.BigDecimal decimal = new java.math.BigDecimal(cleanCell(values[schema.amountIndex]));
+            double amount = decimal.doubleValue();
+            if (!Double.isFinite(amount) || decimal.stripTrailingZeros().scale() > 2
+                    || decimal.compareTo(java.math.BigDecimal.valueOf(amount)) != 0
+                    || amount > 999999999999.99) {
+                return ParseOutcome.fail("金额超出范围或精度超过分");
+            }
             String note = schema.noteIndex >= 0 && schema.noteIndex < values.length
                     ? cleanCell(values[schema.noteIndex]) : "";
             String ledgerName = schema.ledgerIndex >= 0 && schema.ledgerIndex < values.length
@@ -222,23 +231,17 @@ public final class CsvExpenseParser {
         return records;
     }
 
-    private static Date parseDate(String raw) throws ParseException {
+    private static Date parseDate(String raw) {
         String value = cleanCell(raw);
         if (value.isEmpty()) {
             // 空日期沿用导入的历史行为：以导入时刻作为记账时间，避免整行失败。
             return new Date();
         }
-        ParseException lastException = null;
         for (SimpleDateFormat format : getSupportedDateFormats()) {
-            try {
-                format.setLenient(false);
-                return format.parse(value);
-            } catch (ParseException exception) {
-                lastException = exception;
-            }
-        }
-        if (lastException != null) {
-            throw lastException;
+            format.setLenient(false);
+            ParsePosition pos = new ParsePosition(0);
+            Date parsed = format.parse(value, pos);
+            if (parsed != null && pos.getIndex() == value.length()) return parsed;
         }
         return null;
     }
@@ -247,6 +250,7 @@ public final class CsvExpenseParser {
     private static List<SimpleDateFormat> getSupportedDateFormats() {
         List<SimpleDateFormat> formats = new ArrayList<>();
         formats.add(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US));
+        formats.add(new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US));
         formats.add(new SimpleDateFormat("yyyy-MM-dd", Locale.US));
         formats.add(new SimpleDateFormat("yyyy年M月d日 HH:mm:ss", Locale.US));
         formats.add(new SimpleDateFormat("yyyy年M月d日", Locale.US));

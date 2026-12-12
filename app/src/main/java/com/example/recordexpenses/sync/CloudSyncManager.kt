@@ -14,6 +14,10 @@ import java.util.Locale
  */
 class CloudSyncManager(context: Context) {
 
+    private companion object {
+        val syncLock = Any()
+    }
+
     data class SyncOutcome(
         val mergedExpenses: Int,
         val mergedJournals: Int,
@@ -32,7 +36,7 @@ class CloudSyncManager(context: Context) {
      * 1. 若云端已有归档，先拉取并按唯一指纹将其他设备新增的账单、手帐与图片合并到本地数据库；
      * 2. 重新打包本地合并后的最新完整归档并上传至坚果云 / WebDAV / S3。
      */
-    fun syncBidirectional(): SyncOutcome {
+    fun syncBidirectional(): SyncOutcome = synchronized(syncLock) {
         val config = profileStore.cloudSyncConfig
         if (!config.isConfigured) {
             throw IllegalStateException("请先配置坚果云 / WebDAV / S3 连接信息")
@@ -40,15 +44,15 @@ class CloudSyncManager(context: Context) {
 
         var mergedExp = 0
         var mergedJrn = 0
-        val remoteBytes = CloudStorageClient.downloadArchiveIfExists(config)
-        if (remoteBytes != null && remoteBytes.isNotEmpty()) {
-            val mergeSummary = archiveManager.mergeFromZipBytes(remoteBytes)
+        val remote = CloudStorageClient.downloadArchiveIfExists(config)
+        if (remote != null) {
+            val mergeSummary = archiveManager.mergeFromZipBytes(remote.bytes)
             mergedExp = mergeSummary.expenseCount
             mergedJrn = mergeSummary.journalCount
         }
 
         val (localZipBytes, exportSummary) = archiveManager.buildBackupZipBytes()
-        CloudStorageClient.uploadArchive(config, localZipBytes)
+        CloudStorageClient.uploadArchive(config, localZipBytes, remote)
 
         val nowText = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date())
         val statusMsg = if (mergedExp > 0 || mergedJrn > 0) {
@@ -59,7 +63,7 @@ class CloudSyncManager(context: Context) {
         profileStore.recordCloudSyncStatus(nowText, statusMsg)
         QuickRecordWidgetProvider.updateAllWidgets(appContext)
 
-        return SyncOutcome(
+        SyncOutcome(
             mergedExpenses = mergedExp,
             mergedJournals = mergedJrn,
             uploadedExpenses = exportSummary.expenseCount,
@@ -70,20 +74,20 @@ class CloudSyncManager(context: Context) {
     }
 
     /** 仅从云端拉取并合并到本地（不上传）。 */
-    fun pullAndMergeFromCloud(): SyncOutcome {
+    fun pullAndMergeFromCloud(): SyncOutcome = synchronized(syncLock) {
         val config = profileStore.cloudSyncConfig
         if (!config.isConfigured) {
             throw IllegalStateException("请先配置坚果云 / WebDAV / S3 连接信息")
         }
-        val remoteBytes = CloudStorageClient.downloadArchiveIfExists(config)
+        val remote = CloudStorageClient.downloadArchiveIfExists(config)
             ?: throw IllegalStateException("云端尚无备份文件，请先执行一次双向同步或上传")
-        val mergeSummary = archiveManager.mergeFromZipBytes(remoteBytes)
+        val mergeSummary = archiveManager.mergeFromZipBytes(remote.bytes)
         val nowText = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date())
         val statusMsg = "已从云端拉取合并：新增 ${mergeSummary.expenseCount} 笔账单、${mergeSummary.journalCount} 条手帐、${mergeSummary.imageCount} 张图片"
         profileStore.recordCloudSyncStatus(nowText, statusMsg)
         QuickRecordWidgetProvider.updateAllWidgets(appContext)
 
-        return SyncOutcome(
+        SyncOutcome(
             mergedExpenses = mergeSummary.expenseCount,
             mergedJournals = mergeSummary.journalCount,
             uploadedExpenses = 0,

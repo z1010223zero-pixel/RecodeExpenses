@@ -16,6 +16,9 @@ public interface ExpenseImageDao {
     @Query("SELECT * FROM expense_images WHERE expenseId = :expenseId ORDER BY sortOrder ASC, id ASC")
     List<ExpenseImage> getByExpenseId(long expenseId);
 
+    @Query("SELECT * FROM expense_images ORDER BY expenseId, sortOrder, id")
+    List<ExpenseImage> getAllImages();
+
     @Query("DELETE FROM expense_images WHERE expenseId = :expenseId")
     void deleteByExpenseId(long expenseId);
 }

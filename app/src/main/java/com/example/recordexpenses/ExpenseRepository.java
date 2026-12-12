@@ -1,7 +1,6 @@
 package com.example.recordexpenses;
 
 import android.content.Context;
-import android.util.Log;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -35,7 +34,6 @@ import java.util.TreeMap;
 
 public class ExpenseRepository {
 
-    private static final String TAG = "ExpenseRepository";
 
     public static final int TYPE_EXPENSE = 0;
     public static final int TYPE_INCOME = 1;
@@ -70,11 +68,6 @@ public class ExpenseRepository {
     }
 
     public void insertExpense(Expense expense) {
-        Log.d(TAG, "insertExpense: ledgerId=" + expense.getLedgerId()
-                + ", category=" + expense.getCategory()
-                + ", amount=" + expense.getAmount()
-                + ", type=" + expense.getType()
-                + ", date=" + (expense.getDate() == null ? "null" : expense.getDate().getTime()));
         long id = expenseDao.insertExpense(expense);
         if (expense.getId() == 0L && id > 0L) {
             expense.setId(id);
@@ -82,12 +75,6 @@ public class ExpenseRepository {
     }
 
     public void updateExpense(Expense expense) {
-        Log.d(TAG, "updateExpense: id=" + expense.getId()
-                + ", ledgerId=" + expense.getLedgerId()
-                + ", category=" + expense.getCategory()
-                + ", amount=" + expense.getAmount()
-                + ", type=" + expense.getType()
-                + ", date=" + (expense.getDate() == null ? "null" : expense.getDate().getTime()));
         expenseDao.updateExpense(expense);
     }
 

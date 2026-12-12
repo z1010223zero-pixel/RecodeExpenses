@@ -2,6 +2,8 @@ package com.example.recordexpenses.ui.common
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -309,7 +311,7 @@ fun PageHeader(
     }
 }
 
-/** 通用消息弹窗状态：标题/正文 + 最多三个按钮（正/负/中性），替代 AlertDialog.Builder。 */
+/** 通用消息弹窗状态：标题/正文 + 最多四个按钮（正/负/中性/附加），替代 AlertDialog.Builder。 */
 class MessageDialogState(
         val title: String,
         val message: String,
@@ -318,10 +320,12 @@ class MessageDialogState(
         val negative: String? = null,
         val onNegative: (() -> Unit)? = null,
         val neutral: String? = null,
-        val onNeutral: (() -> Unit)? = null
+        val onNeutral: (() -> Unit)? = null,
+        val extra: String? = null,
+        val onExtra: (() -> Unit)? = null
 )
 
-/** MessageDialogState 的 Compose 渲染（支持正/负/中性三按钮）。 */
+/** MessageDialogState 的 Compose 渲染（支持正/负/中性/附加四按钮）。 */
 @Composable
 fun MessageAlertDialog(state: MessageDialogState, onDismiss: () -> Unit) {
     AlertDialog(
@@ -336,21 +340,26 @@ fun MessageAlertDialog(state: MessageDialogState, onDismiss: () -> Unit) {
                 )
             },
             text = {
-                Column {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
                     Text(
                         state.message,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         lineHeight = 20.sp
                     )
                     Spacer(Modifier.height(16.dp))
-                    Row(modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
                         if (state.neutral != null) {
                             TextButton(onClick = {
                                 onDismiss()
                                 state.onNeutral?.invoke()
                             }) { Text(state.neutral) }
                         }
-                        Spacer(Modifier.weight(1f))
+                        if (state.extra != null) {
+                            TextButton(onClick = {
+                                onDismiss()
+                                state.onExtra?.invoke()
+                            }) { Text(state.extra) }
+                        }
                         if (state.negative != null) {
                             TextButton(onClick = {
                                 onDismiss()

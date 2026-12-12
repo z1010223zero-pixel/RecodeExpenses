@@ -25,6 +25,9 @@ public final class AiChatClient {
         HttpURLConnection connection = null;
         try {
             URL url = new URL(endpoint);
+            if (!"https".equalsIgnoreCase(url.getProtocol()) || url.getUserInfo() != null) {
+                throw new IllegalArgumentException("AI 服务地址必须使用 HTTPS");
+            }
             connection = (HttpURLConnection) url.openConnection();
             connection.setRequestMethod("POST");
             connection.setConnectTimeout(timeoutMillis);

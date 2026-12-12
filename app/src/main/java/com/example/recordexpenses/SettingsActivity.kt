@@ -11,10 +11,33 @@ import android.text.TextUtils
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
@@ -43,6 +66,7 @@ class SettingsActivity : ComponentActivity() {
     private val csvMimeTypes = arrayOf("text/csv", "text/comma-separated-values", "*/*")
     private val zipMimeTypes = arrayOf("application/zip", "application/octet-stream", "*/*")
     private var messageDialog by mutableStateOf<com.example.recordexpenses.ui.common.MessageDialogState?>(null)
+    private var singleRowRetryDialog by mutableStateOf<SingleRowRetryDialogState?>(null)
 
     private var reminderEnabled by mutableStateOf(false)
     private var reminderTime by mutableStateOf(ReminderTimePolicy.DEFAULT_TIME_OF_DAY)
@@ -133,13 +157,27 @@ class SettingsActivity : ComponentActivity() {
                         }
                     },
                     onSaveAiConfig = { endpoint, model, key ->
-                        profileStore.setAiConfig(endpoint, model, key)
-                        showMessage(getString(R.string.ai_config_saved))
+                        if (endpoint.isNotBlank() && !endpoint.trim().startsWith("https://", true)) {
+                            showMessage("AI 服务地址必须使用 HTTPS")
+                        } else {
+                            runCatching { profileStore.setAiConfig(endpoint, model, key) }
+                                .onSuccess { showMessage(getString(R.string.ai_config_saved)) }
+                                .onFailure { showMessage("密钥保存失败，请解锁设备并重试") }
+                        }
                     },
-                    onSaveCloudConfig = { protocol, endpoint, username, secret, bucket, region, remotePath, autoSync ->
-                        profileStore.saveCloudSyncConfig(
-                            protocol, endpoint, username, secret, bucket, region, remotePath, autoSync
-                        )
+                    onSaveCloudConfig = saveCloud@{ protocol, endpoint, username, secret, bucket, region, remotePath, autoSync ->
+                        if (endpoint.isNotBlank() && !endpoint.trim().startsWith("https://", true)) {
+                            showMessage("云同步地址必须使用 HTTPS")
+                            return@saveCloud
+                        }
+                        try {
+                            profileStore.saveCloudSyncConfig(
+                                protocol, endpoint, username, secret, bucket, region, remotePath, autoSync
+                            )
+                        } catch (_: Exception) {
+                            showMessage("密钥保存失败，请解锁设备并重试")
+                            return@saveCloud
+                        }
                         val refreshed = profileStore.cloudSyncConfig
                         cloudConfig = refreshed
                         if (refreshed.autoSyncEnabled && refreshed.isConfigured) {
@@ -203,6 +241,23 @@ class SettingsActivity : ComponentActivity() {
                     com.example.recordexpenses.ui.common.MessageAlertDialog(
                             state = state,
                             onDismiss = { messageDialog = null }
+                    )
+                }
+                singleRowRetryDialog?.let { dialogState ->
+                    SingleRowRetryDialog(
+                            state = dialogState,
+                            onSelect = { row ->
+                                singleRowRetryDialog = dialogState.copy(
+                                        selectedLineNo = row.lineNo,
+                                        editedLine = row.rawLine,
+                                        feedback = null
+                                )
+                            },
+                            onEdit = { text ->
+                                singleRowRetryDialog = dialogState.copy(editedLine = text)
+                            },
+                            onRetry = { submitSingleRowRetry() },
+                            onDismiss = { singleRowRetryDialog = null }
                     )
                 }
             }
@@ -307,6 +362,72 @@ class SettingsActivity : ComponentActivity() {
         }
     }
 
+    /** 单行修正重试弹窗：失败行列表 + 选中行原文编辑 + 单行重试。 */
+    @Composable
+    private fun SingleRowRetryDialog(
+            state: SingleRowRetryDialogState,
+            onSelect: (CsvRetryEngine.FailedRow) -> Unit,
+            onEdit: (String) -> Unit,
+            onRetry: () -> Unit,
+            onDismiss: () -> Unit
+    ) {
+        AlertDialog(
+                onDismissRequest = { if (!state.submitting) onDismiss() },
+                title = { Text(stringResource(R.string.retry_single_row_title)) },
+                text = {
+                    Column {
+                        Text(stringResource(R.string.retry_single_row_hint))
+                        Spacer(Modifier.height(8.dp))
+                        LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp)) {
+                            items(state.rows, key = { it.lineNo }) { row ->
+                                val selected = row.lineNo == state.selectedLineNo
+                                Row(
+                                        modifier = Modifier.fillMaxWidth()
+                                                .clickable(enabled = !state.submitting) { onSelect(row) }
+                                                .background(
+                                                        if (selected) MaterialTheme.colorScheme.primaryContainer
+                                                        else Color.Transparent
+                                                )
+                                                .padding(8.dp)
+                                ) {
+                                    Text(
+                                            stringResource(R.string.retry_single_row_item, row.lineNo, row.rawLine),
+                                            fontSize = 13.sp,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(
+                                value = state.editedLine,
+                                onValueChange = onEdit,
+                                label = { Text(stringResource(R.string.retry_single_row_edit_label)) },
+                                modifier = Modifier.fillMaxWidth(),
+                                enabled = !state.submitting,
+                                maxLines = 3
+                        )
+                        if (state.feedback != null) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(state.feedback, fontSize = 13.sp)
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                            onClick = onRetry,
+                            enabled = !state.submitting && state.editedLine.isNotBlank()
+                    ) { Text(stringResource(R.string.retry_single_row)) }
+                },
+                dismissButton = {
+                    TextButton(onClick = onDismiss, enabled = !state.submitting) { Text(stringResource(R.string.cancel)) }
+                }
+        )
+    }
+
+    // ---- CSV 导入导出链路（沿用 DataTransferManager 行级语义） ----
+
     private fun exportFilename(): String =
             "record-expenses-" + SimpleDateFormat("yyyyMMdd-HHmmss", Locale.getDefault())
                     .format(Date()) + ".csv"
@@ -408,10 +529,9 @@ class SettingsActivity : ComponentActivity() {
                     negative = getString(R.string.retry_failed_rows),
                     onNegative = { retryFailedRows() },
                     neutral = getString(R.string.import_export_error_report),
-                    onNeutral = {
-                        RecordExpensesApp.suppressNextForegroundLock(this)
-                        errorReportLauncher.launch(errorReportFilename("import-errors"))
-                    }
+                    onNeutral = { RecordExpensesApp.suppressNextForegroundLock(this); errorReportLauncher.launch(errorReportFilename("import-errors")) },
+                    extra = getString(R.string.retry_single_row),
+                    onExtra = { openSingleRowRetry() }
             )
         }, { error ->
             showMessage(getString(R.string.import_failed) + ": " + error.message)
@@ -440,13 +560,61 @@ class SettingsActivity : ComponentActivity() {
                         retryFileLauncher.launch(csvMimeTypes)
                     },
                     neutral = getString(R.string.import_export_error_report),
-                    onNeutral = {
-                        RecordExpensesApp.suppressNextForegroundLock(this)
-                        errorReportLauncher.launch(errorReportFilename("import-errors-retry"))
-                    }
+                    onNeutral = { RecordExpensesApp.suppressNextForegroundLock(this); errorReportLauncher.launch(errorReportFilename("import-errors-retry")) },
+                    extra = getString(R.string.retry_single_row),
+                    onExtra = { openSingleRowRetry() }
             )
         }, { error ->
             showMessage(getString(R.string.import_failed) + ": " + error.message)
+        })
+    }
+
+    /** 打开单行修正重试弹窗：默认选中第一行失败行，编辑框预填该行原文。 */
+    private fun openSingleRowRetry() {
+        val rows = viewModel.getFailedRows()
+        if (rows.isEmpty()) {
+            showMessage(getString(R.string.retry_single_row_empty))
+            return
+        }
+        val first = rows.first()
+        singleRowRetryDialog = SingleRowRetryDialogState(rows, first.lineNo, first.rawLine)
+    }
+
+    /** 提交单行修正重试：成功后该行从失败列表移除，弹窗刷新后可继续改下一行，全部改完自动关闭。 */
+    private fun submitSingleRowRetry() {
+        val state = singleRowRetryDialog ?: return
+        if (state.submitting) return
+        singleRowRetryDialog = state.copy(submitting = true)
+        val lineNo = state.selectedLineNo
+        val corrected = state.editedLine
+        viewModel.retryCorrectedRow(lineNo, corrected, { result ->
+            // 失败行错误文案只保留仍失败的行：先按行号清掉本行的旧错误，再补本次的新错误。
+            // 引擎的重试错误以“原第 N 行”开头，首次导入的错误以“第 N 行”开头，两者都要清。
+            pendingImportErrors.removeAll {
+                it.startsWith("第${lineNo}行") || it.startsWith("原第${lineNo}行")
+            }
+            pendingImportErrors.addAll(result.failedErrors)
+            val remaining = viewModel.getFailedRows()
+            if (remaining.isEmpty()) {
+                singleRowRetryDialog = null
+                showMessage(getString(R.string.retry_failed_result, result.successCount))
+                return@retryCorrectedRow
+            }
+            // 修正后仍失败时引擎会把修正后的内容留在失败列表里，这里直接用刷新后的
+            // 原文回填编辑框，修正内容不会丢；成功时该行已移除，默认选中下一行。
+            val next = remaining.firstOrNull { it.lineNo == lineNo } ?: remaining.first()
+            singleRowRetryDialog = SingleRowRetryDialogState(
+                    rows = remaining,
+                    selectedLineNo = next.lineNo,
+                    editedLine = next.rawLine,
+                    feedback = if (result.failedErrors.isEmpty()) {
+                        getString(R.string.retry_single_row_done)
+                    } else {
+                        result.failedErrors.first() + "\n" + getString(R.string.retry_single_row_still_failed)
+                    }
+            )
+        }, { error ->
+            singleRowRetryDialog = state.copy(feedback = getString(R.string.import_failed))
         })
     }
 
@@ -468,10 +636,9 @@ class SettingsActivity : ComponentActivity() {
                             + getString(R.string.import_partial_error, result.failedErrors.size, preview),
                     positive = getString(R.string.confirm),
                     neutral = getString(R.string.import_export_error_report),
-                    onNeutral = {
-                        RecordExpensesApp.suppressNextForegroundLock(this)
-                        errorReportLauncher.launch(errorReportFilename("import-errors-fixed-file"))
-                    }
+                    onNeutral = { RecordExpensesApp.suppressNextForegroundLock(this); errorReportLauncher.launch(errorReportFilename("import-errors-fixed-file")) },
+                    extra = getString(R.string.retry_single_row),
+                    onExtra = { openSingleRowRetry() }
             )
         }, { error ->
             showMessage(getString(R.string.import_failed) + ": " + error.message)
@@ -487,3 +654,12 @@ class SettingsActivity : ComponentActivity() {
         })
     }
 }
+
+/** 单行修正重试弹窗的状态：失败行列表 + 选中行号 + 编辑框内容 + 操作反馈。 */
+private data class SingleRowRetryDialogState(
+        val rows: List<CsvRetryEngine.FailedRow>,
+        val selectedLineNo: Int,
+        val editedLine: String,
+        val submitting: Boolean = false,
+        val feedback: String? = null
+)

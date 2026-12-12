@@ -1,10 +1,10 @@
 # RecordExpenses
 
-`RecordExpenses` 是一个基于原生 Android（Java 17 + Kotlin + Jetpack Compose）的个人记账与轻手帐应用。当前项目按照 [doc/prd.md](doc/prd.md) 推进，已完成 V1 核心功能、V1.5 增强能力、V2 智能记账能力、桌面微件以及**多设备自带云（坚果云 / 自定义 WebDAV / S3 兼容协议）自动双向同步**，界面已全面迁移至 Material 3 Compose。
+`RecordExpenses` 是基于 Java 17、Kotlin 和 Jetpack Compose 的 Android 个人记账与手帐应用。产品需求见 [doc/prd.md](doc/prd.md)。
 
 ## 当前状态
 
-- **产品阶段**：V1 / V1.5 / V2 全量功能与多端云同步闭环（含阶段一至阶段九共 **81 项**代码修复、UI 焕新与功能升级）
+- **当前版本**：1.3.0-rc1（versionCode 3），仅供候选版本测试，详见[商用验收记录](doc/release-readiness.md)。
 - **数据库版本**：Room Schema **v8**（支持多账本、手帐与灵感、周期提醒、回收站、转账、标签、支付账户、账单票据图片，并建有复合索引）
 - **UI 架构**：`Activity/Fragment 宿主 + Jetpack Compose (Material 3) + ViewModel (Coroutines) + UseCase + Repository + Room`
 - **进度与审查记录**：详见 [doc/progress.md](doc/progress.md) 与 [REVIEW_FIXES.md](REVIEW_FIXES.md)
@@ -12,15 +12,15 @@
 ## 已落地功能范围
 
 - **多设备云端自动同步（BYOC：坚果云 / 自定义 WebDAV / S3 兼容对象存储）**：
-  - ☁️ **三合一协议支持（`CloudStorageClient` + `CloudSyncPolicy`）**：零重型 SDK 依赖，原生支持**坚果云 WebDAV**（内置默认服务器地址 `https://dav.jianguoyun.com/dav/`，`MKCOL` 自动建目录）、**自定义 WebDAV**（Nextcloud / 群晖 NAS / Alist）以及 **S3 兼容对象存储**（AWS S3 / Cloudflare R2 / 阿里云 OSS / 腾讯云 COS / MinIO，基于标准 AWS Signature V4 `HMAC-SHA256` 签名）
-  - 🔄 **多端双向去重合并（`CloudSyncManager`）**：基于账单与手帐唯一业务指纹（日期 + 类型 + 分类 + 分值金额 + 备注 + 账本名），先从云端拉取并增量合并其他设备新增的账单、手帐与图片，再将合并后的全量包上传回云端，多台设备登录同一云账号不会产生重复账单或互相覆盖丢数据
-  - ⚡ **自动后台同步（`CloudSyncWorker`）**：支持记账保存后静默后台同步与 `WorkManager` 周期联网同步；云端应用密码与 S3 SecretKey 独立存储于加密排除备份的 `secure_prefs`
+  - 支持配置 HTTPS WebDAV 或 S3 兼容接口。跨设备使用前，请先验证服务器支持强 ETag 和条件写入；仅拉取无需 ETag。
+  - **只合并新增记录**：按账单字段和出现次数匹配，再条件上传合并包。没有跨设备记录 ID 和删除标记，删除的旧记录可能重新出现，编辑可能产生新旧两条。不要把此功能当成实时镜像或唯一备份。
+  - 自动同步可选。AI 密钥和云密码通过 Android Keystore 的 AES-GCM 密钥加密后存入排除系统备份的偏好文件；上传和导出的 ZIP 自身没有加密。
 - **快速记账与定点数精度**：
   - 支持支出、收入、账本间转账；内置自定义圆角金额键盘、历史日期与时间自由补录、`＋ 再记一笔` 连续录入、保存后顶部 `撤销` Snackbar
   - 支持**支付账户维度（`💳 微信 / 支付宝 / 银行卡 / 现金`）**、最近使用分类前置、基于历史备注的分类自动推荐、标签（逗号分隔）、票据图片附件（最多 9 张，持久化至应用私有目录）
   - **分（Cents）级定点化运算（`MoneyMath`）**：全链路金额支持按「分（`Long`）」精确换算与累加，彻底消除 IEEE 754 浮点数二进制尾数漂移
 - **智能记账（V1.5 / V2 能力）**：
-  - 🧾 **票据小票 OCR 智能识别（`ReceiptOcrPolicy`）**：从票据/小票文本自动提取实付金额、商户名称、支付方式与推荐分类并一键预填草稿
+  - 🧾 **票据 OCR 文本解析（`ReceiptOcrPolicy`）**：从票据/小票文本自动提取实付金额、商户名称、支付方式与推荐分类并一键预填草稿
   - 🎤 **语音记账（`VoiceEntryPolicy`）**：中文口语数字（含十/百/千/万/亿）与分类自动提取
   - 🤖 **AI 解析记账（`AiEntryPolicy`）**：接入 OpenAI 兼容 `chat/completions` 接口，粘贴文本自动解析收支方向、金额、分类与备注草稿
   - 🔔 **支付通知监听（`PaymentNotificationPolicy`）**：监听微信/支付宝/云闪付支付通知，60 秒去重后推送本地提醒，点击一键带入记账页预填（自动识别对应支付账户）
@@ -40,10 +40,10 @@
   - 全部 / 灵感（聊天流 + 日期分隔） / 日记（按日聚合）三视图，支持 5 种心情标签选择（`😊 开心` / `😌 平静` / `🤩 兴奋` / `😴 疲惫` / `😟 焦虑`）、图文混排内联发送
   - **可展开 7 列月历/周历网格视图（含每日心情 Emoji 与 `📷` 图标标记）**
   - 支持点击任意日记卡片或灵感气泡**查看当日收支摘要、编辑内容/心情或删除记录**，支持全屏图片预览与关键字转义搜索
-- **CSV 筛选导出与全量 ZIP 备份恢复**：
-  - **按范围筛选导出 CSV（`ExportCsvScopeDialog`）**：支持按时间范围（本月 / 本年 / 全部时间）与账本范围（仅当前账本 / 全部账本）导出 7 列无损 CSV（`日期,分类,类型,金额,备注,账本,标签`）
-  - **全量带图 ZIP 备份与恢复（`BackupArchiveManager`）**：一键打包全量账单 CSV、手帐与灵感 JSON 及 `filesDir/images` 下的全部原图至单个 `.zip` 文件，并支持跨设备完整恢复
-  - **智能 CSV 导入**：兼容 5 列、7 列本机格式与 6 列第三方账单（UTF-8 / GBK 编码与多行引号字段）、SHA-256 文件指纹防重复导入警告、导入前预览、单事务批量入库、失败行重试与错误报告导出
+- **CSV 筛选导出与 ZIP 合并恢复**：
+  - **按范围筛选导出 CSV（`ExportCsvScopeDialog`）**：支持按时间范围（本月 / 本年 / 全部时间）与账本范围（仅当前账本 / 全部账本）导出 7 列 CSV（`日期,分类,类型,金额,备注,账本,标签`）
+  - **ZIP 备份**：账单 CSV、扩展字段、手帐和关联图片。压缩包最多 32 MiB，解包最多 64 MiB，每个文本文件最多 8 MiB。不包含预算、提醒、回收站、未使用的账本或设置。旧包没有票据关联，无法从文件名推断归属。
+  - **智能 CSV 导入**：兼容 5 列、7 列本机格式与 6 列第三方账单（UTF-8 / GBK 编码与多行引号字段）、SHA-256 文件指纹防重复导入警告、导入前预览、单事务批量入库、失败行批量重试、单行编辑重试与错误报告导出
 - **安全与提醒**：
   - PBKDF2-HMAC-SHA256 加盐 PIN 启动锁（兼容旧无盐哈希自动升级、错误次数指数退避锁定、后台/息屏亮屏闸门、外部选择器免锁、`FLAG_SECURE` 防截屏泄露）
   - 每日定时记账提醒 + 周期提醒（按月几号 / 每 N 天，支持错期补发）
@@ -56,7 +56,7 @@
 - **数据库**：Room 2.6.1（当前 `version = 8`，导出 Schema 位于 `app/schemas/`）
 - **后台任务**：WorkManager 2.9.0 + Coroutines 1.7.3 + ProcessLifecycleOwner
 - **构建**：Gradle 8.13 + Android Gradle Plugin 8.13.2（启用 Release R8 `minifyEnabled` + `shrinkResources` 与 `proguard-rules.pro`）
-- **SDK 版本**：`minSdk 24`（Android 7.0）/ `compileSdk 35` / `targetSdk 35`（Android 15）
+- **SDK 版本**：`minSdk 24`（Android 7.0）/ `compileSdk 36.1` / `targetSdk 36`（Android 16）
 
 ## 关键目录与入口
 
@@ -80,8 +80,10 @@
 
 环境要求：JDK 17+、Android SDK（配置 `ANDROID_HOME` 或 `local.properties`）。
 
+调试包使用 `.debug` 后缀，数据与正式包隔离。
+
 ```bash
-./gradlew :app:testDebugUnitTest
+./gradlew :app:lintDebug :app:testDebugUnitTest
 ./gradlew :app:assembleDebug
 ./gradlew :app:connectedDebugAndroidTest
 ```

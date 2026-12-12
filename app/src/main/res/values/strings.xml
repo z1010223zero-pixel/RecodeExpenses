@@ -254,6 +254,14 @@
     <string name="retry_with_fixed_file">导入修复文件</string>
     <string name="retry_fixed_file_success">修复文件导入完成，成功导入 %1$d 行</string>
     <string name="retry_fixed_file_partial">修复文件导入完成，成功导入 %1$d 行，仍有失败行</string>
+    <string name="retry_single_row">修正单行并重试</string>
+    <string name="retry_single_row_title">修正失败行并重试</string>
+    <string name="retry_single_row_hint">点一行查看原文，改好内容后单行重试</string>
+    <string name="retry_single_row_item">第 %1$d 行：%2$s</string>
+    <string name="retry_single_row_edit_label">修正后的行内容</string>
+    <string name="retry_single_row_empty">没有可修正的失败行</string>
+    <string name="retry_single_row_done">单行重试成功</string>
+    <string name="retry_single_row_still_failed">仍未成功，已保留修正内容，可继续修改重试</string>
     <string name="week_start_sun">周起始: 日</string>
     <string name="week_start_mon">周起始: 一</string>
     <string name="calendar_expand">展开日历</string>

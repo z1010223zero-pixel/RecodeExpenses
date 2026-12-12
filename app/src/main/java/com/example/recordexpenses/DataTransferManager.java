@@ -7,7 +7,8 @@ import com.example.recordexpenses.database.DatabaseProvider;
 import com.example.recordexpenses.model.Expense;
 import com.example.recordexpenses.model.Ledger;
 
-import java.io.ByteArrayOutputStream;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
 import java.io.BufferedWriter;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -20,6 +21,8 @@ import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Date;
 import java.util.List;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Locale;
 
 public class DataTransferManager {
@@ -75,6 +78,7 @@ public class DataTransferManager {
         }
         SimpleDateFormat dateFormat = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US);
 
+        Map<Long, String> ledgers = ledgerNames();
         int count = 0;
         try (BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(outputStream, StandardCharsets.UTF_8))) {
             writer.write(String.join(",", HEADERS));
@@ -83,7 +87,7 @@ public class DataTransferManager {
                 if (expense.getDate() == null) {
                     continue;
                 }
-                writer.write(exportLine(expense, dateFormat));
+                writer.write(exportLine(expense, dateFormat, ledgers));
                 writer.newLine();
                 count++;
             }
@@ -94,7 +98,11 @@ public class DataTransferManager {
 
     /** 生成全量 CSV 文本（供整包 ZIP 备份复用）。 */
     public String buildFullCsvString() {
-        List<Expense> expenses = DatabaseProvider.getDatabase(context).expenseDao().getAllExpenses();
+        return buildFullCsvString(DatabaseProvider.getDatabase(context).expenseDao().getAllExpenses());
+    }
+
+    String buildFullCsvString(List<Expense> expenses) {
+        Map<Long, String> ledgers = ledgerNames();
         SimpleDateFormat dateFormat = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US);
         StringBuilder sb = new StringBuilder();
         sb.append(String.join(",", HEADERS)).append("\n");
@@ -102,7 +110,7 @@ public class DataTransferManager {
             if (expense.getDate() == null) {
                 continue;
             }
-            sb.append(exportLine(expense, dateFormat)).append("\n");
+            sb.append(exportLine(expense, dateFormat, ledgers)).append("\n");
         }
         return sb.toString();
     }
@@ -157,7 +165,7 @@ public class DataTransferManager {
     }
 
     /** 单行序列化：输出 7 列（日期,分类,类型,金额,备注,账本,标签）。 */
-    private String exportLine(Expense expense, SimpleDateFormat dateFormat) {
+    private String exportLine(Expense expense, SimpleDateFormat dateFormat, Map<Long, String> ledgers) {
         String category = escapeCsv(expense.getCategory());
         String type;
         String note = expense.getNote() == null ? "" : expense.getNote().trim();
@@ -166,7 +174,7 @@ public class DataTransferManager {
             note = escapeCsv(note);
         } else if (expense.getType() == CsvExpenseParser.TYPE_TRANSFER) {
             type = CsvExpenseParser.TYPE_TRANSFER_TEXT;
-            String targetName = ledgerNameById(expense.getToLedgerId());
+            String targetName = ledgers.get(expense.getToLedgerId());
             String transferNote = targetName == null
                     ? note
                     : (CsvExpenseParser.TRANSFER_NOTE_PREFIX + targetName
@@ -176,23 +184,19 @@ public class DataTransferManager {
             type = TYPE_EXPENSE;
             note = escapeCsv(note);
         }
-        String ledgerName = ledgerNameById(expense.getLedgerId());
+        String ledgerName = ledgers.get(expense.getLedgerId());
         String escapedLedger = escapeCsv(ledgerName == null ? "" : ledgerName);
         String escapedTags = escapeCsv(expense.getTags() == null ? "" : expense.getTags());
         return dateFormat.format(expense.getDate()) + "," + category + "," + type + ","
                 + expense.getAmount() + "," + note + "," + escapedLedger + "," + escapedTags;
     }
 
-    private String ledgerNameById(Long ledgerId) {
-        if (ledgerId == null) {
-            return null;
-        }
+    private Map<Long, String> ledgerNames() {
+        Map<Long, String> names = new HashMap<>();
         for (Ledger ledger : expenseRepository.getAllLedgers()) {
-            if (ledger.getId() == ledgerId) {
-                return ledger.getName();
-            }
+            names.put(ledger.getId(), ledger.getName());
         }
-        return null;
+        return names;
     }
 
     private Long findLedgerIdByName(String name) {
@@ -215,11 +219,7 @@ public class DataTransferManager {
         if (existing != null) {
             return existing;
         }
-        try {
-            return expenseRepository.createLedger(name.trim());
-        } catch (Exception ignored) {
-            return fallbackLedgerId;
-        }
+        return expenseRepository.createLedger(name.trim());
     }
 
     public List<String> getLastImportErrors() {
@@ -330,9 +330,7 @@ public class DataTransferManager {
                 remainNote = rest.substring(spaceIndex + 1).trim();
             }
         }
-        if (toLedgerId == null) {
-            return null;
-        }
+        if (toLedgerId == null || toLedgerId == activeLedgerId) return null;
         Expense expense = new Expense("转账", row.amount, CsvExpenseParser.TYPE_TRANSFER,
                 row.date, remainNote);
         expense.setLedgerId(activeLedgerId);
@@ -407,27 +405,22 @@ public class DataTransferManager {
     }
 
     private byte[] readAllBytes(Uri uri) throws Exception {
-        InputStream inputStream = context.getContentResolver().openInputStream(uri);
-        if (inputStream == null) {
-            throw new IllegalStateException("Input stream unavailable");
-        }
-        try (InputStream stream = inputStream) {
-            ByteArrayOutputStream output = new ByteArrayOutputStream();
-            byte[] buffer = new byte[4096];
-            int read;
-            while ((read = stream.read(buffer)) != -1) {
-                output.write(buffer, 0, read);
-            }
-            return output.toByteArray();
+        try (InputStream stream = context.getContentResolver().openInputStream(uri)) {
+            if (stream == null) throw new IllegalStateException("无法读取 CSV 文件");
+            return ArchiveIO.INSTANCE.read(stream, ArchiveIO.MAX_TEXT);
         }
     }
 
-    private String decodeCsvBytes(byte[] bytes) {
-        String utf8 = new String(bytes, StandardCharsets.UTF_8);
-        if (looksReadableCsv(utf8)) {
-            return stripBom(utf8);
+    static String decodeCsvBytes(byte[] bytes) {
+        try {
+            return stripBom(StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString());
+        } catch (CharacterCodingException invalidUtf8) {
+            try {
+                return stripBom(CHARSET_GBK.newDecoder().decode(ByteBuffer.wrap(bytes)).toString());
+            } catch (CharacterCodingException invalidGbk) {
+                throw new IllegalArgumentException("CSV 编码无效，请使用 UTF-8 或 GBK");
+            }
         }
-        return stripBom(new String(bytes, CHARSET_GBK));
     }
 
     private String sha256Hex(byte[] bytes) {
@@ -444,15 +437,7 @@ public class DataTransferManager {
         }
     }
 
-    private boolean looksReadableCsv(String text) {
-        String normalized = stripBom(text);
-        if (normalized.contains("")) {
-            return false;
-        }
-        return normalized.contains("日期") || normalized.contains("收支") || normalized.contains("分类");
-    }
-
-    private String stripBom(String text) {
+    private static String stripBom(String text) {
         if (text != null && !text.isEmpty() && text.charAt(0) == '\uFEFF') {
             return text.substring(1);
         }

@@ -126,6 +126,11 @@ fun SettingsScreen(
         ) {
             // 多设备云端同步卡片（坚果云 / 自定义 WebDAV / S3）
             SectionCard(title = "多设备云端同步（坚果云 / WebDAV / S3）") {
+                Text(
+                    "同步会将账单、手帐和图片以未加密 ZIP 发送到你配置的服务器。仅合并新增记录，已删除或修改前的记录可能重新出现。请仅使用可信的私有空间。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 val configured = cloudConfig?.isConfigured == true
                 val protocolLabel = when (cloudConfig?.protocol) {
                     ProfileStore.CLOUD_PROTOCOL_S3 -> "S3 对象存储"
@@ -135,7 +140,7 @@ fun SettingsScreen(
                 val configSubtitle = if (configured) {
                     "$protocolLabel · ${cloudConfig?.username ?: ""}"
                 } else {
-                    "配置坚果云、Nextcloud/群晖 WebDAV 或 S3 存储桶实现多设备同步"
+                    "使用 HTTPS 连接坚果云、WebDAV 或 S3；覆盖已有文件需要服务器支持强 ETag"
                 }
                 SettingsRow(
                     title = "云端同步连接配置",
@@ -169,7 +174,7 @@ fun SettingsScreen(
                     cloudSyncing -> "正在与云端传输并合并数据…"
                     !cloudConfig?.lastSyncTime.isNullOrEmpty() ->
                         "${cloudConfig?.lastSyncTime} · ${cloudConfig?.lastSyncStatus}"
-                    else -> "先拉取云端其他设备新增记录合并入库，再上传最新全量归档"
+                    else -> "先合并新增记录，再上传账单、手帐及图片。编辑和删除不会跨设备同步"
                 }
                 SettingsRow(
                     title = if (cloudSyncing) "正在同步…" else "立即双向合并同步",
@@ -198,14 +203,14 @@ fun SettingsScreen(
                 )
                 RowDivider()
                 SettingsRow(
-                    title = "导出全量备份包（ZIP）",
-                    subtitle = "打包全部账单、手帐记录及票据/手帐图片，适合跨机完整迁移",
+                    title = "导出账单与手帐备份（ZIP）",
+                    subtitle = "含账单、手帐及关联图片，ZIP 未加密，上限 32 MiB，请妥善保管",
                     onClick = onExportBackupZipClick
                 )
                 RowDivider()
                 SettingsRow(
-                    title = "从全量备份包恢复（ZIP）",
-                    subtitle = "一键导入备份包中的账单、手帐与本地图片附件",
+                    title = "从 ZIP 合并恢复",
+                    subtitle = "合并账单、手帐及图片，不恢复设置或预算。旧包无法恢复票据与账单关联",
                     onClick = onRestoreBackupZipClick
                 )
                 RowDivider()

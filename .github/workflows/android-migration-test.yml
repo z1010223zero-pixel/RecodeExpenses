@@ -1,4 +1,4 @@
-name: Android Migration Test
+name: Android Checks
 
 on:
   pull_request:
@@ -21,10 +21,19 @@ jobs:
       - name: Grant gradlew execute permission
         run: chmod +x gradlew
 
-      - name: Run migration androidTest on emulator
+      - name: Install Android SDK platform
+        run: sdkmanager "platforms;android-36.1"
+
+      - name: Run unit tests, lint and release build
+        run: ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleRelease
+
+      - name: Enable emulator acceleration
+        run: sudo setfacl -m "u:$(whoami):rw" /dev/kvm
+
+      - name: Run instrumentation tests on emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
           target: google_apis
           arch: x86_64
-          script: ./gradlew connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.example.recordexpenses.database.DatabaseMigrationTest
+          script: ./gradlew :app:connectedDebugAndroidTest

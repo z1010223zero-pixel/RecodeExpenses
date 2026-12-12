@@ -33,9 +33,12 @@ class CloudSyncWorker(
         return try {
             CloudSyncManager(applicationContext).syncBidirectional()
             Result.success()
-        } catch (error: Throwable) {
-            Log.w(TAG, "Background cloud sync failed", error)
-            Result.retry()
+        } catch (error: Exception) {
+            Log.w(TAG, "Background cloud sync failed: " + error.javaClass.simpleName)
+            val now = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US)
+                .format(java.util.Date())
+            store.recordCloudSyncStatus(now, "后台同步未完成，请检查连接或手动同步查看原因")
+            if (error is java.io.IOException && runAttemptCount < 3) Result.retry() else Result.failure()
         }
     }
 
@@ -62,8 +65,9 @@ class CloudSyncWorker(
 
         @JvmStatic
         fun cancelPeriodic(context: Context) {
-            WorkManager.getInstance(context.applicationContext)
-                .cancelUniqueWork(PERIODIC_WORK_NAME)
+            val manager = WorkManager.getInstance(context.applicationContext)
+            manager.cancelUniqueWork(PERIODIC_WORK_NAME)
+            manager.cancelUniqueWork(IMMEDIATE_WORK_NAME)
         }
 
         /** 当用户开启了「自动云同步」时，在记账保存/更新后触发一次后台静默双向同步。 */

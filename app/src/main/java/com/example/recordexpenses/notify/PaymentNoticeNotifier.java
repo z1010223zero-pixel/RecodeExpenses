@@ -75,7 +75,7 @@ public final class PaymentNoticeNotifier {
                 .setAutoCancel(true)
                 .setContentIntent(pendingIntent)
                 .build();
-        NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, notification);
+        ReminderNotifier.post(context, NOTIFICATION_ID, notification);
     }
 
     private static boolean canNotify(Context context) {

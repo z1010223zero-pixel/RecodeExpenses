@@ -53,7 +53,15 @@ public final class ReminderNotifier {
                 .setContentTitle(context.getString(R.string.reminder_daily_title))
                 .setContentText(context.getString(R.string.reminder_daily_text))
                 .build();
-        NotificationManagerCompat.from(context).notify(NOTIFICATION_ID_DAILY, notification);
+        post(context, NOTIFICATION_ID_DAILY, notification);
+    }
+
+    static void post(Context context, int id, android.app.Notification notification) {
+        try {
+            NotificationManagerCompat.from(context).notify(id, notification);
+        } catch (SecurityException revoked) {
+            // 权限可能在 canNotify 检查后、系统实际发送前被撤销。
+        }
     }
 
     public static void showCycleReminder(Context context, long reminderId, String name, String note) {
@@ -66,7 +74,7 @@ public final class ReminderNotifier {
                 .setContentTitle(context.getString(R.string.reminder_cycle_title))
                 .setContentText(text)
                 .build();
-        NotificationManagerCompat.from(context).notify(cycleNotificationId(reminderId), notification);
+        post(context, cycleNotificationId(reminderId), notification);
     }
 
     public static void showAnomalyReminder(Context context, String category,
@@ -83,7 +91,7 @@ public final class ReminderNotifier {
                 .setContentText(text)
                 .setStyle(new NotificationCompat.BigTextStyle().bigText(text))
                 .build();
-        NotificationManagerCompat.from(context).notify(NOTIFICATION_ID_ANOMALY, notification);
+        post(context, NOTIFICATION_ID_ANOMALY, notification);
     }
 
     /** 周期提醒按提醒 id 分配通知 id，避免同批多条互相覆盖。 */
