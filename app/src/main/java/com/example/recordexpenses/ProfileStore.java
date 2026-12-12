@@ -43,7 +43,7 @@ public class ProfileStore {
     private static final String KEY_CLOUD_BUCKET = "cloud_bucket";
     private static final String KEY_CLOUD_REGION = "cloud_region";
     private static final String KEY_CLOUD_REMOTE_PATH = "cloud_remote_path";
-    private static final String KEY_CLOUD_AUTO_SYNC = "cloud_auto_sync";
+    private static final String KEY_CLOUD_AUTO_SYNC = "cloud_auto_sync_encrypted_v1";
     private static final String KEY_CLOUD_LAST_SYNC_TIME = "cloud_last_sync_time";
     private static final String KEY_CLOUD_LAST_SYNC_STATUS = "cloud_last_sync_status";
 
@@ -202,6 +202,15 @@ public class ProfileStore {
 
     public String getAiApiKey() {
         return CredentialStore.read(securePreferences, KEY_AI_API_KEY, getAiEndpoint());
+    }
+
+    public String getBackupPassword() {
+        return CredentialStore.read(securePreferences, "backup_password", "backup-v1");
+    }
+
+    public void setBackupPassword(String password) {
+        if (password.trim().length() < 12) throw new IllegalArgumentException("备份口令至少 12 位");
+        CredentialStore.save(securePreferences, "backup_password", password.trim(), "backup-v1");
     }
 
     public void setAiConfig(String endpoint, String model, String apiKey) {

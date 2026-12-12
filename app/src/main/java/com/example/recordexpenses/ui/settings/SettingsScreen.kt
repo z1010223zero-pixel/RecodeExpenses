@@ -68,6 +68,8 @@ fun SettingsScreen(
     aiEndpoint: String,
     aiModel: String,
     aiApiKey: String,
+    hasPassword: Boolean,
+    onSavePassword: (String) -> Boolean,
     cloudConfig: ProfileStore.CloudSyncConfig? = null,
     cloudSyncing: Boolean = false,
     aboutMessage: String,
@@ -101,6 +103,36 @@ fun SettingsScreen(
     var showDisablePinDialog by remember { mutableStateOf(false) }
     var showAiDialog by remember { mutableStateOf(false) }
     var showCloudDialog by remember { mutableStateOf(false) }
+    var showPassword by remember { mutableStateOf(false) }
+    var configuredPassword by remember(hasPassword) { mutableStateOf(hasPassword) }
+    if (showPassword) {
+        var first by remember { mutableStateOf("") }
+        var repeat by remember { mutableStateOf("") }
+        val mask = PasswordVisualTransformation()
+        AlertDialog(
+            onDismissRequest = { showPassword = false },
+            title = { Text("备份与同步口令") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("至少 12 位，所有设备使用同一口令。口令仅保存在本机，丢失无法找回。修改不会重加密旧备份；更换云端口令需另选新路径。")
+                    OutlinedTextField(first, { first = it }, label = { Text("口令") },
+                        singleLine = true, visualTransformation = mask)
+                    OutlinedTextField(repeat, { repeat = it }, label = { Text("再次输入") },
+                        singleLine = true, visualTransformation = mask)
+                    if (repeat.isNotEmpty() && repeat != first) Text("两次输入不一致")
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = first.trim().length >= 12 && first == repeat, onClick = {
+                    if (onSavePassword(first.trim())) {
+                        configuredPassword = true
+                        showPassword = false
+                    }
+                }) { Text("保存") }
+            },
+            dismissButton = { TextButton(onClick = { showPassword = false }) { Text("取消") } }
+        )
+    }
     var showAboutDialog by remember { mutableStateOf(false) }
     var showExportScopeDialog by remember { mutableStateOf(false) }
     val pinFormatError = stringResource(R.string.lock_pin_format_error)
@@ -126,8 +158,13 @@ fun SettingsScreen(
         ) {
             // 多设备云端同步卡片（坚果云 / 自定义 WebDAV / S3）
             SectionCard(title = "多设备云端同步（坚果云 / WebDAV / S3）") {
+                SettingsRow(
+                    title = "备份与同步口令",
+                    subtitle = if (configuredPassword) "本机已设置，点击更换" else "导出或同步前请先设置，换机须使用原口令",
+                    onClick = { showPassword = true }
+                )
                 Text(
-                    "同步会将账单、手帐和图片以未加密 ZIP 发送到你配置的服务器。仅合并新增记录，已删除或修改前的记录可能重新出现。请仅使用可信的私有空间。",
+                    "加密同步账单、手帐和图片，包括修改和删除。旧 ZIP 不会自动迁移。首次同步请从主设备上传，其他设备建议用空账本拉取，避免重复。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -174,7 +211,7 @@ fun SettingsScreen(
                     cloudSyncing -> "正在与云端传输并合并数据…"
                     !cloudConfig?.lastSyncTime.isNullOrEmpty() ->
                         "${cloudConfig?.lastSyncTime} · ${cloudConfig?.lastSyncStatus}"
-                    else -> "先合并新增记录，再上传账单、手帐及图片。编辑和删除不会跨设备同步"
+                    else -> "同步前建议先导出本地加密备份。并发冲突需手动选择"
                 }
                 SettingsRow(
                     title = if (cloudSyncing) "正在同步…" else "立即双向合并同步",
@@ -184,7 +221,7 @@ fun SettingsScreen(
                 RowDivider()
                 SettingsRow(
                     title = "仅从云端拉取并合并",
-                    subtitle = "从坚果云 / WebDAV / S3 下载归档并去重合并到本地（不覆盖云端）",
+                    subtitle = "应用云端修改和删除，不上传本地更改",
                     onClick = if (cloudSyncing) null else onPullCloudNow
                 )
             }
@@ -203,13 +240,13 @@ fun SettingsScreen(
                 )
                 RowDivider()
                 SettingsRow(
-                    title = "导出账单与手帐备份（ZIP）",
-                    subtitle = "含账单、手帐及关联图片，ZIP 未加密，上限 32 MiB，请妥善保管",
-                    onClick = onExportBackupZipClick
+                    title = "导出加密备份（REBK）",
+                    subtitle = "含账单、手帐及关联图片，压缩后上限 32 MiB，不含设置与预算",
+                    onClick = { if (configuredPassword) onExportBackupZipClick() else showPassword = true }
                 )
                 RowDivider()
                 SettingsRow(
-                    title = "从 ZIP 合并恢复",
+                    title = "合并恢复（REBK 或旧 ZIP）",
                     subtitle = "合并账单、手帐及图片，不恢复设置或预算。旧包无法恢复票据与账单关联",
                     onClick = onRestoreBackupZipClick
                 )
@@ -450,7 +487,7 @@ private fun CloudSyncConfigDialog(
                 ?: CloudSyncPolicy.DEFAULT_REMOTE_PATH
         )
     }
-    val autoSync = initialConfig?.autoSyncEnabled ?: true
+    val autoSync = initialConfig?.autoSyncEnabled ?: false
 
     val protocols = listOf(
         ProfileStore.CLOUD_PROTOCOL_NUTSTORE to "坚果云",
@@ -489,6 +526,10 @@ private fun CloudSyncConfigDialog(
                                 .weight(1f)
                                 .clip(RoundedCornerShape(10.dp))
                                 .clickable {
+                                    if (protocol != key) {
+                                        secret = ""
+                                        endpoint = ""
+                                    }
                                     protocol = key
                                     if (key == ProfileStore.CLOUD_PROTOCOL_NUTSTORE &&
                                         (endpoint.isBlank() || !endpoint.contains("jianguoyun"))
@@ -512,7 +553,7 @@ private fun CloudSyncConfigDialog(
                 val isS3 = protocol == ProfileStore.CLOUD_PROTOCOL_S3
                 OutlinedTextField(
                     value = endpoint,
-                    onValueChange = { endpoint = it },
+                    onValueChange = { if (it != endpoint) secret = ""; endpoint = it },
                     modifier = Modifier.fillMaxWidth(),
                     label = {
                         Text(
@@ -592,7 +633,7 @@ private fun CloudSyncConfigDialog(
                     value = remotePath,
                     onValueChange = { remotePath = it },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("远端同步文件路径") },
+                    label = { Text("远端路径（自动追加 .sync-v1）") },
                     placeholder = { Text(CloudSyncPolicy.DEFAULT_REMOTE_PATH) },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp)
@@ -894,7 +935,7 @@ private fun AiConfigDialog(
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
                     value = endpoint,
-                    onValueChange = { endpoint = it },
+                    onValueChange = { if (it != endpoint) key = ""; endpoint = it },
                     modifier = Modifier.fillMaxWidth(),
                     label = { Text(stringResource(R.string.ai_config_endpoint_label)) },
                     placeholder = { Text(stringResource(R.string.ai_config_endpoint_hint)) },

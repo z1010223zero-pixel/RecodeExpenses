@@ -1,6 +1,7 @@
 package com.example.recordexpenses.domain
 
-import kotlin.math.roundToLong
+import java.math.BigDecimal
+import java.math.RoundingMode
 
 /**
  * 金额「分（Cents）」级定点化运算工具（阶段七数据精度治理）：
@@ -14,7 +15,7 @@ object MoneyMath {
         if (!yuan.isFinite()) {
             return 0L
         }
-        return (yuan * 100.0).roundToLong()
+        return BigDecimal.valueOf(yuan).movePointRight(2).setScale(0, RoundingMode.HALF_UP).longValueExact()
     }
 
     /** 将分（Long）还原为两位小数的元（Double）。 */
@@ -34,7 +35,7 @@ object MoneyMath {
     fun sumExact(amounts: Iterable<Double>): Double {
         var totalCents = 0L
         for (amount in amounts) {
-            totalCents += toCents(amount)
+            totalCents = Math.addExact(totalCents, toCents(amount))
         }
         return fromCents(totalCents)
     }
@@ -42,7 +43,7 @@ object MoneyMath {
     /** 定点减法（a - b），当绝对值小于半分（0.005 元）时严格归零，防止出现 -0.00。 */
     @JvmStatic
     fun subtractExact(a: Double, b: Double): Double {
-        val diffCents = toCents(a) - toCents(b)
+        val diffCents = Math.subtractExact(toCents(a), toCents(b))
         return if (diffCents == 0L) 0.0 else fromCents(diffCents)
     }
 }

@@ -228,12 +228,44 @@ public class DatabaseProvider {
         return MIGRATION_7_8_STATEMENTS.clone();
     }
 
+    private static final Migration MIGRATION_8_9 = new Migration(8, 9) {
+        @Override
+        public void migrate(SupportSQLiteDatabase db) {
+            db.execSQL("CREATE TABLE expenses_v9 (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, "
+                    + "ledgerId INTEGER NOT NULL, category TEXT, amountCents INTEGER NOT NULL, type INTEGER NOT NULL, "
+                    + "date INTEGER, note TEXT, accountName TEXT, source TEXT, status TEXT, createdAt TEXT, "
+                    + "updatedAt TEXT, toLedgerId INTEGER, tags TEXT)");
+            // 逐笔使用与新写入相同的十进制舍入，避免 SQLite 的 1.005 * 100 二进制误差。
+            try (android.database.Cursor rows = db.query("SELECT id, amount FROM expenses");
+                 androidx.sqlite.db.SupportSQLiteStatement insert = db.compileStatement(
+                         "INSERT INTO expenses_v9 SELECT id, ledgerId, category, ?, type, date, note, "
+                         + "accountName, source, status, createdAt, updatedAt, toLedgerId, tags FROM expenses WHERE id=?")) {
+                while (rows.moveToNext()) {
+                    double amount = rows.getDouble(1);
+                    if (!Double.isFinite(amount)) throw new IllegalStateException("无法迁移无效金额");
+                    insert.bindLong(1, com.example.recordexpenses.domain.MoneyMath.toCents(amount));
+                    insert.bindLong(2, rows.getLong(0));
+                    insert.executeInsert();
+                }
+            } catch (java.io.IOException error) {
+                throw new IllegalStateException("迁移金额失败", error);
+            }
+            db.execSQL("DROP TABLE expenses");
+            db.execSQL("ALTER TABLE expenses_v9 RENAME TO expenses");
+            db.execSQL("CREATE INDEX index_expenses_ledgerId_date ON expenses(ledgerId, date)");
+            db.execSQL("CREATE INDEX index_expenses_ledgerId_type_date ON expenses(ledgerId, type, date)");
+            db.execSQL("CREATE TABLE sync_checkpoint (scope TEXT NOT NULL PRIMARY KEY, state TEXT NOT NULL)");
+        }
+    };
+
+    public static Migration migration8To9() { return MIGRATION_8_9; }
+
     public static synchronized AppDatabase getDatabase(Context context) {
         if (database == null) {
             Context appContext = context.getApplicationContext();
             database = Room.databaseBuilder(appContext,
                             AppDatabase.class, "expenses_database")
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
                     .build();
             seedDefaultsIfNeeded(database, appContext);
             purgeExpiredRecycleBin(database);

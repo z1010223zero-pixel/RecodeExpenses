@@ -76,7 +76,7 @@ object CloudStorageClient {
         // 逐级发送 MKCOL 确保远端文件夹已创建（如 /RecordExpenses/）
         val parentDirs = CloudSyncPolicy.resolveWebDavParentDirectoryUrls(
             config.endpoint,
-            config.remotePath
+            config.remotePath + ".sync-v1"
         )
         for (dirUrl in parentDirs) {
             try {
@@ -87,14 +87,13 @@ object CloudStorageClient {
                     requestMethod = "MKCOL"
                     setRequestProperty("Authorization", authHeader)
                 }
-                conn.responseCode
-                conn.disconnect()
+                try { conn.responseCode } finally { conn.disconnect() }
             } catch (_: Exception) {
                 // 部分 WebDAV 服务端对已存在目录返回 405 或不支持标准 MKCOL，忽略并继续 PUT
             }
         }
 
-        val fileUrl = CloudSyncPolicy.resolveWebDavFileUrl(config.endpoint, config.remotePath)
+        val fileUrl = CloudSyncPolicy.resolveWebDavFileUrl(config.endpoint, config.remotePath + ".sync-v1")
         val conn = connection(fileUrl).apply {
             instanceFollowRedirects = false
             connectTimeout = CONNECT_TIMEOUT_MS
@@ -104,7 +103,7 @@ object CloudStorageClient {
             doOutput = true
             setFixedLengthStreamingMode(zipBytes.size)
             setRequestProperty("Authorization", authHeader)
-            setRequestProperty("Content-Type", "application/zip")
+            setRequestProperty("Content-Type", "application/octet-stream")
         }
         try {
             conn.outputStream.use { out ->
@@ -123,7 +122,7 @@ object CloudStorageClient {
 
     private fun downloadWebDav(config: ProfileStore.CloudSyncConfig): RemoteArchive? {
         val authHeader = CloudSyncPolicy.buildBasicAuthHeader(config.username, config.secret)
-        val fileUrl = CloudSyncPolicy.resolveWebDavFileUrl(config.endpoint, config.remotePath)
+        val fileUrl = CloudSyncPolicy.resolveWebDavFileUrl(config.endpoint, config.remotePath + ".sync-v1")
         val conn = connection(fileUrl).apply {
             instanceFollowRedirects = false
             connectTimeout = CONNECT_TIMEOUT_MS
@@ -140,7 +139,7 @@ object CloudStorageClient {
                 throw IllegalStateException("WebDAV 下载失败（HTTP $code）")
             }
             check(code == 200) { "云端备份响应不完整" }
-            val data = conn.inputStream.use { ArchiveIO.read(it) }
+            val data = conn.inputStream.use { ArchiveIO.read(it, com.example.recordexpenses.BackupCipher.MAX_BYTES) }
             require(data.isNotEmpty()) { "云端备份为空，未覆盖" }
             return RemoteArchive(data, conn.getHeaderField("ETag"))
         } finally {
@@ -153,7 +152,7 @@ object CloudStorageClient {
             method = "PUT",
             endpoint = config.endpoint,
             bucket = config.bucket,
-            objectKey = config.remotePath,
+            objectKey = config.remotePath + ".sync-v1",
             region = config.region,
             accessKey = config.username,
             secretKey = config.secret,
@@ -172,7 +171,7 @@ object CloudStorageClient {
             setRequestProperty("x-amz-date", signed.amzDate)
             setRequestProperty("x-amz-content-sha256", signed.payloadSha256)
             setRequestProperty("Authorization", signed.authorizationHeader)
-            setRequestProperty("Content-Type", "application/zip")
+            setRequestProperty("Content-Type", "application/octet-stream")
         }
         try {
             conn.outputStream.use { out ->
@@ -194,7 +193,7 @@ object CloudStorageClient {
             method = "GET",
             endpoint = config.endpoint,
             bucket = config.bucket,
-            objectKey = config.remotePath,
+            objectKey = config.remotePath + ".sync-v1",
             region = config.region,
             accessKey = config.username,
             secretKey = config.secret,
@@ -220,7 +219,7 @@ object CloudStorageClient {
                 throw IllegalStateException("S3 下载失败（HTTP $code）")
             }
             check(code == 200) { "云端备份响应不完整" }
-            val data = conn.inputStream.use { ArchiveIO.read(it) }
+            val data = conn.inputStream.use { ArchiveIO.read(it, com.example.recordexpenses.BackupCipher.MAX_BYTES) }
             require(data.isNotEmpty()) { "云端备份为空，未覆盖" }
             return RemoteArchive(data, conn.getHeaderField("ETag"))
         } finally {

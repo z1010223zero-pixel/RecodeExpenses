@@ -47,6 +47,8 @@ import com.example.recordexpenses.notify.DailyReminderWorker
 import com.example.recordexpenses.notify.PaymentNotificationAccess
 import com.example.recordexpenses.notify.ReminderNotifier
 import com.example.recordexpenses.sync.CloudSyncWorker
+import com.example.recordexpenses.sync.ConflictDecision
+import com.example.recordexpenses.sync.SyncConflict
 import com.example.recordexpenses.ui.SettingsViewModel
 import com.example.recordexpenses.ui.settings.SettingsScreen
 import com.example.recordexpenses.ui.theme.RecordExpensesTheme
@@ -83,7 +85,7 @@ class SettingsActivity : ComponentActivity() {
     private val importLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument(), this::handleImport)
     private val backupZipExportLauncher = registerForActivityResult(
-        ActivityResultContracts.CreateDocument("application/zip"), this::handleBackupZipExport)
+        ActivityResultContracts.CreateDocument("application/octet-stream"), this::handleBackupZipExport)
     private val backupZipRestoreLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument(), this::handleBackupZipRestore)
     private val retryFileLauncher = registerForActivityResult(
@@ -122,6 +124,12 @@ class SettingsActivity : ComponentActivity() {
                     aiEndpoint = profileStore.aiEndpoint,
                     aiModel = profileStore.aiModel,
                     aiApiKey = profileStore.aiApiKey,
+                    hasPassword = profileStore.backupPassword.isNotBlank(),
+                    onSavePassword = { password ->
+                        runCatching { profileStore.setBackupPassword(password) }
+                            .onSuccess { showMessage("备份口令已保存在本机，请另行妥善保管") }
+                            .onFailure { showMessage("口令保存失败，请解锁设备并重试") }.isSuccess
+                    },
                     cloudConfig = cloudConfig ?: profileStore.cloudSyncConfig,
                     cloudSyncing = cloudSyncing,
                     aboutMessage = aboutMessage,
@@ -203,7 +211,7 @@ class SettingsActivity : ComponentActivity() {
                             }
                         }
                     },
-                    onSyncCloudNow = ::performBidirectionalCloudSync,
+                    onSyncCloudNow = { performBidirectionalCloudSync() },
                     onPullCloudNow = ::performPullFromCloud,
                     onExportScoped = { timeScope, currentLedgerOnly ->
                         pendingExportTimeScope = timeScope
@@ -270,7 +278,7 @@ class SettingsActivity : ComponentActivity() {
         cloudConfig = profileStore.cloudSyncConfig
     }
 
-    private fun performBidirectionalCloudSync() {
+    private fun performBidirectionalCloudSync(decision: ConflictDecision? = null) {
         if (cloudSyncing) return
         val cfg = profileStore.cloudSyncConfig
         if (!cfg.isConfigured) {
@@ -279,13 +287,23 @@ class SettingsActivity : ComponentActivity() {
         }
         cloudSyncing = true
         showMessage("正在与云端双向同步…")
-        viewModel.syncCloudBidirectional({ outcome ->
+        viewModel.syncCloudBidirectional(decision, { outcome ->
             cloudSyncing = false
             cloudConfig = profileStore.cloudSyncConfig
             showMessage(outcome.message)
         }, { error ->
             cloudSyncing = false
-            showMessage("云同步失败：" + (error.message ?: "请检查网络或配置"))
+            if (error is SyncConflict) {
+                messageDialog = com.example.recordexpenses.ui.common.MessageDialogState(
+                    title = "有 ${error.count} 条同步冲突",
+                    message = error.preview + "\n\n最多展示 8 条。所选版本将覆盖全部冲突记录（含删除）。建议取消并先备份。",
+                    positive = "取消",
+                    negative = "全部保留本机版本",
+                    onNegative = { performBidirectionalCloudSync(ConflictDecision(error.token, true)) },
+                    neutral = "全部采用云端版本",
+                    onNeutral = { performBidirectionalCloudSync(ConflictDecision(error.token, false)) }
+                )
+            } else showMessage("云同步失败：" + (error.message ?: "请检查网络或配置"))
         })
     }
 
@@ -304,7 +322,8 @@ class SettingsActivity : ComponentActivity() {
             showMessage(outcome.message)
         }, { error ->
             cloudSyncing = false
-            showMessage("拉取失败：" + (error.message ?: "请检查网络或配置"))
+            if (error is SyncConflict) showMessage("有并发修改，请执行双向同步并选择保留版本")
+            else showMessage("拉取失败：" + (error.message ?: "请检查网络或配置"))
         })
     }
 
@@ -434,7 +453,7 @@ class SettingsActivity : ComponentActivity() {
 
     private fun backupZipFilename(): String =
             "record-expenses-backup-" + SimpleDateFormat("yyyyMMdd-HHmmss", Locale.getDefault())
-                    .format(Date()) + ".zip"
+                    .format(Date()) + ".rebk"
 
     private fun errorReportFilename(prefix: String): String =
             prefix + "-" + exportFilename().replace(".csv", ".txt")

@@ -4,6 +4,7 @@ import androidx.room.Entity;
 import androidx.room.Ignore;
 import androidx.room.Index;
 import androidx.room.PrimaryKey;
+import com.example.recordexpenses.domain.MoneyMath;
 
 import java.util.Date;
 
@@ -17,7 +18,7 @@ public class Expense {
 
     private long ledgerId;
     private String category;
-    private double amount;
+    private long amountCents;
     private int type; // 0: 支出, 1: 收入, 2: 转账
     private Date date;
     private String note;
@@ -29,6 +30,8 @@ public class Expense {
     private Long toLedgerId; // 仅转账（type=2）：转入账本；v7 新增可空列
     private String tags; // 标签，逗号分隔；v8 新增可空列
 
+    public Expense() {}
+
     @Ignore
     public Expense(String category, double amount, int type, Date date, String note) {
         this(1L, category, amount, type, date, note, "", "manual", "confirmed", null, null);
@@ -38,11 +41,12 @@ public class Expense {
      * 全参构造。位置参数顺序：ledgerId, category, amount, type, date, note,
      * accountName, source, status, createdAt, updatedAt。
      */
+    @Ignore
     public Expense(long ledgerId, String category, double amount, int type, Date date, String note,
                    String accountName, String source, String status, String createdAt, String updatedAt) {
         this.ledgerId = ledgerId;
         this.category = category;
-        this.amount = amount;
+        setAmount(amount);
         this.type = type;
         this.date = date;
         this.note = note;
@@ -94,11 +98,20 @@ public class Expense {
     }
 
     public double getAmount() {
-        return amount;
+        return MoneyMath.fromCents(amountCents);
     }
 
     public void setAmount(double amount) {
-        this.amount = amount;
+        if (!Double.isFinite(amount)) throw new IllegalArgumentException("金额无效");
+        amountCents = MoneyMath.toCents(amount);
+    }
+
+    public long getAmountCents() {
+        return amountCents;
+    }
+
+    public void setAmountCents(long amountCents) {
+        this.amountCents = amountCents;
     }
 
     public int getType() {

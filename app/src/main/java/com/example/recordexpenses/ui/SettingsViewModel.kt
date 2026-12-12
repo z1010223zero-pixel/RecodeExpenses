@@ -63,11 +63,12 @@ class SettingsViewModel(
 
     /** 立即执行双向云同步（坚果云 / 自定义 WebDAV / S3）。 */
     fun syncCloudBidirectional(
+        decision: com.example.recordexpenses.sync.ConflictDecision?,
         onResult: Consumer<CloudSyncManager.SyncOutcome>,
         onError: Consumer<Throwable>
     ) {
         launchIo(onError, {
-            cloudSyncManager.syncBidirectional()
+            cloudSyncManager.syncBidirectional(decision)
         }) { onResult.accept(it) }
     }
 

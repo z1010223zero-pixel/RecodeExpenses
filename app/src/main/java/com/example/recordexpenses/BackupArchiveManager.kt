@@ -36,11 +36,14 @@ class BackupArchiveManager(private val context: Context) {
     private val database = DatabaseProvider.getDatabase(appContext)
 
     fun exportBackupZip(targetUri: Uri): BackupRestoreSummary {
+        val password = ProfileStore(appContext).backupPassword
+        require(password.isNotBlank()) { "请先设置备份口令" }
         val (zipBytes, summary) = buildBackupZipBytes()
+        val encrypted = BackupCipher.encrypt(zipBytes, password)
         val outputStream = appContext.contentResolver.openOutputStream(targetUri, "wt")
             ?: throw IllegalStateException("无法打开备份输出流")
         outputStream.use { out ->
-            out.write(zipBytes)
+            out.write(encrypted)
             out.flush()
         }
         return summary
@@ -120,8 +123,9 @@ class BackupArchiveManager(private val context: Context) {
     fun restoreBackupZip(sourceUri: Uri): BackupRestoreSummary {
         val inputStream = appContext.contentResolver.openInputStream(sourceUri)
             ?: throw IllegalStateException("无法读取备份文件")
-        val bytes = inputStream.use { ArchiveIO.read(it) }
-        return mergeFromZipBytes(bytes)
+        val bytes = inputStream.use { ArchiveIO.read(it, BackupCipher.MAX_BYTES) }
+        val legacy = bytes.size >= 4 && bytes[0] == 80.toByte() && bytes[1] == 75.toByte()
+        return mergeFromZipBytes(if (legacy) bytes else BackupCipher.decrypt(bytes, ProfileStore(appContext).backupPassword))
     }
 
     /**

@@ -23,6 +23,34 @@ class CommercialReadinessTest {
     private val db = DatabaseProvider.getDatabase(context)
     private val manager = BackupArchiveManager(context)
 
+    @Test fun encryptedFileExportAndRestore() {
+        val store = ProfileStore(context)
+        val prefs = context.getSharedPreferences("secure_prefs", Context.MODE_PRIVATE)
+        val original = prefs.getString("backup_password.gcm", null)
+        val password = UUID.randomUUID().toString()
+        val file = File(context.cacheDir, UUID.randomUUID().toString() + ".rebk")
+        val uri = Uri.fromFile(file)
+        val note = UUID.randomUUID().toString()
+        val row = Expense("交通", 12.34, 0, Date(), note)
+        row.ledgerId = ExpenseRepository(context).resolveWriteLedgerId()
+        val id = db.expenseDao().insertExpense(row)
+        try {
+            store.setBackupPassword(password)
+            manager.exportBackupZip(uri)
+            assertEquals("REBK0001", String(file.readBytes(), 0, 8, Charsets.US_ASCII))
+            db.expenseDao().deleteExpense(id)
+            store.setBackupPassword("wrong-" + password)
+            assertTrue(runCatching { manager.restoreBackupZip(uri) }.isFailure)
+            assertFalse(db.expenseDao().allExpenses.any { it.note == note })
+            store.setBackupPassword(password)
+            assertEquals(1, manager.restoreBackupZip(uri).expenseCount)
+            assertEquals(1234L, db.expenseDao().allExpenses.single { it.note == note }.amountCents)
+        } finally {
+            prefs.edit().putString("backup_password.gcm", original).apply()
+            file.delete()
+        }
+    }
+
     @Test fun csvExportReimportsChineseAndQuotedMultilineNotes() {
         val repo = ExpenseRepository(context)
         val transfer = DataTransferManager(context)

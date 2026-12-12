@@ -75,7 +75,7 @@ public class DatabaseMigrationTest {
         count.close();
 
         Cursor rows = migrated.query(
-                "SELECT category, amount, type, ledgerId, source, status FROM expenses ORDER BY id");
+                "SELECT category, amountCents / 100.0, type, ledgerId, source, status FROM expenses ORDER BY id");
         Assert.assertTrue(rows.moveToFirst());
         Assert.assertEquals("餐饮", rows.getString(0));
         Assert.assertEquals(18.5, rows.getDouble(1), 0.001);
@@ -105,7 +105,7 @@ public class DatabaseMigrationTest {
             db.execSQL("INSERT INTO expenses(category, amount, type, date, note) VALUES ('通勤', 12.0, 0, 1710001000000, '地铁')");
         });
 
-        Cursor cursor = migrated.query("SELECT ledgerId, category, amount, source, status FROM expenses LIMIT 1");
+        Cursor cursor = migrated.query("SELECT ledgerId, category, amountCents / 100.0, source, status FROM expenses LIMIT 1");
         Assert.assertTrue(cursor.moveToFirst());
         Assert.assertEquals(1, cursor.getInt(0));
         Assert.assertEquals("通勤", cursor.getString(1));
@@ -133,7 +133,7 @@ public class DatabaseMigrationTest {
                     + "VALUES (1, '{}', '2026-04-01 10:00:00', '2026-05-01 10:00:00')");
         });
 
-        Cursor expense = migrated.query("SELECT ledgerId, category, amount, type, date, note, accountName, source, status, createdAt, updatedAt FROM expenses LIMIT 1");
+        Cursor expense = migrated.query("SELECT ledgerId, category, amountCents / 100.0, type, date, note, accountName, source, status, createdAt, updatedAt FROM expenses LIMIT 1");
         Assert.assertTrue(expense.moveToFirst());
         Assert.assertEquals(1, expense.getInt(0));
         Assert.assertEquals("餐饮", expense.getString(1));
@@ -238,6 +238,21 @@ public class DatabaseMigrationTest {
         }
     }
 
+    @Test
+    public void migrate8To9_preservesReceiptsAndRoundsHalfUp() {
+        SupportSQLiteDatabase migrated = openMigrated("migration-test-v8", 8, db -> {
+            createV6Schema(db);
+            for (String sql : DatabaseProvider.migration6To7Statements()) db.execSQL(sql);
+            for (String sql : DatabaseProvider.migration7To8Statements()) db.execSQL(sql);
+            db.execSQL("INSERT INTO expenses(id,ledgerId,type,amount,toLedgerId,tags) VALUES (48,1,2,1.005,2,'a')");
+            db.execSQL("INSERT INTO expense_images(expenseId,sortOrder,uri) VALUES (48,0,'file:///receipt')");
+        });
+        Assert.assertFalse(hasColumn(migrated, "expenses", "amount"));
+        Assert.assertEquals(1, countOf(migrated, "SELECT COUNT(*) FROM expenses e JOIN expense_images i "
+                + "ON i.expenseId=e.id WHERE e.amountCents=101 AND typeof(e.amountCents)='integer' "
+                + "AND e.id=48 AND e.toLedgerId=2 AND e.tags='a'"));
+    }
+
     private SupportSQLiteDatabase openMigrated(String dbName, int legacyVersion, LegacySetup setup) {
         context = targetContext();
         databaseName = dbName;
@@ -259,7 +274,8 @@ public class DatabaseMigrationTest {
                         DatabaseProvider.migration4To5(),
                         DatabaseProvider.migration5To6(),
                         DatabaseProvider.migration6To7(),
-                        DatabaseProvider.migration7To8())
+                        DatabaseProvider.migration7To8(),
+                        DatabaseProvider.migration8To9())
                 .allowMainThreadQueries()
                 .build();
         // 触发迁移，并由 Room 在打开时校验最终表结构与实体一致

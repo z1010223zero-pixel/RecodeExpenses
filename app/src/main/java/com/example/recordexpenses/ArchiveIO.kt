@@ -36,7 +36,7 @@ internal object ArchiveIO {
         return output.toByteArray()
     }
 
-    fun unpack(bytes: ByteArray, image: (String) -> OutputStream): Map<String, String> {
+    fun unpack(bytes: ByteArray, sync: Boolean = false, image: (String) -> OutputStream): Map<String, String> {
         require(bytes.size in 22..MAX_ZIP) { "备份为空或超过 32 MiB" }
         // 本应用写出的普通 ZIP 无尾注；拒绝被截断的下载。
         val tail = bytes.size - 22
@@ -51,7 +51,7 @@ internal object ArchiveIO {
                 val name = entry.name
                 require(seen.add(name) && seen.size <= MAX_ENTRIES) { "备份条目重复或过多" }
                 when {
-                    name in setOf("expenses.csv", "journals.json", "expenses-v2.json") -> {
+                    (if (sync) name == "sync.json" else name in setOf("expenses.csv", "journals.json", "expenses-v2.json")) -> {
                         val data = read(zip, minOf(MAX_TEXT, remaining))
                         remaining -= data.size
                         texts[name] = data.decodeToString(throwOnInvalidSequence = true)
@@ -66,7 +66,8 @@ internal object ArchiveIO {
                 zip.closeEntry()
             }
         }
-        require(!texts["expenses.csv"].isNullOrBlank() && !texts["journals.json"].isNullOrBlank()) {
+        if (sync) require(!texts["sync.json"].isNullOrBlank()) { "云端缺少同步清单" }
+        else require(!texts["expenses.csv"].isNullOrBlank() && !texts["journals.json"].isNullOrBlank()) {
             "缺少账单或手帐，未执行恢复"
         }
         return texts

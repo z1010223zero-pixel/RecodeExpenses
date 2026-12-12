@@ -3,6 +3,8 @@ package com.example.recordexpenses.database;
 import androidx.room.Database;
 import androidx.room.RoomDatabase;
 import androidx.room.TypeConverters;
+import com.example.recordexpenses.dao.SyncCheckpointDao;
+import com.example.recordexpenses.model.SyncCheckpoint;
 
 import com.example.recordexpenses.dao.CategoryDao;
 import com.example.recordexpenses.dao.DeletedTransactionDao;
@@ -22,6 +24,7 @@ import com.example.recordexpenses.model.ExpenseImage;
 import com.example.recordexpenses.model.Reminder;
 
 @Database(entities = {
+        SyncCheckpoint.class,
         Expense.class,
         Category.class,
         Ledger.class,
@@ -30,9 +33,10 @@ import com.example.recordexpenses.model.Reminder;
         Reminder.class,
         DeletedTransaction.class,
         ExpenseImage.class
-}, version = 8, exportSchema = true)
+}, version = 9, exportSchema = true)
 @TypeConverters(Converters.class)
 public abstract class AppDatabase extends RoomDatabase {
+    public abstract SyncCheckpointDao syncCheckpointDao();
     public abstract ExpenseDao expenseDao();
 
     public abstract CategoryDao categoryDao();
