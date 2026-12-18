@@ -3,6 +3,7 @@ package com.example.recordexpenses;
 import android.content.Context;
 import android.net.Uri;
 
+import com.example.recordexpenses.database.AppDatabase;
 import com.example.recordexpenses.database.DatabaseProvider;
 import com.example.recordexpenses.model.Expense;
 import com.example.recordexpenses.model.Ledger;
@@ -36,9 +37,77 @@ public class DataTransferManager {
     private static final String TYPE_INCOME = "收入";
     private static final Charset CHARSET_GBK = Charset.forName("GBK");
 
+    /** 测试可注入的持久化端口；生产路径经 AndroidStore 委托给 Room / ExpenseRepository / ProfileStore。 */
+    interface Store {
+        List<Expense> getAllExpenses();
+        List<Ledger> getAllLedgers();
+        long createLedger(String name);
+        long resolveWriteLedgerId();
+        void insertExpense(Expense expense);
+        void insertExpensesInTransaction(List<Expense> expenses);
+        boolean hasImportedCsvHash(String sha256);
+        void recordImportedCsvHash(String sha256);
+    }
+
+    private static final class AndroidStore implements Store {
+        private final Context context;
+        private final ExpenseRepository expenseRepository;
+        private final ProfileStore profileStore;
+
+        AndroidStore(Context context) {
+            this.context = context;
+            this.expenseRepository = new ExpenseRepository(context);
+            this.profileStore = new ProfileStore(context);
+        }
+
+        @Override
+        public List<Expense> getAllExpenses() {
+            return DatabaseProvider.getDatabase(context).expenseDao().getAllExpenses();
+        }
+
+        @Override
+        public List<Ledger> getAllLedgers() {
+            return expenseRepository.getAllLedgers();
+        }
+
+        @Override
+        public long createLedger(String name) {
+            return expenseRepository.createLedger(name);
+        }
+
+        @Override
+        public long resolveWriteLedgerId() {
+            return expenseRepository.resolveWriteLedgerId();
+        }
+
+        @Override
+        public void insertExpense(Expense expense) {
+            DatabaseProvider.getDatabase(context).expenseDao().insertExpense(expense);
+        }
+
+        @Override
+        public void insertExpensesInTransaction(List<Expense> expenses) {
+            AppDatabase database = DatabaseProvider.getDatabase(context);
+            database.runInTransaction(() -> {
+                for (Expense expense : expenses) {
+                    database.expenseDao().insertExpense(expense);
+                }
+            });
+        }
+
+        @Override
+        public boolean hasImportedCsvHash(String sha256) {
+            return profileStore.hasImportedCsvHash(sha256);
+        }
+
+        @Override
+        public void recordImportedCsvHash(String sha256) {
+            profileStore.recordImportedCsvHash(sha256);
+        }
+    }
+
     private final Context context;
-    private final ExpenseRepository expenseRepository;
-    private final ProfileStore profileStore;
+    private final Store store;
     /** 导入/导出失败记录的可变状态，可能被不同 IO 协程线程访问，统一加锁。 */
     private final Object importLock = new Object();
     private final List<String> lastImportErrors = new ArrayList<>();
@@ -55,9 +124,12 @@ public class DataTransferManager {
     }
 
     public DataTransferManager(Context context) {
-        this.context = context.getApplicationContext();
-        this.expenseRepository = new ExpenseRepository(this.context);
-        this.profileStore = new ProfileStore(this.context);
+        this(context.getApplicationContext(), new AndroidStore(context.getApplicationContext()));
+    }
+
+    DataTransferManager(Context context, Store store) {
+        this.context = context;
+        this.store = store;
     }
 
     // 为兼容现有调用，方法名保留，默认导出全部时间与全部账本。
@@ -71,11 +143,21 @@ public class DataTransferManager {
      * @return 实际导出的账单条数
      */
     public int exportToExcel(Uri uri, int timeScope, boolean currentLedgerOnly) throws Exception {
-        List<Expense> filtered = queryFilteredExpenses(timeScope, currentLedgerOnly);
+        if (context == null) {
+            throw new IllegalStateException("Output stream unavailable");
+        }
         OutputStream outputStream = context.getContentResolver().openOutputStream(uri);
         if (outputStream == null) {
             throw new IllegalStateException("Output stream unavailable");
         }
+        return exportToStream(outputStream, timeScope, currentLedgerOnly);
+    }
+
+    int exportToStream(OutputStream outputStream, int timeScope, boolean currentLedgerOnly) throws Exception {
+        if (outputStream == null) {
+            throw new IllegalStateException("Output stream unavailable");
+        }
+        List<Expense> filtered = queryFilteredExpenses(timeScope, currentLedgerOnly);
         SimpleDateFormat dateFormat = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US);
 
         Map<Long, String> ledgers = ledgerNames();
@@ -98,7 +180,7 @@ public class DataTransferManager {
 
     /** 生成全量 CSV 文本（供整包 ZIP 备份复用）。 */
     public String buildFullCsvString() {
-        return buildFullCsvString(DatabaseProvider.getDatabase(context).expenseDao().getAllExpenses());
+        return buildFullCsvString(store.getAllExpenses());
     }
 
     String buildFullCsvString(List<Expense> expenses) {
@@ -116,9 +198,9 @@ public class DataTransferManager {
     }
 
     private List<Expense> queryFilteredExpenses(int timeScope, boolean currentLedgerOnly) {
-        List<Expense> all = DatabaseProvider.getDatabase(context).expenseDao().getAllExpenses();
+        List<Expense> all = store.getAllExpenses();
         long targetLedgerId = currentLedgerOnly
-                ? expenseRepository.resolveWriteLedgerId()
+                ? store.resolveWriteLedgerId()
                 : ExpenseRepository.ALL_LEDGERS_ID;
 
         Date start = null;
@@ -193,7 +275,7 @@ public class DataTransferManager {
 
     private Map<Long, String> ledgerNames() {
         Map<Long, String> names = new HashMap<>();
-        for (Ledger ledger : expenseRepository.getAllLedgers()) {
+        for (Ledger ledger : store.getAllLedgers()) {
             names.put(ledger.getId(), ledger.getName());
         }
         return names;
@@ -203,7 +285,7 @@ public class DataTransferManager {
         if (name == null || name.isEmpty()) {
             return null;
         }
-        for (Ledger ledger : expenseRepository.getAllLedgers()) {
+        for (Ledger ledger : store.getAllLedgers()) {
             if (ledger.getName().equals(name)) {
                 return ledger.getId();
             }
@@ -219,7 +301,7 @@ public class DataTransferManager {
         if (existing != null) {
             return existing;
         }
-        return expenseRepository.createLedger(name.trim());
+        return store.createLedger(name.trim());
     }
 
     public List<String> getLastImportErrors() {
@@ -272,7 +354,7 @@ public class DataTransferManager {
     }
 
     private CsvRetryEngine.RowSink createRowSink() {
-        final long fallbackLedgerId = expenseRepository.resolveWriteLedgerId();
+        final long fallbackLedgerId = store.resolveWriteLedgerId();
         return new CsvRetryEngine.RowSink() {
             @Override
             public void insert(CsvExpenseParser.ParsedRow row) throws Exception {
@@ -280,13 +362,13 @@ public class DataTransferManager {
                 if (expense == null) {
                     throw new IllegalStateException("转账行缺少有效的「转入:账本名」标记");
                 }
-                DatabaseProvider.getDatabase(context).expenseDao().insertExpense(expense);
+                store.insertExpense(expense);
             }
         };
     }
 
     /** 首次导入与重试共用的行组装：支持行内指定账本名与标签，未指定时归入当前写入账本。 */
-    private Expense buildExpenseForInsert(CsvExpenseParser.ParsedRow row, long fallbackLedgerId) {
+    Expense buildExpenseForInsert(CsvExpenseParser.ParsedRow row, long fallbackLedgerId) {
         long targetLedgerId = resolveOrCreateLedgerByName(row.ledgerName, fallbackLedgerId);
         if (row.type == CsvExpenseParser.TYPE_TRANSFER) {
             Expense transfer = buildTransferExpense(row, targetLedgerId);
@@ -340,9 +422,12 @@ public class DataTransferManager {
 
     /** 导入预览：只读解析，统计行数、日期范围并比对 SHA-256 文件指纹判断是否重复导入。 */
     public CsvExpenseParser.ImportStats analyzeImport(Uri uri) throws Exception {
-        byte[] bytes = readAllBytes(uri);
+        return analyzeCsvBytes(readAllBytes(uri));
+    }
+
+    CsvExpenseParser.ImportStats analyzeCsvBytes(byte[] bytes) {
         String fileHash = sha256Hex(bytes);
-        boolean isDuplicate = profileStore.hasImportedCsvHash(fileHash);
+        boolean isDuplicate = store.hasImportedCsvHash(fileHash);
         String content = decodeCsvBytes(bytes);
         List<String> records = CsvExpenseParser.splitCsvRecords(content);
         CsvExpenseParser.ImportStats base = CsvExpenseParser.analyzeLines(
@@ -367,7 +452,7 @@ public class DataTransferManager {
         String fileHash = sha256Hex(bytes);
         synchronized (importLock) {
             String content = decodeCsvBytes(bytes);
-            long fallbackLedgerId = expenseRepository.resolveWriteLedgerId();
+            long fallbackLedgerId = store.resolveWriteLedgerId();
             lastImportErrors.clear();
             failedImportRows.clear();
 
@@ -392,13 +477,8 @@ public class DataTransferManager {
                 toInsert.add(expense);
             }
             if (!toInsert.isEmpty()) {
-                List<Expense> batch = toInsert;
-                DatabaseProvider.getDatabase(context).runInTransaction(() -> {
-                    for (Expense expense : batch) {
-                        DatabaseProvider.getDatabase(context).expenseDao().insertExpense(expense);
-                    }
-                });
-                profileStore.recordImportedCsvHash(fileHash);
+                store.insertExpensesInTransaction(toInsert);
+                store.recordImportedCsvHash(fileHash);
             }
             return toInsert.size();
         }
