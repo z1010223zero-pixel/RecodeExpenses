@@ -2,7 +2,7 @@
 
 ![RecordExpenses](docs/assets/social-preview.png)
 
-# RecordExpenses (`v1.3.0-rc3`)
+# RecordExpenses (`v1.3.0-rc4`)
 
 **Privacy-First Android Personal Finance & Light Journal — Jetpack Compose M3, Room v9 Integer Cents, On-Device Chinese Receipt OCR, Tink Streaming AEAD Backup & BYOC WebDAV/S3 Cloud Sync**
 
@@ -20,7 +20,7 @@
 ---
 
 > **Fast daily expense tracking paired with a calm timeline journal — no mandatory account, no proprietary backend, integer-cents Room persistence, Tink streaming encryption, and BYOC cloud sync you own.**
-> Current build **`1.3.0-rc3`** (`versionCode = 5`, Room Schema **v9**) is an open release candidate for internal and early-adopter testing; see [Release Readiness](doc/release-readiness.md) for verified scope and remaining GA checks.
+> Current build **`1.3.0-rc4`** (`versionCode = 6`, Room Schema **v9**) is an open release candidate for internal and early-adopter testing; see [Release Readiness](doc/release-readiness.md) for verified scope and remaining GA checks.
 
 ## Why RecordExpenses?
 
@@ -35,7 +35,7 @@ Most personal finance apps either lock your ledger behind a proprietary cloud su
 
 <div align="center">
 
-![RecordExpenses v1.3.0-rc3 Feature Showcase — Monthly Details & Budgets, Fast Entry & Receipt OCR, Charts, Mood Calendar & Cloud Sync](docs/assets/feature-showcase.png)
+![RecordExpenses v1.3.0-rc4 Feature Showcase — Monthly Details & Budgets, Fast Entry & Receipt OCR, Charts, Mood Calendar & Cloud Sync](docs/assets/feature-showcase.png)
 
 *Three core pillars in Jetpack Compose Material 3: monthly cashflow & budget tracking, multi-modal entry (custom keypad, on-device Chinese receipt OCR, voice, AI), and analytics + light journal + encrypted backup/sync.*
 
@@ -47,7 +47,7 @@ Most personal finance apps either lock your ledger behind a proprietary cloud su
 
 <div align="center">
 
-![RecordExpenses v1.3.0-rc3 System Architecture — Jetpack Compose M3 UI, ViewModel & Pure Domain Policies, Room v9 & Android Keystore, ML Kit / Tink / BYOC Sync](docs/assets/architecture-overview.png)
+![RecordExpenses v1.3.0-rc4 System Architecture — Jetpack Compose M3 UI, ViewModel & Pure Domain Policies, Room v9 & Android Keystore, ML Kit / Tink / BYOC Sync](docs/assets/architecture-overview.png)
 
 *Layered single-module architecture (`Java 17 + Kotlin 2.2.21`): `Activity/Fragment` lifecycle hosts, Compose M3 screens, `ViewModel (launchIo)` + testable pure `domain/*Policy` rules, Room v9 integer-cents storage, and `CredentialStore` Keystore AES-GCM.*
 
@@ -75,24 +75,24 @@ flowchart LR
 | :--- | :--- |
 | **Fast Entry & Integer-Cents Precision** | Expense, income, and inter-ledger transfers (`type = 2`, strictly excluded from income/expense totals); rounded numeric keypad, historical date/time backfilling, `＋ Record Another` continuous entry, instant top `Undo` Snackbar, payment accounts (`WeChat / Alipay / Bank Card / Cash`), recent categories first, history-based category suggestions, comma-separated `#tags`, up to 9 receipt images, and `MoneyMath` / Room `amountCents` (`HALF_UP`) integer-cents persistence & SQL aggregation. |
 | **Smart Entry (On-Device OCR / Voice / AI / Pay Notice)** | **Chinese Receipt OCR** via bundled ML Kit (`ReceiptRecognizer` + `ReceiptDialog`) with EXIF correction & 4MP downsampling — extracts merchant, payment channel, category, and paid total into a reviewable draft (never auto-saves). **Voice Entry** (`VoiceEntryPolicy`: Chinese spoken numerals up to 亿), **OpenAI-Compatible AI** (`AiEntryPolicy` + `AiChatClient`), and experimental **Payment Notification Listener** (`PaymentNotificationListenerService` with 60s dedup). |
-| **Details, Monthly Budgets & Recycle Bin** | Single-ledger or **All Ledgers Summary** (`ALL_LEDGERS_ID = -1L`) switcher, edge double-swipe month switching, amount privacy mask, per-ledger **Monthly Budget** bar (`BudgetPolicy`: remaining budget, daily allowance, `<80%` / `≥80%` / `≥100%` alerts), real-time filtering by category/note/account/`#tag`, tap for quick amount edit or long-press full edit/detail/delete, 7-day JSON-snapshot Recycle Bin (restores transfers, tags, accounts & receipt links), and Monthly / Yearly Bills. |
+| **Details, Monthly Budgets & Recycle Bin** | Single-ledger or **All Ledgers Summary** (`ALL_LEDGERS_ID = -1L`) switcher with unique ledger names, rename & safe target-migrating delete; edge double-swipe month switching, amount privacy mask, per-ledger **Monthly Budget** bar (`BudgetPolicy`: remaining budget, daily allowance, `<80%` / `≥80%` / `≥100%` alerts), real-time filtering by category/note/account/`#tag`, tap for quick amount edit or long-press full edit/detail/delete, 7-day JSON-snapshot Recycle Bin (restores transfers, tags, accounts & receipt links), and Monthly / Yearly Bills. |
 | **Charts & Anomaly Detection** | Free historical **Week / Month / Year** period navigation (`◀ Prev · Current · Next ▶`), MPAndroidChart donut category breakdown + progress-bar rankings, gradient trend line charts, period-over-period comparison, **Top 5 High-Spend Days**, and **1.8× 30-day category anomaly alerts** (`AnomalyPolicy`). |
 | **Discover Light Journal & Mood Calendar** | Three views (**All / Inspiration chat stream / Diary by date**), 5 selectable mood pills (`😊 / 😌 / 🤩 / 😴 / 😟`), inline photo+text publishing, expandable **7-column Month/Week Calendar Grid** with mood emoji & `📷` badges, tap any card for same-day income/expense summary + edit/delete, full-screen image preview with retry, and escaped `LIKE` search. |
 | **Encrypted Backups & CSV Transfer** | **Scoped CSV Export** (`ExportCsvScopeDialog`: this month / this year / all time × active or all ledgers, 7 columns), **Smart CSV Import** (5/6/7-column UTF-8 & GBK with multiline quoted fields, SHA-256 duplicate-file fingerprint warning, dry-run preview, single-transaction batch insert, batch & single-row inline retry, error report export). **Local `.rebk` (`REBK0002`)** uses PBKDF2-HMAC-SHA256 (600k rounds) + Tink `AesGcmHkdfStreaming` (512 MiB decompressed cap, backward-compatible with `REBK0001` & legacy ZIP). |
-| **BYOC Cloud Sync (WebDAV / S3)** | Zero-SDK **Jianguoyun / Custom WebDAV** (`MKCOL`/`PUT`/`GET`) and **S3-Compatible** (AWS SigV4) encrypted bidirectional sync (`.sync-v1`). Uses persistent UUIDs, `SyncMerge` three-way merge, common-ancestor summaries, and tombstones; stops automatic merge on concurrent dual-device edits for explicit local/cloud choice. Local credentials protected via Keystore AES-GCM (`CredentialStore`). |
-| **Security Lock, Reminders & 4×1 Widget** | Salted PBKDF2-HMAC-SHA256 PIN lock (`PinLockPolicy`, auto-upgrades legacy hashes, exponential backoff lockout), `ProcessLifecycleOwner` + `ACTION_SCREEN_ON` lock gate, system-picker exemption, `FLAG_SECURE` recents shielding, daily & recurring reminders (monthly day / every N days with missed-day catch-up), and **4×1 Quick Record AppWidget** (`QuickRecordWidgetProvider`). |
+| **BYOC Cloud Sync (WebDAV / S3)** | Zero-SDK **Jianguoyun / Custom WebDAV** (`MKCOL`/`PUT`/`GET`) and **S3-Compatible** (AWS SigV4, Path-Style & opt-in **Virtual-Hosted-Style**) encrypted bidirectional sync (`.sync-v1`). Uses persistent UUIDs, `SyncMerge` three-way merge, common-ancestor summaries, and tombstones; stops automatic merge on concurrent dual-device edits for explicit local/cloud choice. Local credentials protected via Keystore AES-GCM (`CredentialStore`). |
+| **Security Lock, Reminders & 4×1 Widget** | Salted PBKDF2-HMAC-SHA256 PIN lock (`PinLockPolicy` + RFC 8018 `Pbkdf2Sha256` fallback for Android 7.0/7.1, legacy hash auto-upgrade, exponential backoff lockout, single-flight unlock guard), `ProcessLifecycleOwner` + `ACTION_SCREEN_ON` lock gate, system-picker exemption, `FLAG_SECURE` recents shielding, daily & recurring reminders (monthly day / every N days with missed-day catch-up), and **4×1 Quick Record AppWidget** (`QuickRecordWidgetProvider`). |
 
 ---
 
 ## Quick Start
 
-### Option A — Install Pre-Built APK (`v1.3.0-rc3`)
+### Option A — Install Pre-Built APK (`v1.3.0-rc4`)
 
-1. Download `RecordExpenses-v1.3.0-rc3-release.apk` and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/z1010223zero-pixel/RecodeExpenses/releases).
+1. Download `RecordExpenses-v1.3.0-rc4-release.apk` and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/z1010223zero-pixel/RecodeExpenses/releases).
 2. Verify the SHA-256 checksum and APK signature before installing:
    ```bash
    sha256sum -c SHA256SUMS.txt --ignore-missing
-   apksigner verify --verbose --print-certs RecordExpenses-v1.3.0-rc3-release.apk
+   apksigner verify --verbose --print-certs RecordExpenses-v1.3.0-rc4-release.apk
    ```
 3. Install on Android 7.0+ (API 24–36). Note that the debug package uses the `.debug` applicationId suffix so it installs alongside the release package without sharing data.
 
@@ -104,7 +104,7 @@ Requires **JDK 17+** and **Android SDK Platform `36.1`** (`ANDROID_HOME` set, or
 git clone https://github.com/z1010223zero-pixel/RecodeExpenses.git
 cd RecodeExpenses
 
-# Run lint & all 24 JVM unit test suites (156 tests)
+# Run lint & all 27 JVM unit test suites (181 tests)
 ./gradlew --no-daemon :app:lintDebug :app:testDebugUnitTest
 
 # Build Debug APK, signed/unsigned Release APK & Release AAB
@@ -131,7 +131,7 @@ Place `keystore.properties` and your `.jks` in the repo root (both gitignored) o
 
 ## Privacy, Data Boundaries & Known Limitations
 
-- **Pre-Release Candidate Scope (`1.3.0-rc3`)**: Verified for internal/early-adopter testing; not yet cleared for commercial paid distribution. See [Release Readiness](doc/release-readiness.md) for full test evidence.
+- **Pre-Release Candidate Scope (`1.3.0-rc4`)**: Verified for internal/early-adopter testing; not yet cleared for commercial paid distribution. See [Release Readiness](doc/release-readiness.md) for full test evidence.
 - **ML Kit & Optional Network Services**: Receipt OCR uses the bundled Chinese ML Kit model; images and extracted text are processed locally, while Google ML Kit SDK may transmit usage and performance metrics per [ML Kit Terms](https://developers.google.com/ml-kit/terms) — therefore this app should **not** be described as 100% network-silent. Optional AI parsing, system speech recognition, and WebDAV/S3 sync only connect when explicitly configured and triggered. Settings provides storage paths, network disclosures, and a system Clear Data entry.
 - **Backup Scope & Limits**: Local `.rebk` (`REBK0002`) enforces 512 MiB decompressed total, 8 MiB per text entry, and 4,096 entries; cloud `.sync-v1` still uses the RC2 archive format (32 MiB compressed / 64 MiB decompressed cap). Backups exclude budgets, reminders, recycle bin, unused empty ledgers, custom category definitions, and app settings. The local Room database is not SQLCipher-encrypted.
 - **Pending GA Validation**: Multi-version physical device coverage (Android 7/13/15/16) including `1.3.0-rc2` → `rc3` in-place upgrades, tilted/glare real-world receipt OCR, near-512 MiB low-storage backup recovery, live WebDAV/S3 strong-ETag conditional-write (`If-Match` / `If-None-Match`) verification, and per-item conflict resolution UI remain on the GA checklist. Some secondary UI/CSV/statistics interfaces still pass `Double` wrappers over the integer-cents database.
@@ -140,7 +140,7 @@ Place `keystore.properties` and your `.jks` in the repo root (both gitignored) o
 
 ## Verification & Quality
 
-- **JVM Unit Tests (`:app:testDebugUnitTest` — 24 suites / 156 tests passing)**: Covers pure `domain/*Policy` rules, `MoneyMath` cents arithmetic, `CsvExpenseParser` / `CsvRetryEngine` / `DataTransferManager` import/export & retry, `Migration5To6Test`–`Migration8To9Test` schema & migration integrity, and `ArchiveIO` / `BackupCipher` / `StreamingBackupTest` encryption boundaries.
+- **JVM Unit Tests (`:app:testDebugUnitTest` — 27 suites / 181 tests passing)**: Covers pure `domain/*Policy` rules, `Pbkdf2Sha256` RFC 8018 compatibility, `MoneyMath` cents arithmetic, `CsvExpenseParser` / `CsvRetryEngine` / `DataTransferManager` import/export & retry, `Migration5To6Test`–`Migration8To9Test` schema & migration integrity, `ArchiveIO` / `BackupCipher` / `StreamingBackupTest` / `BackupSyncResilienceTest` encryption & resilience, and `LedgerAndDayRangeTest`.
 - **Instrumentation Tests (`:app:connectedDebugAndroidTest` — 4 suites)**: `DatabaseMigrationTest` (`1→9` Room migration chain), `CommercialReadinessTest`, `ReceiptRecognitionTest`, and `SyncIntegrationTest`.
 - **GitHub Actions Workflows**:
   - [`android-ci.yml`](.github/workflows/android-ci.yml) runs `:app:testDebugUnitTest :app:assembleDebug` on every `push` (`main`, `ai-team/**`) and `pull_request`, uploading test reports and Debug APKs.
@@ -180,7 +180,7 @@ Place `keystore.properties` and your `.jks` in the repo root (both gitignored) o
         │   ├── notify/                        # DailyReminderWorker, CycleReminderWorker, PaymentNotificationListener
         │   ├── widget/                        # 4×1 QuickRecordWidgetProvider
         │   └── ui/                            # 100% Jetpack Compose M3 screens & ViewModels
-        ├── test/                              # 24 JVM unit test suites (156 tests)
+        ├── test/                              # 27 JVM unit test suites (181 tests)
         └── androidTest/                       # 4 Android instrumentation suites
 ```
 
@@ -192,7 +192,7 @@ Place `keystore.properties` and your `.jks` in the repo root (both gitignored) o
 
 - [x] **v1.0.0 – v1.1.0**: PRD V1/V1.5/V2 closure, `ViewModel + launchIo` async consolidation, full Jetpack Compose M3 migration, salted PBKDF2 PIN lock & `FLAG_SECURE`
 - [x] **v1.2.0**: Per-ledger monthly budgets, All-Ledgers view, historical chart navigator & donut chart, 7-column mood calendar, 7-column CSV scoped export, 4×1 AppWidget, R8 + Android 15/16 Edge-to-Edge, initial WebDAV/S3 sync
-- [x] **v1.3.0-rc1 – rc3**: Keystore AES-GCM `CredentialStore`, Room v9 `amountCents` + `sync_checkpoint`, conflict-aware `.sync-v1` 3-way merge, on-device ML Kit Chinese receipt OCR, Tink `REBK0002` streaming encryption (512 MiB), CI & open-source standardization
+- [x] **v1.3.0-rc1 – rc4**: Keystore AES-GCM `CredentialStore`, Room v9 `amountCents` + `sync_checkpoint`, conflict-aware `.sync-v1` 3-way merge + S3 Virtual-Hosted-Style, on-device ML Kit Chinese receipt OCR, Tink `REBK0002` streaming encryption (512 MiB), Android 7 PBKDF2 fallback, backup/sync edge-case resilience, ledger rename/delete, day-range boundary fix, CI & open-source standardization
 - [ ] **v1.3.0 GA**: Multi-version physical device regression (Android 7–16), real-world glare/tilted receipt OCR & low-storage 512 MiB recovery drills, live WebDAV/S3 strong-ETag & conditional-write matrix, per-item conflict picker & tombstone GC, and store privacy policy publication
 
 ## Star & Support

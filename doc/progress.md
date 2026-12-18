@@ -1,9 +1,9 @@
 # RecodeExpenses 进展文档
 
 - 更新时间：2026-12-18
-- 当前版本：`1.3.0-rc3`（`versionCode = 5`）· Room Schema `v9` · 分支策略：`main` 受保护（工作分支 `ai-team/*`）
+- 当前版本：`1.3.0-rc4`（`versionCode = 6`）· Room Schema `v9` · 分支策略：`main` 受保护（工作分支 `ai-team/*`）
 
-## 当前基线总览（1.3.0-rc3）
+## 当前基线总览（1.3.0-rc4）
 - **构建与技术栈**：Java 17 + Kotlin 2.2.21，Jetpack Compose + Material 3（BOM `2024.12.01`），MPAndroidChart，Room `2.6.1`（`version = 9`），WorkManager `2.9.0`，Tink `1.24.0`，ML Kit 中文文字识别 `16.0.1`；AGP `8.13.2` + Gradle `8.13`，`minSdk 24` / `compileSdk 36.1` / `targetSdk 36`。
 - **架构分层**：`Activity/Fragment 宿主 + Compose Screen + ViewModel (viewModelScope / launchIo) + domain/*Policy / UseCase + Repository + Room`。
 - **数据模型（Room v9）**：`1→9` 迁移链完整。`expenses` 表以 `amountCents` 整数分持久化（`MIGRATION_8_9` 使用 `MoneyMath.toCents` 按 `HALF_UP` 十进制舍入回填旧数据，SQL 先按分聚合后再除以 `100.0`），新增 `sync_checkpoint` 表维护多端同步作用域基线与删除标记映射。
@@ -11,7 +11,7 @@
 
 ---
 
-## 阶段性演进里程碑（P1–P6 + Compose + RC1–RC3）
+## 阶段性演进里程碑（P1–P6 + Compose + RC1–RC4）
 
 ### 1. 远端合并与 P1 异步收口（2026-10）
 - 合并 `feature/csv-retry`、`feature/journal-image-placeholder`、`feature/migration-tests`、`refactor/p0-record-pipeline`：
@@ -53,7 +53,7 @@
 - **CSV / 账户 / 小组件 / Edge-to-Edge**：按时间与账本范围筛选导出 7 列 CSV（`ExportCsvScopeDialog`）与 SHA-256 文件指纹防重复导入；支付账户维度（`微信/支付宝/银行卡/现金`）；`MoneyMath` 分级定点运算；`ReceiptOcrPolicy` 票据解析；4×1 桌面快捷记账与预算小组件（`QuickRecordWidgetProvider`）；Android 15/16 Edge-to-Edge 适配。
 - **多设备云端同步**：零第三方 SDK 支持坚果云 / 自定义 WebDAV（`MKCOL`/`PUT`/`GET`）与 S3 兼容协议（AWS SigV4 签名），通过 `CloudSyncManager` 与 `CloudSyncWorker`（记账后静默同步 + 6 小时联网周期同步）实现跨端同步。
 
-### 6. 商业化预发布加固（1.3.0-rc1 → rc2 → rc3，2026-12）
+### 6. 商业化预发布加固（1.3.0-rc1 → rc2 → rc3 → rc4，2026-12）
 - **`1.3.0-rc1`（`82c330f`）**：合并 CSV 单行修正重试 UI 与手帐全屏图片点击重试；新增 `CredentialStore`（Android Keystore AES-GCM 绑定 `endpoint` AAD 保护凭据）；修复同秒同额账单去重计数与坏手帐导致账单/账本事务回滚。
 - **`1.3.0-rc2`（`68330e1`）**：数据库升级 **Room v9**（`amount` 迁移至 `amountCents` 整数分并按 `HALF_UP` 舍入，新增 `sync_checkpoint` 表）；本地备份切换为 `.rebk` 加密格式（PBKDF2 600,000 轮 + AES-GCM）；云同步重构为基于持久 UUID、`SyncMerge` 三路合并、共同版本摘要与删除标记的冲突感知双向同步（`.sync-v1`）。
 - **`1.3.0-rc3`（`d4ceb71`）**：
@@ -64,6 +64,10 @@
   - 新增 `.github/workflows/android-ci.yml` 自动运行 JVM 单测与 Debug APK 构建并归档产物。
   - 新增 `Migration8To9Test.kt` 校验 `MIGRATION_8_9` 与 `9.json` Schema 一致性及 `amountCents` 舍入回填；新增 `DataTransferManager` 纯 JVM 单元测试覆盖转账行保真、失败重试与 CSV 往返。
   - 清理根目录遗留 `window_dump.xml`，同步 `README.md`、`AGENT_GUIDE.md`、`doc/progress.md` 与 `DatabaseMigrationTest` Javadoc 至 Room v9 / `1.3.0-rc3`。
+- **`1.3.0-rc4`（`e8f879e` – `10287cf`）**：
+  - 修复 Android 7.0/7.1 PIN 锁缺失 `PBKDF2WithHmacSHA256` 降级与并发双击竞态（抽离 `Pbkdf2Sha256`、`PinVerifyGuard` 与 `LockScreen` `verifying` 态，#8）。
+  - 强化 `BackupArchiveManager` 与 `SyncBook` 对可空 `Expense.date`、缺失转账目标账本与失效/`content://` 图片引用的容错（#9）。
+  - 补齐账本唯一性校验、重命名与安全迁移删除界面（#10）；新增 S3 Virtual-Hosted-Style 与 AWS SigV4 支持（#11 第一阶段）；统一 `createDayRange` 修复单日 `BETWEEN` 零点 +1ms 边界问题（#13）；加固 `android-migration-test.yml` 模拟器等待、`release.yml` 分步打包与 `dependabot.yml`（#12），JVM 单测扩充至 27 套 / 181 项。
 
 ---
 

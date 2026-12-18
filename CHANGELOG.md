@@ -1,5 +1,44 @@
 # RecordExpenses Changelog
 
+## v1.3.0-rc4 · 2026-12-18
+
+### English
+
+- **Android 7 PIN Lock Compatibility & Concurrency Guard (`#8`, `6796241`)**:
+  - Extracted shared RFC 8018 `Pbkdf2Sha256` helper (`SecretKeyFactory` with automatic `NoSuchAlgorithmException` fallback to pure-JCA `HmacSHA256` for Android 7.0/7.1 API 24–25) reused by both `PinLockPolicy` and `BackupCipher`.
+  - Added `verifying` UI state in `LockScreen` and single-flight `PinVerifyGuard` + `finishOnce` protection in `LockActivity` to eliminate double-tap failure counting and concurrent `finish()` races.
+- **Backup & Cloud Sync Resilience (`#9`, `7e40e9e`)**:
+  - Added deterministic `resolveExpenseTimestamp` fallback (`exp.date` → positive `createdAt` → `0L`) across `BackupArchiveManager` and `SyncBook`.
+  - Gracefully degraded missing/invalid transfer target ledgers (`type == 2`) without aborting whole-DB backup/sync while preserving valid transfers.
+  - Safely skipped legacy `content://` and missing/unreadable local images during export while keeping strict validation on restore.
+- **Ledger Name Uniqueness, Rename & Safe Delete/Migrate UI (`#10`, `10287cf`)**:
+  - Enforced trimmed case-insensitive ledger name uniqueness (`LOWER(TRIM(name))`) in `LedgerDao` and `ExpenseRepository.createLedger` / `renameLedger`.
+  - Added `deleteLedger(id, targetLedgerId)` protecting default/last ledgers and migrating expenses/transfers in a single transaction, plus Rename & Delete/Migrate dialogs in `LedgerManageScreen`.
+- **S3 Virtual-Hosted-Style & SigV4 Support (`#11` Part 1, `7e40e9e`)**:
+  - Added opt-in `useVirtualHostedStyle` (`<bucket>.<host>`) URL resolution and AWS SigV4 canonical host/URI signing across `CloudSyncPolicy`, `CloudStorageClient`, `ProfileStore`, and `SettingsScreen` (retaining Path-Style as the default).
+- **Day-Range `BETWEEN` Boundary Fix (`#13`, `10287cf`)**:
+  - Unified `ExpenseRepository.createDayRange(Date)` returning `[00:00:00.000, 23:59:59.999]` across `DiscoverViewModel`, `QuickRecordWidgetProvider`, and `RecordViewModel` (including 30-day anomaly window upper bound).
+- **CI, Release Workflow & Dependency Hygiene (`#12`, `e8f879e`, PRs `#18`–`#22`, `#24`)**:
+  - Added `adb wait-for-device` + `sys.boot_completed` + `pm path android` readiness polling to `android-migration-test.yml`, split Release/Debug steps in `release.yml`, grouped/bounded `dependabot.yml`, and expanded JVM tests to **27 suites / 181 tests**.
+
+### 中文
+
+- **Android 7 PIN 锁兼容降级与并发防抖（`#8`，`6796241`）**：
+  - 抽离共享 RFC 8018 `Pbkdf2Sha256` 派生工具（优先 `SecretKeyFactory`，在 Android 7.0/7.1 API 24–25 缺算法时自动降级纯 JCA `HmacSHA256`），由 `PinLockPolicy` 与 `BackupCipher` 共同复用。
+  - 在 `LockScreen` 与 `LockActivity` 补齐 `verifying` 禁用态、`PinVerifyGuard` 单飞闸门与 `finishOnce`，彻底消除快速双击导致的误计次与重复回调竞态。
+- **本地加密备份与云同步异常数据容错（`#9`，`7e40e9e`）**：
+  - `BackupArchiveManager` 与 `SyncBook` 新增 `resolveExpenseTimestamp` 确定性兜底（`exp.date` → 正向 `createdAt` → `0L`），并安全降级缺失转账目标账本与失效 `content://` / 丢失图片引用，不再阻塞整库备份与同步。
+- **账本重名校验、重命名与安全迁移删除（`#10`，`10287cf`）**：
+  - 在 `LedgerDao` 与 `ExpenseRepository` 强制去首尾空白且大小写不敏感的账本唯一性校验；在 `LedgerManageScreen` 补齐「重命名」与「安全删除并迁移账单/转账」弹窗（保护默认与唯一账本）。
+- **S3 Virtual-Hosted-Style 与 SigV4 支持（`#11` 第一阶段，`7e40e9e`）**：
+  - 在 `CloudSyncPolicy`、`CloudStorageClient`、`ProfileStore` 与 `SettingsScreen` 新增可选 `<bucket>.<host>` Virtual-Hosted-Style URL 与 AWS SigV4 规范主机/路径签名（默认保留 Path-Style 兼容，并补齐黄金单测）。
+- **单日 `BETWEEN` 边界修复（`#13`，`10287cf`）**：
+  - 统一 `ExpenseRepository.createDayRange(Date)` 返回 `[00:00:00.000, 23:59:59.999]`，修复 `DiscoverViewModel`、`QuickRecordWidgetProvider` 与 `RecordViewModel` 跨次日零点多算 1 毫秒的问题。
+- **CI、Release 流水线与依赖治理（`#12`，`e8f879e`，PR `#18`–`#22`、`#24`）**：
+  - 为 `android-migration-test.yml` 补齐模拟器 `sys.boot_completed` 与 `package` 服务就绪等待，拆分 `release.yml` Release/Debug 打包步骤，优化 `dependabot.yml` 分组与版本上限，JVM 单元测试扩充至 **27 套 / 181 项**。
+
+---
+
 ## v1.3.0-rc3 · 2026-12-18
 
 ### English
