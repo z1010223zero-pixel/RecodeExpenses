@@ -1,0 +1,147 @@
+name: Release Build
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag or release label (defaults to github.ref_name)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: Grant gradlew execute permission
+        run: chmod +x gradlew
+
+      - name: Accept Android SDK licenses and install platform 36.1
+        run: |
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [ -z "$sdk_root" ]; then
+            echo "ANDROID_HOME or ANDROID_SDK_ROOT must be set" >&2
+            exit 1
+          fi
+          set +o pipefail
+          sdkmanager_bin="$(command -v sdkmanager || find -L "$sdk_root/cmdline-tools" -maxdepth 3 \( -type f -o -type l \) -name sdkmanager 2>/dev/null | head -n 1)"
+          set -o pipefail
+          if [ -z "$sdkmanager_bin" ] || [ ! -x "$sdkmanager_bin" ]; then
+            echo "sdkmanager not found or not executable under PATH or $sdk_root/cmdline-tools" >&2
+            exit 1
+          fi
+          set +o pipefail
+          yes | "$sdkmanager_bin" --licenses >/dev/null
+          yes | "$sdkmanager_bin" "platforms;android-36.1"
+          set -o pipefail
+          if [ ! -d "$sdk_root/platforms/android-36.1" ]; then
+            echo "platforms;android-36.1 missing under $sdk_root/platforms" >&2
+            exit 1
+          fi
+
+      - name: Run unit tests gate
+        run: ./gradlew --no-daemon -Dorg.gradle.jvmargs="-Xmx2400m" :app:testDebugUnitTest
+
+      - name: Decode signing keystore if secrets are configured
+        id: signing
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASS" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASS" ]; then
+            echo "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/release.jks"
+            chmod 600 "$RUNNER_TEMP/release.jks"
+            echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build release APK, AAB, and debug APK
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: ./gradlew --no-daemon -Dorg.gradle.jvmargs="-Xmx2400m" :app:assembleRelease :app:bundleRelease :app:assembleDebug
+
+      - name: Verify APK signature when signed
+        if: steps.signing.outputs.signed == 'true'
+        run: |
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          apksigner_bin="$(command -v apksigner || find -L "$sdk_root/build-tools" -maxdepth 2 -name apksigner | sort -V | tail -n 1)"
+          if [ -z "$apksigner_bin" ]; then
+            echo "apksigner not found" >&2
+            exit 1
+          fi
+          "$apksigner_bin" verify --verbose --print-certs app/build/outputs/apk/release/app-release.apk
+
+      - name: Stage release artifacts and SHA256SUMS
+        id: stage
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          tag="${INPUT_TAG:-${GITHUB_REF_NAME}}"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if [[ "$tag" =~ -(rc|alpha|beta) ]]; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
+          mkdir -p dist
+          if [ "${{ steps.signing.outputs.signed }}" = "true" ]; then
+            cp app/build/outputs/apk/release/app-release.apk "dist/RecordExpenses-${tag}-release.apk"
+          else
+            cp app/build/outputs/apk/release/app-release-unsigned.apk "dist/RecordExpenses-${tag}-release-unsigned.apk"
+          fi
+          cp app/build/outputs/bundle/release/app-release.aab "dist/RecordExpenses-${tag}-release.aab"
+          cp app/build/outputs/apk/debug/app-debug.apk "dist/RecordExpenses-${tag}-debug.apk"
+          (cd dist && sha256sum RecordExpenses-* > SHA256SUMS.txt)
+          ls -lh dist/
+
+      - name: Upload workflow release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-dist-${{ steps.stage.outputs.tag }}
+          path: dist/
+          if-no-files-found: error
+
+      - name: Check whether GitHub Release already exists
+        id: check_release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.stage.outputs.tag }}
+        run: |
+          if gh release view "$TAG" -R "${{ github.repository }}" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish GitHub Release
+        if: |
+          steps.check_release.outputs.exists == 'false' &&
+          (steps.signing.outputs.signed == 'true' || github.event_name == 'workflow_dispatch')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.stage.outputs.tag }}
+          name: "RecordExpenses ${{ steps.stage.outputs.tag }}"
+          prerelease: ${{ steps.stage.outputs.prerelease == 'true' }}
+          generate_release_notes: true
+          files: dist/*

@@ -1,110 +1,78 @@
 # Release Guide
 
-这份文档用于说明当前项目的 APK 打包、签名和发布流程。
+This guide covers building, signing, verifying, and publishing Android APK and App Bundle (AAB) releases for `RecordExpenses`.
 
-## 当前产物
+## Build Artifacts
 
-构建产物（相对项目根目录，未随源码分发）：
+Generated outputs (relative to repository root, excluded from git):
 
-- 调试包：`app/build/outputs/apk/debug/app-debug.apk`
-- 已签名发布包：`app/build/outputs/apk/release/app-release.apk`
-- Android App Bundle：`app/build/outputs/bundle/release/app-release.aab`
+- Debug APK: `app/build/outputs/apk/debug/app-debug.apk` (uses `.debug` `applicationIdSuffix`)
+- Signed Release APK: `app/build/outputs/apk/release/app-release.apk`
+- Signed Android App Bundle: `app/build/outputs/bundle/release/app-release.aab`
 
-## 构建命令
+## Build & Verification Commands
 
-在项目根目录执行：
+Linux / macOS (use `.\gradlew.bat` on Windows PowerShell):
 
-```powershell
-.\gradlew.bat assembleDebug
-.\gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:connectedDebugAndroidTest
-.\gradlew.bat assembleRelease bundleRelease
+```bash
+./gradlew --no-daemon :app:lintDebug :app:testDebugUnitTest
+./gradlew --no-daemon :app:assembleDebug :app:assembleRelease :app:bundleRelease
+./gradlew --no-daemon :app:connectedDebugAndroidTest
 ```
 
-说明：
+Notes:
+- `assembleRelease` produces an R8-minified, resource-shrunk universal APK bundling the on-device ML Kit Chinese model and native libraries.
+- `bundleRelease` produces an AAB for store distribution (cannot be sideloaded directly as an APK).
+- `connectedDebugAndroidTest` requires a connected Android device or emulator.
 
-- `assembleDebug` 生成调试包
-- `connectedDebugAndroidTest` 需要独立的模拟器或测试设备。
-- `assembleRelease` 生成可安装的通用 APK，含各架构的本机中文识别模型。
-- `bundleRelease` 生成上架测试用 AAB，不可作为 APK 直接安装。请分别用 `apksigner verify --verbose --print-certs` 和 `jarsigner -verify` 校验签名。
+## Environment Requirements
 
-## 环境要求
+- **JDK 17+**
+- **Android SDK Platform `36.1`** installed (`compileSdk 36.1` / `targetSdk 36` / `minSdk 24`)
+- `ANDROID_HOME` configured, or `local.properties` containing `sdk.dir=/path/to/android-sdk`
 
-- JDK 17 及以上
-- Android SDK 平台 36.1 已安装
-- `local.properties` 中的 `sdk.dir` 指向可用 SDK
+## Release Signing Configuration
 
-## 当前签名配置
+[`app/build.gradle`](app/build.gradle) supports two signing sources for `signingConfigs.release` (never committed to git):
 
-项目已经接入本地 `release` 签名。
+### 1. Local `keystore.properties` (Recommended for Local Releases)
 
-相关文件：
+Create `keystore.properties` in the repository root alongside `recordexpenses-release.jks` (`chmod 600` on both):
 
-- Gradle 配置：[`app/build.gradle`](app/build.gradle)
-- 签名参数：`keystore.properties`
-- Keystore：项目根目录 `recordexpenses-release.jks`
+```properties
+storeFile=recordexpenses-release.jks
+storePassword=<your-store-password>
+keyAlias=recordexpenses
+keyPassword=<your-key-password>
+```
 
-当前签名参数结构：
+### 2. Environment Variables / GitHub Actions Secrets (CI Releases)
 
-- `storeFile`
-- `storePassword`
-- `keyAlias`
-- `keyPassword`
+When `keystore.properties` is absent, Gradle reads all four environment variables if set:
 
-## 当前签名用途
+- `ANDROID_KEYSTORE_PATH` — path to the decoded `.jks` file (in CI, decoded from `ANDROID_KEYSTORE_BASE64`)
+- `ANDROID_KEYSTORE_PASSWORD`
+- `ANDROID_KEY_ALIAS`
+- `ANDROID_KEY_PASSWORD`
 
-当前 keystore 是为这个项目本地生成的测试签名，适合：
+[`.github/workflows/release.yml`](.github/workflows/release.yml) automatically uses these four GitHub Repository Secrets when tagging `v*` releases.
 
-- 本地安装测试
-- 内部演示
-- 临时交付安装包
+## Verifying Artifacts Before Publishing
 
-不建议直接作为长期正式发布证书使用，原因是：
+```bash
+# Verify APK v2/v3 signature and inspect signing certificate SHA-256
+apksigner verify --verbose --print-certs app/build/outputs/apk/release/app-release.apk
 
-- 后续升级必须始终使用同一把签名证书
-- 如果 keystore 丢失，后续正式升级会受影响
+# Verify AAB JAR signature
+jarsigner -verify -verbose -certs app/build/outputs/bundle/release/app-release.aab
 
-## 正式发布建议
+# Generate & verify SHA256SUMS.txt
+sha256sum RecordExpenses-v*.apk RecordExpenses-v*.aab > SHA256SUMS.txt
+sha256sum -c SHA256SUMS.txt
+```
 
-如果要用于长期发布或交付真实用户，建议：
+## Security & Upgrade Continuity
 
-1. 先确定应用 ID、签名和升级策略。已分发的 APK 不能直接换用无关联证书覆盖升级。仅在确认发行路径后才创建或更换密钥。
-2. 替换 `keystore.properties` 中的签名参数
-3. 保证 `app/build.gradle` 中的签名路径与别名同步更新
-4. 对正式 keystore 做离线备份
-
-## 安全注意事项
-
-以下文件不应提交到远程仓库：
-
-- `recordexpenses-release.jks`
-- `keystore.properties`
-
-项目已经通过 [`.gitignore`](.gitignore) 排除了这些敏感文件。
-
-## 常见问题
-
-### 1. 为什么会生成 `app-release-unsigned.apk`
-
-当 `release` 未配置签名时，Gradle 默认产出未签名包。  
-当前项目已经接入签名，正常产物应为：
-
-- `app/build/outputs/apk/release/app-release.apk`
-
-### 2. 生成的 release APK 能不能直接安装
-
-当前的 `app/build/outputs/apk/release/app-release.apk` 是已签名包，可以直接安装到 Android 手机上。
-
-### 3. 后续修改签名应该改哪里
-
-优先修改：
-
-- `keystore.properties`
-- [`app/build.gradle`](app/build.gradle)
-
-## 推荐发布流程
-
-1. 确认代码已通过本地构建
-2. 执行 `.\gradlew.bat assembleRelease`
-3. 检查 `app/build/outputs/apk/release/app-release.apk` 是否生成
-4. 在真机上安装验证核心功能
-5. 再对外分发
+- **Never commit** `*.jks`, `*.keystore`, `keystore.properties`, or `local.properties` (all excluded in [`.gitignore`](.gitignore)).
+- **Back up your keystore offline**: Android enforces signing certificate continuity for in-place upgrades. Changing `applicationId` or losing the release keystore breaks direct upgrades for existing users.
+- If neither `keystore.properties` nor signing env vars are configured, Gradle outputs `app-release-unsigned.apk`, which cannot be installed directly on Android devices.

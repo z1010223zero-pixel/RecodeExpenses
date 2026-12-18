@@ -1,0 +1,19 @@
+# Default LF line endings for cross-platform consistency
+* text=auto eol=lf
+
+# Shell & Gradle wrappers
+gradlew text eol=lf
+*.sh text eol=lf
+*.bat text eol=crlf
+
+# Binary files
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.ico binary
+*.jar binary
+
+# Exclude internal scratch/review records from release source archives
+docs/p0-remaining/ export-ignore
+REVIEW_FIXES.md export-ignore

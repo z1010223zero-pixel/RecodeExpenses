@@ -11,6 +11,12 @@ if (keystorePropertiesFile.exists()) {
         keystoreProperties.load(stream)
     }
 }
+def envKeystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
+def envKeystorePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+def envKeyAlias = System.getenv("ANDROID_KEY_ALIAS")
+def envKeyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+def hasEnvSigning = envKeystorePath && envKeystorePassword && envKeyAlias && envKeyPassword
+def hasFileSigning = keystorePropertiesFile.exists()
 
 android {
     namespace 'com.example.recordexpenses'
@@ -39,11 +45,16 @@ android {
 
     signingConfigs {
         release {
-            if (keystorePropertiesFile.exists()) {
+            if (hasFileSigning) {
                 storeFile rootProject.file(keystoreProperties['storeFile'])
                 storePassword keystoreProperties['storePassword']
                 keyAlias keystoreProperties['keyAlias']
                 keyPassword keystoreProperties['keyPassword']
+            } else if (hasEnvSigning) {
+                storeFile file(envKeystorePath)
+                storePassword envKeystorePassword
+                keyAlias envKeyAlias
+                keyPassword envKeyPassword
             }
         }
     }
@@ -54,7 +65,7 @@ android {
         release {
             minifyEnabled true
             shrinkResources true
-            if (keystorePropertiesFile.exists()) {
+            if (hasFileSigning || hasEnvSigning) {
                 signingConfig signingConfigs.release
             }
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'

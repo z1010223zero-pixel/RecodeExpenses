@@ -2,11 +2,11 @@
 
 ## 1. 背景
 
-- 仓库：`/home/zero/code/RecodeExpenses`，分支 `refactor/p0-record-pipeline`（有未提交改动）。
+- 仓库：`RecodeExpenses`，分支 `refactor/p0-record-pipeline`（有未提交改动）。
 - 技术栈：Java + XML Views，Room 2.6.1，AGP 8.13.2，Kotlin 2.2.21，JDK 17 target。
 - P0-1（记录写入链路）已完成并过沙箱编译 + 5 个 JVM 单测：`RecordExpensesApp.kt`、`AppContainer.kt`、`domain/TransactionDraft.kt`、`domain/TransactionStore.kt`、`domain/RecordTransactionUseCase.kt`、`data/RoomTransactionStore.kt`。
-- 数据库当前 `version = 5`（[AppDatabase.java](file:///home/zero/code/RecodeExpenses/app/src/main/java/com/example/recordexpenses/database/AppDatabase.java)），迁移定义在 [DatabaseProvider.java](file:///home/zero/code/RecodeExpenses/app/src/main/java/com/example/recordexpenses/database/DatabaseProvider.java)。
-- 本机 16G 内存不足，**禁止在本机跑 Gradle / 模拟器**；验证统一走 InstaBox builder 沙箱（无 KVM，跑不了 instrumented 测试）。
+- 数据库当前 `version = 5`（[AppDatabase.java](../../app/src/main/java/com/example/recordexpenses/database/AppDatabase.java)），迁移定义在 [DatabaseProvider.java](../../app/src/main/java/com/example/recordexpenses/database/DatabaseProvider.java)。
+- 本机 16G 内存不足，**禁止在本机跑 Gradle / 模拟器**；验证统一走远程构建沙箱（无 KVM，跑不了 instrumented 测试）。
 - 未经用户确认不 commit / push。
 
 ## 2. 范围
@@ -28,7 +28,7 @@
 
 ## 3. 依赖变更
 
-文件：[app/build.gradle](file:///home/zero/code/RecodeExpenses/app/build.gradle)
+文件：[app/build.gradle](../../app/build.gradle)
 
 在 `dependencies` 中新增：
 
@@ -46,9 +46,9 @@ implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3'
 
 | 文件 | 实体 | 新增 `@Index` | 依据查询 |
 |---|---|---|---|
-| [Expense.java](file:///home/zero/code/RecodeExpenses/app/src/main/java/com/example/recordexpenses/model/Expense.java) | `expenses` | `(ledgerId, date)`、`(ledgerId, type, date)` | `ExpenseDao.getExpensesByLedgerAndDateRange`、`getTotalAmountByLedgerAndType`、`getExpensesByLedgerTypeAndDateRange`、`getCategoryStatsByLedgerAndType` |
-| [Journal.java](file:///home/zero/code/RecodeExpenses/app/src/main/java/com/example/recordexpenses/model/Journal.java) | `journals` | `(journalDate, kind)`、`(kind, updatedAt)` | `JournalDao.getByDateAndKind`、`listByDateRangeAndKind`、`listByKind` |
-| [JournalImage.java](file:///home/zero/code/RecodeExpenses/app/src/main/java/com/example/recordexpenses/model/JournalImage.java) | `journal_images` | `(journalId)` | `JournalImageDao.getByJournalId`、`countByJournalId`、`getMaxSortOrder` |
+| [Expense.java](../../app/src/main/java/com/example/recordexpenses/model/Expense.java) | `expenses` | `(ledgerId, date)`、`(ledgerId, type, date)` | `ExpenseDao.getExpensesByLedgerAndDateRange`、`getTotalAmountByLedgerAndType`、`getExpensesByLedgerTypeAndDateRange`、`getCategoryStatsByLedgerAndType` |
+| [Journal.java](../../app/src/main/java/com/example/recordexpenses/model/Journal.java) | `journals` | `(journalDate, kind)`、`(kind, updatedAt)` | `JournalDao.getByDateAndKind`、`listByDateRangeAndKind`、`listByKind` |
+| [JournalImage.java](../../app/src/main/java/com/example/recordexpenses/model/JournalImage.java) | `journal_images` | `(journalId)` | `JournalImageDao.getByJournalId`、`countByJournalId`、`getMaxSortOrder` |
 
 写法定稿示例：
 
@@ -82,8 +82,8 @@ implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3'
 
 ### 4.2 版本与迁移
 
-- [AppDatabase.java](file:///home/zero/code/RecodeExpenses/app/src/main/java/com/example/recordexpenses/database/AppDatabase.java)：`version = 5` → `version = 6`，`exportSchema` 改为 `true`；`app/build.gradle` 的 `defaultConfig` 配置 `room.schemaLocation = $projectDir/schemas`，导出 `6.json` 供一致性测试读取。
-- [DatabaseProvider.java](file:///home/zero/code/RecodeExpenses/app/src/main/java/com/example/recordexpenses/database/DatabaseProvider.java)：
+- [AppDatabase.java](../../app/src/main/java/com/example/recordexpenses/database/AppDatabase.java)：`version = 5` → `version = 6`，`exportSchema` 改为 `true`；`app/build.gradle` 的 `defaultConfig` 配置 `room.schemaLocation = $projectDir/schemas`，导出 `6.json` 供一致性测试读取。
+- [DatabaseProvider.java](../../app/src/main/java/com/example/recordexpenses/database/DatabaseProvider.java)：
   - 新增 `private static final Migration MIGRATION_5_6`，执行 5 条 `CREATE INDEX IF NOT EXISTS`。
   - SQL 抽成 `static final String[] MIGRATION_5_6_STATEMENTS`，迁移体循环执行；暴露 `public static Migration migration5To6()` 与 `public static String[] migration5To6Statements()`（后者供 JVM 一致性测试读取）。
   - `getDatabase()` 的 `addMigrations(...)` 追加 `MIGRATION_5_6`。
@@ -156,7 +156,7 @@ class AppViewModelFactory(private val container: AppContainer) : ViewModelProvid
 
 ### 5.3 容器
 
-[AppContainer.kt](file:///home/zero/code/RecodeExpenses/app/src/main/java/com/example/recordexpenses/AppContainer.kt) 新增：
+[AppContainer.kt](../../app/src/main/java/com/example/recordexpenses/AppContainer.kt) 新增：
 
 ```kotlin
 val journalRepository: JournalRepository by lazy { JournalRepository(appContext) }
@@ -165,13 +165,13 @@ val viewModelFactory: ViewModelProvider.Factory by lazy { AppViewModelFactory(th
 
 ## 6. 四个界面的替换点
 
-### 6.1 [RecordActivity.java](file:///home/zero/code/RecodeExpenses/app/src/main/java/com/example/recordexpenses/RecordActivity.java)
+### 6.1 [RecordActivity.java](../../app/src/main/java/com/example/recordexpenses/RecordActivity.java)
 
 - `onCreate`：`new ViewModelProvider(this, container.getViewModelFactory()).get(RecordViewModel.class)`，删除 `ExpenseRepository` 字段。
 - `loadCategories()`（当前 107–115 行）：`viewModel.loadCategories(currentType, loaded -> {...})`。
 - `saveExpense()`（当前 271–295 行）：`viewModel.save(currentType, amount, category.getName(), noteText, result -> {...}, error -> {...})`；成功分支保留 `Toast` + `setResult` + `finish()`。
 
-### 6.2 [DetailsScreenController.java](file:///home/zero/code/RecodeExpenses/app/src/main/java/com/example/recordexpenses/DetailsScreenController.java)
+### 6.2 [DetailsScreenController.java](../../app/src/main/java/com/example/recordexpenses/DetailsScreenController.java)
 
 - 构造器：`new ViewModelProvider(activity, factory).get(DetailsViewModel.class)`（factory 来自 `(RecordExpensesApp) activity.getApplication()`），删除 `ExpenseRepository` 字段。
 - `refresh()`（197–227）：`viewModel.loadMonth(selectedYear, selectedMonth, overview -> {...原 UI 逻辑...}, error -> isSwitchingMonth = false)`；日志移入回调用 UI 线程打印或保留在 VM 内（定稿：日志留在 VM 的 IO 段）。
@@ -179,12 +179,12 @@ val viewModelFactory: ViewModelProvider.Factory by lazy { AppViewModelFactory(th
 - `saveEditedExpense()`（328–338）：`viewModel.updateExpense(updatedExpense, () -> {...})`。
 - `deleteExpense()`（379–386）：`viewModel.deleteExpense(expense, () -> {...})`。
 
-### 6.3 [ChartsScreenController.java](file:///home/zero/code/RecodeExpenses/app/src/main/java/com/example/recordexpenses/ChartsScreenController.java)
+### 6.3 [ChartsScreenController.java](../../app/src/main/java/com/example/recordexpenses/ChartsScreenController.java)
 
 - 构造器：`new ViewModelProvider(activity, factory).get(ChartsViewModel.class)`，删除 `ExpenseRepository` 字段（静态常量 `TYPE_*` / `PERIOD_*` 仍用 `ExpenseRepository` 引用）。
 - `refresh()`（63–66）：`viewModel.loadChart(currentType, currentPeriod, data -> render(data))`。
 
-### 6.4 [DiscoverFragment.java](file:///home/zero/code/RecodeExpenses/app/src/main/java/com/example/recordexpenses/DiscoverFragment.java)
+### 6.4 [DiscoverFragment.java](../../app/src/main/java/com/example/recordexpenses/DiscoverFragment.java)
 
 - `onCreateView`：`new ViewModelProvider(this, factory).get(DiscoverViewModel.class)`，删除 `JournalRepository` 字段。
 - `loadDiaryAndInspiration()`（178–201）→ `viewModel.loadMonth(year, monthZero, true, bundle -> {...})`。
@@ -199,7 +199,7 @@ val viewModelFactory: ViewModelProvider.Factory by lazy { AppViewModelFactory(th
 
 ## 7. 验证（沙箱）
 
-`/home/zero/code/RecodeExpenses` 源码打包上传到 `/data/workspace/RecodeExpenses` 后执行：
+将源码同步至远程构建沙箱后执行：
 
 ```bash
 ./gradlew :app:testDebugUnitTest :app:assembleDebug --console=plain \

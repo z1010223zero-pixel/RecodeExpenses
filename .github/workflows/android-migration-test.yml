@@ -5,6 +5,10 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+concurrency:
+  group: android-checks-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   migration-androidTest:
     runs-on: ubuntu-latest
@@ -17,15 +21,36 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
 
       - name: Grant gradlew execute permission
         run: chmod +x gradlew
 
-      - name: Install Android SDK platform
-        run: sdkmanager "platforms;android-36.1"
+      - name: Accept Android SDK licenses and install platform 36.1
+        run: |
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [ -z "$sdk_root" ]; then
+            echo "ANDROID_HOME or ANDROID_SDK_ROOT must be set" >&2
+            exit 1
+          fi
+          set +o pipefail
+          sdkmanager_bin="$(command -v sdkmanager || find -L "$sdk_root/cmdline-tools" -maxdepth 3 \( -type f -o -type l \) -name sdkmanager 2>/dev/null | head -n 1)"
+          set -o pipefail
+          if [ -z "$sdkmanager_bin" ] || [ ! -x "$sdkmanager_bin" ]; then
+            echo "sdkmanager not found or not executable under PATH or $sdk_root/cmdline-tools" >&2
+            exit 1
+          fi
+          set +o pipefail
+          yes | "$sdkmanager_bin" --licenses >/dev/null
+          yes | "$sdkmanager_bin" "platforms;android-36.1"
+          set -o pipefail
+          if [ ! -d "$sdk_root/platforms/android-36.1" ]; then
+            echo "platforms;android-36.1 missing under $sdk_root/platforms" >&2
+            exit 1
+          fi
 
       - name: Run unit tests, lint and release build
-        run: ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleRelease
+        run: ./gradlew --no-daemon -Dorg.gradle.jvmargs="-Xmx2400m" :app:testDebugUnitTest :app:lintDebug :app:assembleRelease
 
       - name: Enable emulator acceleration
         run: sudo setfacl -m "u:$(whoami):rw" /dev/kvm
@@ -36,4 +61,4 @@ jobs:
           api-level: 34
           target: google_apis
           arch: x86_64
-          script: ./gradlew :app:connectedDebugAndroidTest
+          script: ./gradlew --no-daemon -Dorg.gradle.jvmargs="-Xmx2400m" :app:connectedDebugAndroidTest
