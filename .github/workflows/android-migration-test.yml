@@ -61,4 +61,11 @@ jobs:
           api-level: 34
           target: google_apis
           arch: x86_64
-          script: ./gradlew --no-daemon -Dorg.gradle.jvmargs="-Xmx2400m" :app:connectedDebugAndroidTest
+          script: |
+            adb wait-for-device
+            attempt=0; until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r\n')" = "1" ] && adb shell pm path android >/dev/null 2>&1; do attempt=$((attempt + 1)); if [ "$attempt" -ge 120 ]; then echo "Timed out waiting for emulator boot and package service" >&2; exit 1; fi; sleep 2; done
+            adb shell input keyevent 82
+            adb shell settings put global window_animation_scale 0
+            adb shell settings put global transition_animation_scale 0
+            adb shell settings put global animator_duration_scale 0
+            ./gradlew --no-daemon -Dorg.gradle.jvmargs="-Xmx2400m" :app:connectedDebugAndroidTest

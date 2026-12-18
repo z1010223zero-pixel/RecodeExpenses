@@ -74,12 +74,15 @@ jobs:
             echo "signed=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Build release APK, AAB, and debug APK
+      - name: Build release APK and AAB
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: ./gradlew --no-daemon -Dorg.gradle.jvmargs="-Xmx2400m" :app:assembleRelease :app:bundleRelease :app:assembleDebug
+        run: ./gradlew --no-daemon -Dorg.gradle.jvmargs="-Xmx2400m" :app:assembleRelease :app:bundleRelease
+
+      - name: Build debug APK
+        run: ./gradlew --no-daemon -Dorg.gradle.jvmargs="-Xmx2400m" :app:assembleDebug
 
       - name: Verify APK signature when signed
         if: steps.signing.outputs.signed == 'true'
