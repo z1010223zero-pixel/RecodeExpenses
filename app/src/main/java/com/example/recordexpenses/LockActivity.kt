@@ -6,17 +6,22 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.lifecycle.lifecycleScope
 import com.example.recordexpenses.domain.PinLockPolicy
+import com.example.recordexpenses.domain.PinVerifyGuard
 import com.example.recordexpenses.domain.PinVerifyOutcome
 import com.example.recordexpenses.ui.lock.LockScreen
 import com.example.recordexpenses.ui.theme.RecordExpensesTheme
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** 启动密码校验页：Compose 迁移版，验证通过后进入主导航。 */
 class LockActivity : ComponentActivity() {
 
     private lateinit var profileStore: ProfileStore
+    private val verifyGuard = PinVerifyGuard()
+    private val finishOnce = AtomicBoolean(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -34,41 +39,80 @@ class LockActivity : ComponentActivity() {
                     verifyPin = { pin, onResult -> verifyAsync(pin, onResult) },
                     initialFailCount = profileStore.getPinFailCount(),
                     initialLockoutUntilMs = profileStore.getPinLockoutUntil(),
-                    onUnlock = {
-                        setResult(RESULT_OK)
-                        finish()
-                    }
+                    onUnlock = { completeUnlock() }
                 )
             }
         }
     }
 
+    private fun completeUnlock() {
+        if (!finishOnce.compareAndSet(false, true)) {
+            return
+        }
+        if (!isFinishing && !isDestroyed) {
+            setResult(RESULT_OK)
+            finish()
+        }
+    }
+
     private fun verifyAsync(pin: String, onResult: (PinVerifyOutcome) -> Unit) {
-        lifecycleScope.launch(Dispatchers.IO) {
-            val stored = profileStore.getPinHash() ?: ""
-            val ok = PinLockPolicy.verify(pin, stored)
-            var failCount = profileStore.getPinFailCount()
-            var lockoutUntil = profileStore.getPinLockoutUntil()
-            if (ok) {
-                // 历史无盐摘要验证成功后透明升级为加盐格式
-                if (!PinLockPolicy.hasSaltedFormat(stored)) {
-                    profileStore.setPinHash(PinLockPolicy.hash(pin))
+        if (isFinishing || isDestroyed) {
+            return
+        }
+        val token = verifyGuard.tryAcquire()
+        if (token == 0L) {
+            return
+        }
+        val job = lifecycleScope.launch(Dispatchers.IO) {
+            var outcome: PinVerifyOutcome? = null
+            try {
+                val stored = profileStore.getPinHash() ?: ""
+                val currentFailCount = profileStore.getPinFailCount()
+                val currentLockoutUntil = profileStore.getPinLockoutUntil()
+                val evaluation = PinLockPolicy.evaluateAttempt(
+                    pin = pin,
+                    storedHash = stored,
+                    currentFailCount = currentFailCount,
+                    currentLockoutUntilMs = currentLockoutUntil,
+                    nowMs = System.currentTimeMillis()
+                )
+                if (!evaluation.blockedByLockout) {
+                    if (evaluation.outcome.success) {
+                        // 历史无盐摘要验证成功后透明升级为加盐格式，并仅在验证成功后清理退避状态
+                        evaluation.upgradedPinHash?.let { profileStore.setPinHash(it) }
+                        profileStore.setPinFailCount(0)
+                        profileStore.setPinLockoutUntil(0L)
+                    } else {
+                        profileStore.setPinFailCount(evaluation.outcome.failCount)
+                        if (evaluation.outcome.lockoutUntilMs != currentLockoutUntil) {
+                            profileStore.setPinLockoutUntil(evaluation.outcome.lockoutUntilMs)
+                        }
+                    }
                 }
-                failCount = 0
-                lockoutUntil = 0L
-                profileStore.setPinFailCount(0)
-                profileStore.setPinLockoutUntil(0L)
-            } else {
-                failCount++
-                profileStore.setPinFailCount(failCount)
-                val lockout = PinLockPolicy.lockoutMillisFor(failCount)
-                if (lockout > 0) {
-                    lockoutUntil = System.currentTimeMillis() + lockout
-                    profileStore.setPinLockoutUntil(lockoutUntil)
+                outcome = evaluation.outcome
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                val safeFailCount = runCatching { profileStore.getPinFailCount() }.getOrDefault(0)
+                val safeLockoutUntil = runCatching { profileStore.getPinLockoutUntil() }.getOrDefault(0L)
+                outcome = PinVerifyOutcome(false, safeFailCount, safeLockoutUntil)
+            } finally {
+                if (outcome == null) {
+                    verifyGuard.release(token, succeeded = false)
                 }
             }
+
+            val resolvedOutcome = outcome ?: return@launch
             withContext(Dispatchers.Main) {
-                onResult(PinVerifyOutcome(ok, failCount, lockoutUntil))
+                verifyGuard.release(token, succeeded = resolvedOutcome.success)
+                if (!isFinishing && !isDestroyed) {
+                    onResult(resolvedOutcome)
+                }
+            }
+        }
+        job.invokeOnCompletion { cause ->
+            if (cause != null) {
+                verifyGuard.release(token, succeeded = false)
             }
         }
     }
