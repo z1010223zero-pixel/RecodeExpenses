@@ -117,7 +117,7 @@ dependencies {
     implementation 'androidx.work:work-runtime:2.9.0'
     
     // Room Database
-    implementation 'androidx.room:room-runtime:2.6.1'
+    implementation 'androidx.room:room-runtime:2.8.5'
     annotationProcessor 'androidx.room:room-compiler:2.6.1'
     
     // Chart Library
