@@ -59,19 +59,11 @@ class QuickRecordWidgetProvider : AppWidgetProvider() {
                     val month = now.get(Calendar.MONTH)
                     val overview = repo.getMonthOverview(year, month)
 
-                    val dayStart = Calendar.getInstance().apply {
-                        set(Calendar.HOUR_OF_DAY, 0)
-                        set(Calendar.MINUTE, 0)
-                        set(Calendar.SECOND, 0)
-                        set(Calendar.MILLISECOND, 0)
-                    }
-                    val dayEnd = (dayStart.clone() as Calendar).apply {
-                        add(Calendar.DAY_OF_YEAR, 1)
-                    }
+                    val dayRange = ExpenseRepository.createDayRange(now.time)
                     val todayTotals = repo.getDailyIncomeExpense(
                         overview.activeLedgerId,
-                        dayStart.time,
-                        dayEnd.time
+                        dayRange.start,
+                        dayRange.end
                     )
                     val todayExpense = todayTotals[1]
                     val remainDays = BudgetPolicy.remainingDaysInMonth(year, month)

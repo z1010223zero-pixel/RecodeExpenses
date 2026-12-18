@@ -31,4 +31,22 @@ class LedgerManagementViewModel(
     fun switchLedger(ledgerId: Long, onDone: Runnable, onError: Consumer<Throwable>) {
         launchIo(onError, { repository.setActiveLedger(ledgerId) }) { onDone.run() }
     }
+
+    fun renameLedger(
+        ledgerId: Long,
+        newName: String,
+        onDone: Runnable,
+        onError: Consumer<Throwable>
+    ) {
+        launchIo(onError, { repository.renameLedger(ledgerId, newName) }) { onDone.run() }
+    }
+
+    fun deleteLedger(
+        ledgerId: Long,
+        targetLedgerId: Long,
+        onDone: Runnable,
+        onError: Consumer<Throwable>
+    ) {
+        launchIo(onError, { repository.deleteLedger(ledgerId, targetLedgerId) }) { onDone.run() }
+    }
 }

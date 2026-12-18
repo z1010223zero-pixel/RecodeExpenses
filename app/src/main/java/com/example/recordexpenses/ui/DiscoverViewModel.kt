@@ -6,7 +6,6 @@ import com.example.recordexpenses.JournalRepository
 import com.example.recordexpenses.model.Journal
 import com.example.recordexpenses.model.JournalImage
 import java.text.SimpleDateFormat
-import java.util.Calendar
 import java.util.Locale
 import java.util.function.Consumer
 
@@ -123,16 +122,9 @@ class DiscoverViewModel(
         launchIo(onError, {
             val dayFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US)
             val parsed = dayFormat.parse(journalDate) ?: throw IllegalArgumentException("bad journalDate")
-            val dayStart = Calendar.getInstance().apply {
-                time = parsed
-                set(Calendar.HOUR_OF_DAY, 0)
-                set(Calendar.MINUTE, 0)
-                set(Calendar.SECOND, 0)
-                set(Calendar.MILLISECOND, 0)
-            }
-            val dayEnd = (dayStart.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 1) }
+            val dayRange = ExpenseRepository.createDayRange(parsed)
             val ledgerId = expenseRepository.resolveActiveLedgerId()
-            val totals = expenseRepository.getDailyIncomeExpense(ledgerId, dayStart.time, dayEnd.time)
+            val totals = expenseRepository.getDailyIncomeExpense(ledgerId, dayRange.start, dayRange.end)
             DailySummary(totals[0], totals[1])
         }) { onResult.accept(it) }
     }
