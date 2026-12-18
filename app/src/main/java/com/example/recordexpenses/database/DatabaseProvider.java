@@ -228,13 +228,22 @@ public class DatabaseProvider {
         return MIGRATION_7_8_STATEMENTS.clone();
     }
 
+    static final String[] MIGRATION_8_9_STATEMENTS = {
+            "CREATE TABLE expenses_v9 (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, "
+                    + "ledgerId INTEGER NOT NULL, category TEXT, amountCents INTEGER NOT NULL, type INTEGER NOT NULL, "
+                    + "date INTEGER, note TEXT, accountName TEXT, source TEXT, status TEXT, createdAt TEXT, "
+                    + "updatedAt TEXT, toLedgerId INTEGER, tags TEXT)",
+            "DROP TABLE expenses",
+            "ALTER TABLE expenses_v9 RENAME TO expenses",
+            "CREATE INDEX index_expenses_ledgerId_date ON expenses(ledgerId, date)",
+            "CREATE INDEX index_expenses_ledgerId_type_date ON expenses(ledgerId, type, date)",
+            "CREATE TABLE sync_checkpoint (scope TEXT NOT NULL PRIMARY KEY, state TEXT NOT NULL)"
+    };
+
     private static final Migration MIGRATION_8_9 = new Migration(8, 9) {
         @Override
         public void migrate(SupportSQLiteDatabase db) {
-            db.execSQL("CREATE TABLE expenses_v9 (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, "
-                    + "ledgerId INTEGER NOT NULL, category TEXT, amountCents INTEGER NOT NULL, type INTEGER NOT NULL, "
-                    + "date INTEGER, note TEXT, accountName TEXT, source TEXT, status TEXT, createdAt TEXT, "
-                    + "updatedAt TEXT, toLedgerId INTEGER, tags TEXT)");
+            db.execSQL(MIGRATION_8_9_STATEMENTS[0]);
             // 逐笔使用与新写入相同的十进制舍入，避免 SQLite 的 1.005 * 100 二进制误差。
             try (android.database.Cursor rows = db.query("SELECT id, amount FROM expenses");
                  androidx.sqlite.db.SupportSQLiteStatement insert = db.compileStatement(
@@ -250,15 +259,17 @@ public class DatabaseProvider {
             } catch (java.io.IOException error) {
                 throw new IllegalStateException("迁移金额失败", error);
             }
-            db.execSQL("DROP TABLE expenses");
-            db.execSQL("ALTER TABLE expenses_v9 RENAME TO expenses");
-            db.execSQL("CREATE INDEX index_expenses_ledgerId_date ON expenses(ledgerId, date)");
-            db.execSQL("CREATE INDEX index_expenses_ledgerId_type_date ON expenses(ledgerId, type, date)");
-            db.execSQL("CREATE TABLE sync_checkpoint (scope TEXT NOT NULL PRIMARY KEY, state TEXT NOT NULL)");
+            for (int i = 1; i < MIGRATION_8_9_STATEMENTS.length; i++) {
+                db.execSQL(MIGRATION_8_9_STATEMENTS[i]);
+            }
         }
     };
 
     public static Migration migration8To9() { return MIGRATION_8_9; }
+
+    public static String[] migration8To9Statements() {
+        return MIGRATION_8_9_STATEMENTS.clone();
+    }
 
     public static synchronized AppDatabase getDatabase(Context context) {
         if (database == null) {

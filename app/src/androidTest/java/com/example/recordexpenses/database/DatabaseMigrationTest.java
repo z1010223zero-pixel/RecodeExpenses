@@ -19,7 +19,7 @@ import org.junit.runner.RunWith;
  *
  * <p>不使用 MigrationTestHelper，因为它依赖 app/schemas 下每个历史版本的导出 schema，
  * 而仓库从未导出过 v1~v5 的 schema。这里的做法是：先用原生 SQLite 建出旧库并写入样本，
- * 再通过 Room.databaseBuilder 打开，由 Room 依次执行 1→2→…→6 并在打开时校验最终表结构。</p>
+ * 再通过 Room.databaseBuilder 打开，由 Room 依次执行 1→2→…→9 并在打开时校验最终表结构。</p>
  */
 @RunWith(AndroidJUnit4.class)
 public class DatabaseMigrationTest {

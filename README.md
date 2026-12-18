@@ -64,7 +64,7 @@
 ## 技术栈
 
 - **语言**：Java 17 + Kotlin 2.2.21
-- **UI**：Jetpack Compose（BOM `2024.06.00`，Material 3）+ MPAndroidChart（`AndroidView` 互操作）+ RemoteViews AppWidget
+- **UI**：Jetpack Compose（BOM `2024.12.01`，Material 3）+ MPAndroidChart（`AndroidView` 互操作）+ RemoteViews AppWidget
 - **架构**：`Activity/Fragment + Compose Screen + ViewModel + UseCase + Repository + Room`
 - **数据库**：Room 2.6.1（当前 `version = 9`，导出 Schema 位于 `app/schemas/`）
 - **后台任务**：WorkManager 2.9.0 + Coroutines 1.7.3 + ProcessLifecycleOwner
@@ -100,6 +100,9 @@
 ./gradlew :app:assembleDebug :app:assembleRelease :app:bundleRelease
 ./gradlew :app:connectedDebugAndroidTest
 ```
+
+- **纯 JVM 单元测试（`:app:testDebugUnitTest`，24 个测试套件 / 156 项用例）**：覆盖 `domain/*Policy` 领域策略、`MoneyMath` 分级定点运算、`CsvExpenseParser` / `CsvRetryEngine` / `DataTransferManager` 导入导出与重试、`Migration5To6Test`–`Migration8To9Test` Schema 与迁移校验，以及 `ArchiveIO` / `BackupCipher` / `StreamingBackupTest` 加密备份。
+- **GitHub Actions CI**：[android-ci.yml](.github/workflows/android-ci.yml) 在 `push`（`main`、`ai-team/**`）与 `pull_request` 自动执行 `:app:testDebugUnitTest :app:assembleDebug` 并上传测试报告与 Debug APK；[android-migration-test.yml](.github/workflows/android-migration-test.yml) 负责 PR 迁移与仪器化回归。
 
 ## 参考文档
 
