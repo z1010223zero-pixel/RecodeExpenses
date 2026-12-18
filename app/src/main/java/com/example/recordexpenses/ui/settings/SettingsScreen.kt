@@ -507,6 +507,7 @@ private fun CloudSyncConfigDialog(
     onDismiss: () -> Unit,
     onConfirm: (String, String, String, String, String, String, String, Boolean) -> Unit
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     var protocol by remember {
         mutableStateOf(initialConfig?.protocol ?: ProfileStore.CLOUD_PROTOCOL_NUTSTORE)
     }
@@ -525,6 +526,9 @@ private fun CloudSyncConfigDialog(
             initialConfig?.remotePath?.ifEmpty { CloudSyncPolicy.DEFAULT_REMOTE_PATH }
                 ?: CloudSyncPolicy.DEFAULT_REMOTE_PATH
         )
+    }
+    var useVirtualHostedStyle by remember {
+        mutableStateOf(initialConfig?.useVirtualHostedStyle ?: false)
     }
     val autoSync = initialConfig?.autoSyncEnabled ?: false
 
@@ -666,6 +670,32 @@ private fun CloudSyncConfigDialog(
                             shape = RoundedCornerShape(14.dp)
                         )
                     }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "使用 Virtual-Hosted-Style 域名",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                "阿里云 OSS / 腾讯云 COS 请开启（<bucket>.<host>）；MinIO / R2 默认关闭（Path-Style）",
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Switch(
+                            checked = useVirtualHostedStyle,
+                            onCheckedChange = { useVirtualHostedStyle = it }
+                        )
+                    }
                 }
 
                 OutlinedTextField(
@@ -686,6 +716,11 @@ private fun CloudSyncConfigDialog(
         },
         confirmButton = {
             TextButton(onClick = {
+                if (protocol == ProfileStore.CLOUD_PROTOCOL_S3 &&
+                    (endpoint.isBlank() || endpoint.trim().startsWith("https://", ignoreCase = true))
+                ) {
+                    runCatching { ProfileStore(context).setS3VirtualHostedStyle(useVirtualHostedStyle) }
+                }
                 onConfirm(protocol, endpoint, username, secret, bucket, region, remotePath, autoSync)
             }) {
                 Text(stringResource(R.string.confirm), fontWeight = FontWeight.Bold)

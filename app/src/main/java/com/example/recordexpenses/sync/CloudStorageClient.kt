@@ -157,7 +157,8 @@ object CloudStorageClient {
             accessKey = config.username,
             secretKey = config.secret,
             payloadBytes = zipBytes,
-            amzDate = currentAmzDate()
+            amzDate = currentAmzDate(),
+            useVirtualHostedStyle = config.useVirtualHostedStyle
         )
         val conn = connection(signed.url).apply {
             instanceFollowRedirects = false
@@ -198,7 +199,8 @@ object CloudStorageClient {
             accessKey = config.username,
             secretKey = config.secret,
             payloadBytes = ByteArray(0),
-            amzDate = currentAmzDate()
+            amzDate = currentAmzDate(),
+            useVirtualHostedStyle = config.useVirtualHostedStyle
         )
         val conn = connection(signed.url).apply {
             instanceFollowRedirects = false

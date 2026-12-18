@@ -4,23 +4,35 @@ import android.content.Context
 import android.net.Uri
 import com.example.recordexpenses.database.DatabaseProvider
 import com.example.recordexpenses.model.Expense
+import com.example.recordexpenses.model.ExpenseImage
 import com.example.recordexpenses.model.Journal
 import com.example.recordexpenses.model.JournalImage
+import com.example.recordexpenses.model.Ledger
 import org.json.JSONArray
 import org.json.JSONObject
-import com.example.recordexpenses.model.ExpenseImage
-import java.util.Date
-import java.util.UUID
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
-import java.io.OutputStream
 import java.io.IOException
+import java.io.OutputStream
+import java.net.URI
+import java.text.ParsePosition
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+import java.util.UUID
+import java.util.concurrent.Callable
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 /** 本地加密归档与旧版 ZIP 合并恢复；云端使用独立的同步协议。 */
-class BackupArchiveManager(private val context: Context) {
+class BackupArchiveManager private constructor(
+    private val appContext: Context?,
+    private val imagesDir: File,
+    private val cacheDir: File,
+    private val store: Store
+) {
 
     data class BackupRestoreSummary(
         val expenseCount: Int,
@@ -28,21 +40,70 @@ class BackupArchiveManager(private val context: Context) {
         val imageCount: Int
     )
 
-    private val appContext = context.applicationContext
-    private val dataTransferManager = DataTransferManager(appContext)
-    private val expenseRepository = ExpenseRepository(appContext)
-    private val database = DatabaseProvider.getDatabase(appContext)
+    internal interface Store {
+        fun <T> runInTransaction(block: () -> T): T
+        fun allExpenses(): List<Expense>
+        fun allLedgers(): List<Ledger>
+        fun createLedger(name: String): Long
+        fun insertExpense(expense: Expense): Long
+        fun allExpenseImages(): List<ExpenseImage>
+        fun insertExpenseImages(images: List<ExpenseImage>)
+        fun allJournals(): List<Journal>
+        fun journalImagesByJournalIds(ids: List<Long>): List<JournalImage>
+        fun insertJournal(journal: Journal): Long
+        fun insertJournalImage(image: JournalImage)
+        fun buildFullCsvString(expenses: List<Expense>): String
+    }
+
+    private class AndroidStore(appContext: Context) : Store {
+        private val dataTransferManager = DataTransferManager(appContext)
+        private val expenseRepository = ExpenseRepository(appContext)
+        private val database = DatabaseProvider.getDatabase(appContext)
+
+        override fun <T> runInTransaction(block: () -> T): T =
+            database.runInTransaction(Callable { block() })
+
+        override fun allExpenses(): List<Expense> = database.expenseDao().allExpenses
+        override fun allLedgers(): List<Ledger> = expenseRepository.allLedgers
+        override fun createLedger(name: String): Long = expenseRepository.createLedger(name)
+        override fun insertExpense(expense: Expense): Long = database.expenseDao().insertExpense(expense)
+        override fun allExpenseImages(): List<ExpenseImage> = database.expenseImageDao().allImages
+        override fun insertExpenseImages(images: List<ExpenseImage>) =
+            database.expenseImageDao().insertExpenseImages(images)
+        override fun allJournals(): List<Journal> = database.journalDao().allJournals
+        override fun journalImagesByJournalIds(ids: List<Long>): List<JournalImage> =
+            database.journalImageDao().getByJournalIds(ids)
+        override fun insertJournal(journal: Journal): Long = database.journalDao().insertJournal(journal)
+        override fun insertJournalImage(image: JournalImage) = database.journalImageDao().insertJournalImage(image)
+        override fun buildFullCsvString(expenses: List<Expense>): String =
+            dataTransferManager.buildFullCsvString(expenses)
+    }
+
+    constructor(context: Context) : this(
+        appContext = context.applicationContext,
+        imagesDir = File(context.applicationContext.filesDir, "images"),
+        cacheDir = context.applicationContext.cacheDir,
+        store = AndroidStore(context.applicationContext)
+    )
+
+    internal constructor(imagesDir: File, cacheDir: File, store: Store) : this(
+        appContext = null,
+        imagesDir = imagesDir,
+        cacheDir = cacheDir,
+        store = store
+    )
 
     fun exportBackupZip(targetUri: Uri): BackupRestoreSummary {
-        val password = ProfileStore(appContext).backupPassword
+        val context = checkNotNull(appContext) { "BackupArchiveManager requires Context for Uri export" }
+        val password = ProfileStore(context).backupPassword
         require(password.isNotBlank()) { "请先设置备份口令" }
         // 先完成加密再打开目标文件，避免源图缺失或本机空间不足时截断已有备份。
-        val temp = File.createTempFile("export-", ".rebk", appContext.cacheDir)
+        val temp = File.createTempFile("export-", ".rebk", cacheDir)
         try {
             val summary = temp.outputStream().buffered().use {
                 writeZip(BackupCipher.encryptingStream(it, password), ArchiveIO.MAX_LOCAL)
             }
-            val output = appContext.contentResolver.openOutputStream(targetUri, "wt")
+            val output = context.contentResolver.openOutputStream(targetUri, "wt")
                 ?: error("无法打开备份输出流")
             output.use { out -> temp.inputStream().use { it.copyTo(out) } }
             return summary
@@ -63,36 +124,43 @@ class BackupArchiveManager(private val context: Context) {
         val names = linkedSetOf<String>()
         var expenseCount = 0
         var journalCount = 0
-        database.runInTransaction {
-            val expenses = database.expenseDao().allExpenses
+        store.runInTransaction {
+            val expenses = store.allExpenses()
             expenseCount = expenses.size
-            val ledgers = expenseRepository.allLedgers.associate { it.id to it.name }
-            val receipts = database.expenseImageDao().allImages.groupBy { it.expenseId }
+            val ledgers = store.allLedgers().associate { it.id to it.name }
+            val receipts = store.allExpenseImages().groupBy { it.expenseId }
             val details = JSONArray()
+            val sanitizedExpenses = ArrayList<Expense>(expenses.size)
             for (exp in expenses) {
-                val files = receipts[exp.id].orEmpty().map { localName(it.uri) }
+                val files = receipts[exp.id].orEmpty().mapNotNull {
+                    resolveExportableImageName(it.uri, imagesDir)
+                }
                 names.addAll(files)
-                val target = if (exp.type == CsvExpenseParser.TYPE_TRANSFER) {
-                    requireNotNull(ledgers[exp.toLedgerId]) { "转账目标账本不存在" }
-                } else ""
+                val target = resolveTransferTargetName(exp, ledgers)
+                val resolvedTime = resolveExpenseTimestamp(exp)
+                sanitizedExpenses.add(sanitizeExpenseForCsv(exp, resolvedTime, target))
                 details.put(JSONObject().apply {
                     put("target", target)
                     put("account", exp.accountName.orEmpty())
                     put("note", exp.note.orEmpty())
-                    put("time", requireNotNull(exp.date).time)
+                    put("time", resolvedTime)
                     put("receipts", JSONArray(files))
                 })
             }
-            val journals = database.journalDao().allJournals
+            val journals = store.allJournals()
             journalCount = journals.size
             val images = journals.map { it.id }.chunked(900)
-                .flatMap { database.journalImageDao().getByJournalIds(it) }
-            images.forEach { names.add(localName(it.uri)) }
-            texts[ENTRY_EXPENSES_CSV] = dataTransferManager.buildFullCsvString(expenses).toByteArray()
-            texts[ENTRY_JOURNALS_JSON] = buildJournalsJson(journals, images.groupBy { it.journalId }).toByteArray()
+                .flatMap { store.journalImagesByJournalIds(it) }
+            val validJournalImages = linkedMapOf<Long, MutableList<Pair<JournalImage, String>>>()
+            for (img in images) {
+                val fileName = resolveExportableImageName(img.uri, imagesDir) ?: continue
+                names.add(fileName)
+                validJournalImages.getOrPut(img.journalId) { mutableListOf() }.add(img to fileName)
+            }
+            texts[ENTRY_EXPENSES_CSV] = store.buildFullCsvString(sanitizedExpenses).toByteArray()
+            texts[ENTRY_JOURNALS_JSON] = buildJournalsJson(journals, validJournalImages).toByteArray()
             texts[ENTRY_DETAILS] = details.toString().toByteArray()
         }
-        val imagesDir = File(appContext.filesDir, "images")
         val imageFiles = names.map { File(imagesDir, it) }
         require(imageFiles.all { it.isFile && it.length() > 0 }) { "图片缺失，未生成不完整备份" }
         require(names.size + texts.size <= 4096 && texts.values.all { it.size <= ArchiveIO.MAX_TEXT }
@@ -120,14 +188,34 @@ class BackupArchiveManager(private val context: Context) {
         )
     }
 
-    private fun localName(uri: String): String {
-        val parsed = Uri.parse(uri)
-        require(parsed.scheme == "file") { "图片还未保存到本地" }
-        return ArchiveIO.imageName(requireNotNull(parsed.lastPathSegment))
+    private fun sanitizeExpenseForCsv(exp: Expense, resolvedTime: Long, resolvedTarget: String): Expense {
+        val copy = Expense(
+            exp.ledgerId,
+            exp.category,
+            exp.amount,
+            exp.type,
+            exp.date ?: Date(resolvedTime),
+            exp.note,
+            exp.accountName,
+            exp.source,
+            exp.status,
+            exp.createdAt,
+            exp.updatedAt
+        )
+        copy.id = exp.id
+        copy.amountCents = exp.amountCents
+        copy.tags = exp.tags
+        copy.toLedgerId = if (exp.type == CsvExpenseParser.TYPE_TRANSFER && resolvedTarget.isNotEmpty()) {
+            exp.toLedgerId
+        } else {
+            null
+        }
+        return copy
     }
 
     fun restoreBackupZip(sourceUri: Uri): BackupRestoreSummary {
-        val inputStream = appContext.contentResolver.openInputStream(sourceUri)
+        val context = checkNotNull(appContext) { "BackupArchiveManager requires Context for Uri restore" }
+        val inputStream = context.contentResolver.openInputStream(sourceUri)
             ?: throw IllegalStateException("无法读取备份文件")
         return inputStream.buffered().use { input ->
             input.mark(8)
@@ -135,7 +223,7 @@ class BackupArchiveManager(private val context: Context) {
             java.io.DataInputStream(input).readFully(header)
             input.reset()
             if (header.contentEquals(BackupCipher.streamMagic)) {
-                val password = ProfileStore(appContext).backupPassword
+                val password = ProfileStore(context).backupPassword
                 mergeStaged { stage ->
                     try {
                         BackupCipher.decryptingStream(input, password).use { plain ->
@@ -148,7 +236,7 @@ class BackupArchiveManager(private val context: Context) {
             } else {
                 val bytes = ArchiveIO.read(input, BackupCipher.MAX_BYTES)
                 val legacy = header[0] == 80.toByte() && header[1] == 75.toByte()
-                mergeFromZipBytes(if (legacy) bytes else BackupCipher.decrypt(bytes, ProfileStore(appContext).backupPassword))
+                mergeFromZipBytes(if (legacy) bytes else BackupCipher.decrypt(bytes, ProfileStore(context).backupPassword))
             }
         }
     }
@@ -158,8 +246,7 @@ class BackupArchiveManager(private val context: Context) {
     }
 
     private fun mergeStaged(unpack: (File) -> Map<String, String>): BackupRestoreSummary {
-        val imagesDir = File(appContext.filesDir, "images")
-        val stage = File(appContext.cacheDir, "restore-" + UUID.randomUUID())
+        val stage = File(cacheDir, "restore-" + UUID.randomUUID())
         check(stage.mkdir())
         val added = mutableListOf<File>()
         try {
@@ -173,9 +260,10 @@ class BackupArchiveManager(private val context: Context) {
             val available = stage.listFiles().orEmpty().associateBy { it.name }
             val validated = mutableSetOf<String>()
             fun imageUri(name: String): String {
-                val src = requireNotNull(available[ArchiveIO.imageName(name)]) { "备份缺少引用的图片" }
-                val dest = File(imagesDir, name)
-                if (!validated.add(name)) return Uri.fromFile(dest).toString()
+                val safeName = ArchiveIO.imageName(name)
+                val src = requireNotNull(available[safeName]) { "备份缺少引用的图片" }
+                val dest = File(imagesDir, safeName)
+                if (!validated.add(safeName)) return toFileUriString(dest)
                 require(src.length() > 0) { "备份图片为空" }
                 if (!dest.exists()) {
                     check(src.renameTo(dest)) { "无法恢复图片" }
@@ -185,13 +273,13 @@ class BackupArchiveManager(private val context: Context) {
                         "图片文件名冲突，恢复已取消"
                     }
                 }
-                return Uri.fromFile(dest).toString()
+                return toFileUriString(dest)
             }
             var expenses = 0
             var journalCount = 0
-            database.runInTransaction {
-                expenses = mergeExpenses(records.drop(1), details, ::imageUri)
-                journalCount = mergeJournals(journals, ::imageUri)
+            store.runInTransaction {
+                expenses = mergeExpenses(records.drop(1), details, available.keys, ::imageUri)
+                journalCount = mergeJournals(journals, available.keys, ::imageUri)
             }
             return BackupRestoreSummary(expenses, journalCount, added.size)
         } catch (error: Exception) {
@@ -208,34 +296,47 @@ class BackupArchiveManager(private val context: Context) {
         return hash.digest()
     }
 
-    private fun mergeExpenses(records: List<String>, details: JSONArray?, imageUri: (String) -> String): Int {
-        val ledgers = expenseRepository.allLedgers.associate { it.name to it.id }.toMutableMap()
+    private fun mergeExpenses(
+        records: List<String>,
+        details: JSONArray?,
+        availableImages: Set<String>,
+        imageUri: (String) -> String
+    ): Int {
+        val ledgers = store.allLedgers().associate { it.name to it.id }.toMutableMap()
+        val ledgerNamesById = ledgers.entries.associate { (name, id) -> id to name }
         fun resolve(name: String) = ledgers.getOrPut(name) {
             require(name.isNotBlank()) { "账本名为空" }
-            expenseRepository.createLedger(name)
+            store.createLedger(name)
         }
-        val images = database.expenseImageDao().allImages.groupBy { it.expenseId }
+        val images = store.allExpenseImages().groupBy { it.expenseId }
         // 消耗本地匹配次数，而非集合去重：同秒同金额的两笔合法消费都要保留。
-        fun key(exp: Expense, files: List<String>): List<Any?> = listOf(
-            exp.date.time / 1000, exp.type, exp.category, exp.amount, exp.note.orEmpty().trim(),
-            exp.ledgerId, exp.toLedgerId, exp.tags.orEmpty().trim(),
+        fun key(exp: Expense, files: List<String>, targetLedgerId: Long? = exp.toLedgerId): List<Any?> = listOf(
+            resolveExpenseTimestamp(exp) / 1000, exp.type, exp.category, exp.amount, exp.note.orEmpty().trim(),
+            exp.ledgerId, targetLedgerId, exp.tags.orEmpty().trim(),
             if (details != null) exp.accountName.orEmpty() else "",
             if (details != null) files else emptyList<String>()
         )
-        val counts = database.expenseDao().allExpenses.groupingBy { exp ->
-            key(exp, images[exp.id].orEmpty().map { Uri.parse(it.uri).lastPathSegment.orEmpty() })
+        val counts = store.allExpenses().groupingBy { exp ->
+            val normalizedTargetId = if (exp.type == CsvExpenseParser.TYPE_TRANSFER &&
+                resolveTransferTargetName(exp, ledgerNamesById).isEmpty()
+            ) null else exp.toLedgerId
+            val matchedFiles = images[exp.id].orEmpty().mapNotNull {
+                matchedImageName(it.uri, availableImages)
+            }
+            key(exp, matchedFiles, normalizedTargetId)
         }.eachCount().toMutableMap()
         var inserted = 0
         records.forEachIndexed { index, line ->
             val row = requireNotNull(CsvExpenseParser.parse(line).row) { "备份账单第 ${index + 2} 行无效" }
             val meta = details?.getJSONObject(index)
             val date = if (meta == null) row.date else Date(meta.getLong("time"))
-            val exp = Expense(row.category, row.amount, row.type, date, meta?.getString("note") ?: row.note)
+            val note = if (meta != null && meta.has("note")) meta.optString("note", "") else row.note
+            val exp = Expense(row.category, row.amount, row.type, date, note)
             exp.ledgerId = resolve(row.ledgerName)
             exp.tags = row.tags
-            exp.accountName = meta?.getString("account").orEmpty()
+            exp.accountName = meta?.optString("account", "").orEmpty()
             if (row.type == CsvExpenseParser.TYPE_TRANSFER) {
-                val target = if (meta != null) meta.getString("target") else {
+                val target = if (meta != null) meta.optString("target", "").trim() else {
                     require(row.note.startsWith(CsvExpenseParser.TRANSFER_NOTE_PREFIX)) { "旧备份转账缺少目标" }
                     val text = row.note.removePrefix(CsvExpenseParser.TRANSFER_NOTE_PREFIX)
                     val name = ledgers.keys.filter { text == it || text.startsWith("$it ") }.singleOrNull()
@@ -244,10 +345,14 @@ class BackupArchiveManager(private val context: Context) {
                     exp.note = text.removePrefix(name).trim()
                     name
                 }
-                exp.toLedgerId = resolve(target)
-                require(exp.toLedgerId != exp.ledgerId) { "转入、转出账本不能相同" }
+                if (target.isNotEmpty()) {
+                    exp.toLedgerId = resolve(target)
+                    require(exp.toLedgerId != exp.ledgerId) { "转入、转出账本不能相同" }
+                } else {
+                    exp.toLedgerId = null
+                }
             }
-            val names = meta?.getJSONArray("receipts")
+            val names = meta?.optJSONArray("receipts")
             val files = List(names?.length() ?: 0) { names!!.getString(it) }
             val uris = files.map(imageUri)
             val fingerprint = key(exp, files)
@@ -255,8 +360,8 @@ class BackupArchiveManager(private val context: Context) {
             if (remaining > 0) {
                 counts[fingerprint] = remaining - 1
             } else {
-                val id = database.expenseDao().insertExpense(exp)
-                if (uris.isNotEmpty()) database.expenseImageDao().insertExpenseImages(
+                val id = store.insertExpense(exp)
+                if (uris.isNotEmpty()) store.insertExpenseImages(
                     uris.mapIndexed { order, uri -> ExpenseImage(id, uri, order, "") }
                 )
                 inserted++
@@ -267,7 +372,7 @@ class BackupArchiveManager(private val context: Context) {
 
     private fun buildJournalsJson(
         journals: List<Journal>,
-        imagesByJournal: Map<Long, List<JournalImage>>
+        imagesByJournal: Map<Long, List<Pair<JournalImage, String>>>
     ): String {
         val array = JSONArray()
         for (j in journals) {
@@ -279,13 +384,8 @@ class BackupArchiveManager(private val context: Context) {
             obj.put("createdAt", j.createdAt ?: "")
             obj.put("updatedAt", j.updatedAt ?: "")
             val imgs = JSONArray()
-            for (img in imagesByJournal[j.id].orEmpty()) {
+            for ((img, fileName) in imagesByJournal[j.id].orEmpty()) {
                 val rawUri = img.uri ?: continue
-                val fileName = if (rawUri.startsWith("file:")) {
-                    Uri.parse(rawUri).lastPathSegment ?: ""
-                } else {
-                    ""
-                }
                 val imgObj = JSONObject()
                 imgObj.put("uri", rawUri)
                 imgObj.put("fileName", fileName)
@@ -299,13 +399,24 @@ class BackupArchiveManager(private val context: Context) {
         return array.toString()
     }
 
-    private fun mergeJournals(array: JSONArray, imageUri: (String) -> String): Int {
-        val existing = database.journalDao().allJournals
+    private fun matchedImageName(uri: String?, availableImages: Set<String>): String? {
+        val name = extractFileImageName(uri) ?: return null
+        return if (resolveExportableImageName(uri, imagesDir) != null || name in availableImages) name else null
+    }
+
+    private fun mergeJournals(
+        array: JSONArray,
+        availableImages: Set<String>,
+        imageUri: (String) -> String
+    ): Int {
+        val existing = store.allJournals()
         val images = existing.map { it.id }.chunked(900)
-            .flatMap { database.journalImageDao().getByJournalIds(it) }.groupBy { it.journalId }
+            .flatMap { store.journalImagesByJournalIds(it) }.groupBy { it.journalId }
         val counts = existing.groupingBy { j ->
-            listOf(j.journalDate, j.kind, j.mood.orEmpty(), j.content.orEmpty(),
-                images[j.id].orEmpty().map { it.uri })
+            val matchedUris = images[j.id].orEmpty().mapNotNull { img ->
+                matchedImageName(img.uri, availableImages)?.let { toFileUriString(File(imagesDir, it)) }
+            }
+            listOf(j.journalDate, j.kind, j.mood.orEmpty(), j.content.orEmpty(), matchedUris)
         }.eachCount().toMutableMap()
         var merged = 0
         for (i in 0 until array.length()) {
@@ -324,12 +435,12 @@ class BackupArchiveManager(private val context: Context) {
                 counts[key] = remaining - 1
                 continue
             }
-            val id = database.journalDao().insertJournal(
+            val id = store.insertJournal(
                 Journal(date, kind, mood, content, created, obj.optString("updatedAt"))
             )
             uris.forEachIndexed { k, uri ->
                 val img = imgs.getJSONObject(k)
-                database.journalImageDao().insertJournalImage(
+                store.insertJournalImage(
                     JournalImage(id, uri, img.optInt("sortOrder", k), img.optString("createdAt", created))
                 )
             }
@@ -342,5 +453,78 @@ class BackupArchiveManager(private val context: Context) {
         private const val ENTRY_DETAILS = "expenses-v2.json"
         private const val ENTRY_EXPENSES_CSV = "expenses.csv"
         private const val ENTRY_JOURNALS_JSON = "journals.json"
+
+        private val CREATED_AT_PATTERNS = listOf(
+            "yyyy-MM-dd HH:mm:ss" to false,
+            "yyyy-MM-dd HH:mm" to false,
+            "yyyy-MM-dd" to false,
+            "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'" to true,
+            "yyyy-MM-dd'T'HH:mm:ss'Z'" to true,
+            "yyyy-MM-dd'T'HH:mm:ss" to false
+        )
+
+        /** 确定性解析账单时间戳：优先 `exp.date`，为空时回退正数 `exp.createdAt`，否则 `0L`。 */
+        internal fun resolveExpenseTimestamp(exp: Expense): Long {
+            exp.date?.let { return it.time }
+            val raw = exp.createdAt?.trim().orEmpty()
+            if (raw.isEmpty()) return 0L
+            raw.toLongOrNull()?.let { numeric ->
+                return if (numeric > 0L) numeric else 0L
+            }
+            for ((pattern, utc) in CREATED_AT_PATTERNS) {
+                val fmt = SimpleDateFormat(pattern, Locale.US).apply {
+                    isLenient = false
+                    if (utc) timeZone = TimeZone.getTimeZone("UTC")
+                }
+                val pos = ParsePosition(0)
+                val parsed = fmt.parse(raw, pos)
+                if (parsed != null && pos.index == raw.length) {
+                    return if (parsed.time > 0L) parsed.time else 0L
+                }
+            }
+            return 0L
+        }
+
+        /** 解析转账目标账本名；目标缺失、无效或自转账时静默降级为空串。 */
+        internal fun resolveTransferTargetName(exp: Expense, ledgers: Map<Long, String>): String {
+            if (exp.type != CsvExpenseParser.TYPE_TRANSFER) return ""
+            val targetId = exp.toLedgerId ?: return ""
+            if (targetId == exp.ledgerId) return ""
+            return ledgers[targetId].orEmpty()
+        }
+
+        /** 提取合法 `file://` 图片的文件名；非 `file://`、空值或非法文件名返回 null。 */
+        internal fun extractFileImageName(uri: String?): String? {
+            val raw = uri?.trim().orEmpty()
+            if (raw.isEmpty()) return null
+            val parsed = try {
+                URI(raw)
+            } catch (_: Exception) {
+                return null
+            }
+            if (!"file".equals(parsed.scheme, ignoreCase = true)) return null
+            val path = parsed.path?.trimEnd('/') ?: return null
+            val segment = path.substringAfterLast('/')
+            if (segment.isEmpty()) return null
+            return try {
+                ArchiveIO.imageName(segment)
+            } catch (_: IllegalArgumentException) {
+                null
+            }
+        }
+
+        /** 仅保留 `imagesDir` 内实际存在、非空且可读的本地图片文件名，避免缺失图或 `content://` 中断整库归档。 */
+        internal fun resolveExportableImageName(uri: String?, imagesDir: File): String? {
+            val name = extractFileImageName(uri) ?: return null
+            val file = File(imagesDir, name)
+            return if (file.isFile && file.length() > 0L && file.canRead()) name else null
+        }
+
+        internal fun toFileUriString(file: File): String = try {
+            Uri.fromFile(file).toString()
+        } catch (_: RuntimeException) {
+            // 纯 JVM 单元测试环境中 android.net.Uri 为未实现桩，回退为等价的 file:/// URI。
+            URI("file", "", file.absolutePath, null).toASCIIString()
+        }
     }
 }
