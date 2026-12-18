@@ -27,8 +27,15 @@ jobs:
       - name: Grant gradlew execute permission
         run: chmod +x gradlew
 
-      - name: Install Android SDK platform
-        run: sdkmanager "platforms;android-36.1"
+      - name: Accept Android SDK licenses and install platform 36.1
+        run: |
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          test -n "$sdk_root"
+          set +o pipefail
+          yes | sdkmanager --licenses >/dev/null
+          yes | sdkmanager "platforms;android-36.1"
+          set -o pipefail
+          test -d "$sdk_root/platforms/android-36.1"
 
       - name: Run unit tests and assemble debug APK
         run: ./gradlew --no-daemon -Dorg.gradle.jvmargs="-Xmx2400m" :app:testDebugUnitTest :app:assembleDebug
