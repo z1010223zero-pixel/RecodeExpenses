@@ -30,7 +30,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.TreeMap;
+import com.example.recordexpenses.domain.MoneyMath;
 
 public class ExpenseRepository {
 
@@ -163,13 +163,13 @@ public class ExpenseRepository {
 
         if (ledgerId == ALL_LEDGERS_ID) {
             expenses = expenseDao.getExpensesByDateRange(range.start, range.end);
-            income = valueOrZero(expenseDao.getTotalAmountByType(TYPE_INCOME, range.start, range.end));
-            expense = valueOrZero(expenseDao.getTotalAmountByType(TYPE_EXPENSE, range.start, range.end));
+            income = MoneyMath.fromCents(expenseDao.getTotalCentsByType(TYPE_INCOME, range.start, range.end));
+            expense = MoneyMath.fromCents(expenseDao.getTotalCentsByType(TYPE_EXPENSE, range.start, range.end));
             activeLedgerName = "全部账本";
         } else {
             expenses = expenseDao.getExpensesByLedgerAndDateRange(ledgerId, range.start, range.end);
-            income = valueOrZero(expenseDao.getTotalAmountByLedgerAndType(ledgerId, TYPE_INCOME, range.start, range.end));
-            expense = valueOrZero(expenseDao.getTotalAmountByLedgerAndType(ledgerId, TYPE_EXPENSE, range.start, range.end));
+            income = MoneyMath.fromCents(expenseDao.getTotalCentsByLedgerAndType(ledgerId, TYPE_INCOME, range.start, range.end));
+            expense = MoneyMath.fromCents(expenseDao.getTotalCentsByLedgerAndType(ledgerId, TYPE_EXPENSE, range.start, range.end));
             activeLedgerName = "个人账本";
             for (Ledger ledger : allLedgers) {
                 if (ledger.getId() == ledgerId) {
@@ -189,11 +189,11 @@ public class ExpenseRepository {
             return explicit;
         }
         // 全账本视图若未单独设总预算，自动汇总各分账本已设预算
-        double sum = 0D;
+        long sum = 0L;
         for (Ledger ledger : allLedgers) {
-            sum += profileStore.getMonthlyBudget(ledger.getId());
+            sum = Math.addExact(sum, MoneyMath.toCents(profileStore.getMonthlyBudget(ledger.getId())));
         }
-        return sum;
+        return MoneyMath.fromCents(sum);
     }
 
     public void setMonthlyBudget(long ledgerId, double amount) {
@@ -204,11 +204,11 @@ public class ExpenseRepository {
         DateRange range = createYearRange(year);
         long ledgerId = resolveActiveLedgerId();
         double income = ledgerId == ALL_LEDGERS_ID
-                ? valueOrZero(expenseDao.getTotalAmountByType(TYPE_INCOME, range.start, range.end))
-                : valueOrZero(expenseDao.getTotalAmountByLedgerAndType(ledgerId, TYPE_INCOME, range.start, range.end));
+                ? MoneyMath.fromCents(expenseDao.getTotalCentsByType(TYPE_INCOME, range.start, range.end))
+                : MoneyMath.fromCents(expenseDao.getTotalCentsByLedgerAndType(ledgerId, TYPE_INCOME, range.start, range.end));
         double expense = ledgerId == ALL_LEDGERS_ID
-                ? valueOrZero(expenseDao.getTotalAmountByType(TYPE_EXPENSE, range.start, range.end))
-                : valueOrZero(expenseDao.getTotalAmountByLedgerAndType(ledgerId, TYPE_EXPENSE, range.start, range.end));
+                ? MoneyMath.fromCents(expenseDao.getTotalCentsByType(TYPE_EXPENSE, range.start, range.end))
+                : MoneyMath.fromCents(expenseDao.getTotalCentsByLedgerAndType(ledgerId, TYPE_EXPENSE, range.start, range.end));
         return new BillSummary(income, expense);
     }
 
@@ -218,11 +218,11 @@ public class ExpenseRepository {
         for (int month = 0; month <= endMonthInclusive; month++) {
             DateRange range = createMonthRange(year, month);
             double income = ledgerId == ALL_LEDGERS_ID
-                    ? valueOrZero(expenseDao.getTotalAmountByType(TYPE_INCOME, range.start, range.end))
-                    : valueOrZero(expenseDao.getTotalAmountByLedgerAndType(ledgerId, TYPE_INCOME, range.start, range.end));
+                    ? MoneyMath.fromCents(expenseDao.getTotalCentsByType(TYPE_INCOME, range.start, range.end))
+                    : MoneyMath.fromCents(expenseDao.getTotalCentsByLedgerAndType(ledgerId, TYPE_INCOME, range.start, range.end));
             double expense = ledgerId == ALL_LEDGERS_ID
-                    ? valueOrZero(expenseDao.getTotalAmountByType(TYPE_EXPENSE, range.start, range.end))
-                    : valueOrZero(expenseDao.getTotalAmountByLedgerAndType(ledgerId, TYPE_EXPENSE, range.start, range.end));
+                    ? MoneyMath.fromCents(expenseDao.getTotalCentsByType(TYPE_EXPENSE, range.start, range.end))
+                    : MoneyMath.fromCents(expenseDao.getTotalCentsByLedgerAndType(ledgerId, TYPE_EXPENSE, range.start, range.end));
             rows.add(new BillRow((month + 1) + "月", income, expense));
         }
         Collections.reverse(rows);
@@ -234,35 +234,7 @@ public class ExpenseRepository {
         List<Expense> allExpenses = ledgerId == ALL_LEDGERS_ID
                 ? expenseDao.getAllExpenses()
                 : expenseDao.getAllExpensesByLedger(ledgerId);
-        Map<Integer, BillAccumulator> yearlyData = new LinkedHashMap<>();
-        for (Expense expense : allExpenses) {
-            if (expense.getDate() == null) {
-                continue;
-            }
-            if (expense.getType() != TYPE_INCOME && expense.getType() != TYPE_EXPENSE) {
-                continue;
-            }
-            Calendar calendar = Calendar.getInstance();
-            calendar.setTime(expense.getDate());
-            int year = calendar.get(Calendar.YEAR);
-            BillAccumulator accumulator = yearlyData.get(year);
-            if (accumulator == null) {
-                accumulator = new BillAccumulator();
-                yearlyData.put(year, accumulator);
-            }
-            if (expense.getType() == TYPE_INCOME) {
-                accumulator.income += expense.getAmount();
-            } else {
-                accumulator.expense += expense.getAmount();
-            }
-        }
-
-        List<BillRow> rows = new ArrayList<>();
-        for (Map.Entry<Integer, BillAccumulator> entry : yearlyData.entrySet()) {
-            rows.add(new BillRow(entry.getKey() + "年", entry.getValue().income, entry.getValue().expense));
-        }
-        Collections.reverse(rows);
-        return rows;
+        return StatsRepository.yearRows(allExpenses);
     }
 
     public ChartData getChartData(int type, int period) {
@@ -282,17 +254,15 @@ public class ExpenseRepository {
                 : expenseDao.getCategoryStatsByLedgerAndType(ledgerId, type, range.start, range.end);
         List<Category> categories = getCategoriesByType(type);
         double previousTotalAmount = ledgerId == ALL_LEDGERS_ID
-                ? valueOrZero(expenseDao.getTotalAmountByType(type, previousRange.start, previousRange.end))
-                : valueOrZero(expenseDao.getTotalAmountByLedgerAndType(ledgerId, type, previousRange.start, previousRange.end));
+                ? MoneyMath.fromCents(expenseDao.getTotalCentsByType(type, previousRange.start, previousRange.end))
+                : MoneyMath.fromCents(expenseDao.getTotalCentsByLedgerAndType(ledgerId, type, previousRange.start, previousRange.end));
 
-        double totalAmount = 0D;
-        for (Expense expense : expenses) {
-            totalAmount += expense.getAmount();
-        }
+        long totalCents = StatsRepository.totalCents(expenses);
+        double totalAmount = MoneyMath.fromCents(totalCents);
 
         return new ChartData(
-                buildTrendPoints(expenses, period, range),
-                buildRankingItems(categoryStats, totalAmount, categories),
+                StatsRepository.trendPoints(expenses, period, range),
+                buildRankingItems(categoryStats, totalCents, categories),
                 totalAmount,
                 expenses.isEmpty() ? 0D : totalAmount / expenses.size(),
                 previousTotalAmount,
@@ -328,12 +298,12 @@ public class ExpenseRepository {
             return new UserStats(0, 0, 0D);
         }
 
-        double totalAmount = 0D;
+        long totalCents = 0L;
         long minTime = Long.MAX_VALUE;
         long maxTime = Long.MIN_VALUE;
         for (Expense expense : allExpenses) {
             if (expense.getType() == TYPE_INCOME || expense.getType() == TYPE_EXPENSE) {
-                totalAmount += expense.getAmount();
+                totalCents = Math.addExact(totalCents, expense.getAmountCents());
             }
             if (expense.getDate() == null) {
                 continue;
@@ -343,11 +313,11 @@ public class ExpenseRepository {
             maxTime = Math.max(maxTime, time);
         }
         if (minTime == Long.MAX_VALUE) {
-            return new UserStats(allExpenses.size(), 0, totalAmount);
+            return new UserStats(allExpenses.size(), 0, MoneyMath.fromCents(totalCents));
         }
 
         long diffDays = ((maxTime - minTime) / (24L * 60L * 60L * 1000L)) + 1;
-        return new UserStats(allExpenses.size(), (int) diffDays, totalAmount);
+        return new UserStats(allExpenses.size(), (int) diffDays, MoneyMath.fromCents(totalCents));
     }
 
     public List<Category> getCategoriesByType(int type) {
@@ -610,68 +580,20 @@ public class ExpenseRepository {
         return result[0];
     }
 
-    private List<RankingItemModel> buildRankingItems(List<CategoryStat> stats, double totalAmount, List<Category> categories) {
+    private List<RankingItemModel> buildRankingItems(List<CategoryStat> stats, long totalCents, List<Category> categories) {
         Map<String, Integer> categoryIcons = new LinkedHashMap<>();
         for (Category category : categories) {
             categoryIcons.put(category.getName(), category.getIconResId());
         }
         List<RankingItemModel> items = new ArrayList<>();
         for (CategoryStat stat : stats) {
-            double percentage = totalAmount > 0 ? (stat.total / totalAmount) * 100D : 0D;
+            double percentage = totalCents > 0 ? (100D * stat.totalCents / totalCents) : 0D;
             int iconResId = categoryIcons.containsKey(stat.category)
                     ? categoryIcons.get(stat.category)
                     : CategoryCatalog.getIconForName(stat.category);
-            items.add(new RankingItemModel(stat.category, stat.total, percentage, iconResId));
+            items.add(new RankingItemModel(stat.category, MoneyMath.fromCents(stat.totalCents), percentage, iconResId));
         }
         return items;
-    }
-
-    private List<ChartPoint> buildTrendPoints(List<Expense> expenses, int period, DateRange range) {
-        Map<String, Double> groupedValues = new LinkedHashMap<>();
-        Calendar cursor = Calendar.getInstance();
-        cursor.setTime(range.start);
-        SimpleDateFormat keyFormat;
-        SimpleDateFormat labelFormat;
-
-        if (period == PERIOD_YEAR) {
-            keyFormat = new SimpleDateFormat("yyyy-MM", Locale.getDefault());
-            labelFormat = new SimpleDateFormat("MM月", Locale.getDefault());
-            for (int i = 0; i < 12; i++) {
-                groupedValues.put(keyFormat.format(cursor.getTime()), 0D);
-                cursor.add(Calendar.MONTH, 1);
-            }
-        } else {
-            keyFormat = new SimpleDateFormat("yyyy-MM-dd", Locale.getDefault());
-            labelFormat = new SimpleDateFormat("dd", Locale.getDefault());
-            int pointCount = period == PERIOD_WEEK ? 7 : cursor.getActualMaximum(Calendar.DAY_OF_MONTH);
-            for (int i = 0; i < pointCount; i++) {
-                groupedValues.put(keyFormat.format(cursor.getTime()), 0D);
-                cursor.add(Calendar.DAY_OF_MONTH, 1);
-            }
-        }
-
-        for (Expense expense : expenses) {
-            if (expense.getDate() == null) {
-                continue;
-            }
-            String key = keyFormat.format(expense.getDate());
-            Double currentValue = groupedValues.get(key);
-            if (currentValue != null) {
-                groupedValues.put(key, currentValue + expense.getAmount());
-            }
-        }
-
-        List<ChartPoint> points = new ArrayList<>();
-        for (Map.Entry<String, Double> entry : groupedValues.entrySet()) {
-            try {
-                Date date = keyFormat.parse(entry.getKey());
-                if (date != null) {
-                    points.add(new ChartPoint(labelFormat.format(date), entry.getValue()));
-                }
-            } catch (Exception ignored) {
-            }
-        }
-        return points;
     }
 
     public static DateRange createPreviousRangeForPeriod(int period) {
@@ -752,10 +674,6 @@ public class ExpenseRepository {
         return new DateRange(start, calendar.getTime());
     }
 
-    private double valueOrZero(Double value) {
-        return value == null ? 0D : value;
-    }
-
     private void ensureCategoriesSeeded() {
         if (categoryDao.countCategories() > 0) {
             return;
@@ -834,11 +752,6 @@ public class ExpenseRepository {
         }
     }
 
-    private static class BillAccumulator {
-        double income;
-        double expense;
-    }
-
     public static class DateRange {
         public final Date start;
         public final Date end;
@@ -892,7 +805,7 @@ public class ExpenseRepository {
         }
 
         public double getBalance() {
-            return income - expense;
+            return MoneyMath.subtractExact(income, expense);
         }
     }
 
@@ -975,19 +888,19 @@ public class ExpenseRepository {
     }
 
     public double sumCategoryAmountInRange(long ledgerId, int type, String category, Date start, Date end) {
-        return expenseDao.sumAmountByLedgerTypeAndCategory(ledgerId, type, category, start, end);
+        return MoneyMath.fromCents(expenseDao.sumCentsByLedgerTypeAndCategory(ledgerId, type, category, start, end));
     }
 
     public double[] getDailyIncomeExpense(long ledgerId, Date dayStart, Date dayEnd) {
         if (ledgerId == ALL_LEDGERS_ID) {
             return new double[]{
-                    valueOrZero(expenseDao.getTotalAmountByType(TYPE_INCOME, dayStart, dayEnd)),
-                    valueOrZero(expenseDao.getTotalAmountByType(TYPE_EXPENSE, dayStart, dayEnd))
+                    MoneyMath.fromCents(expenseDao.getTotalCentsByType(TYPE_INCOME, dayStart, dayEnd)),
+                    MoneyMath.fromCents(expenseDao.getTotalCentsByType(TYPE_EXPENSE, dayStart, dayEnd))
             };
         }
         return new double[]{
-                valueOrZero(expenseDao.getTotalAmountByLedgerAndType(ledgerId, TYPE_INCOME, dayStart, dayEnd)),
-                valueOrZero(expenseDao.getTotalAmountByLedgerAndType(ledgerId, TYPE_EXPENSE, dayStart, dayEnd))
+                MoneyMath.fromCents(expenseDao.getTotalCentsByLedgerAndType(ledgerId, TYPE_INCOME, dayStart, dayEnd)),
+                MoneyMath.fromCents(expenseDao.getTotalCentsByLedgerAndType(ledgerId, TYPE_EXPENSE, dayStart, dayEnd))
         };
     }
 
@@ -1122,24 +1035,8 @@ public class ExpenseRepository {
         List<Expense> expenses = ledgerId == ALL_LEDGERS_ID
                 ? expenseDao.getExpensesByTypeAndDateRange(TYPE_EXPENSE, range.start, range.end)
                 : expenseDao.getExpensesByLedgerTypeAndDateRange(ledgerId, TYPE_EXPENSE, range.start, range.end);
-        SimpleDateFormat dayKeyFormat = new SimpleDateFormat("MM-dd", Locale.US);
-        Map<String, Double> dailyTotals = new TreeMap<>();
-        for (Expense expense : expenses) {
-            if (expense.getDate() == null) {
-                continue;
-            }
-            String key = dayKeyFormat.format(expense.getDate());
-            dailyTotals.merge(key, expense.getAmount(), Double::sum);
-        }
-        List<DaySpend> days = new ArrayList<>();
-        for (Map.Entry<String, Double> entry : dailyTotals.entrySet()) {
-            days.add(new DaySpend(entry.getKey(), entry.getValue()));
-        }
-        days.sort((left, right) -> Double.compare(right.amount, left.amount));
-        return days.size() > TOP_SPEND_DAYS_LIMIT ? new ArrayList<>(days.subList(0, TOP_SPEND_DAYS_LIMIT)) : days;
+        return StatsRepository.topDays(expenses);
     }
-
-    private static final int TOP_SPEND_DAYS_LIMIT = 5;
 
     public static class DaySpend {
         public final String label;
