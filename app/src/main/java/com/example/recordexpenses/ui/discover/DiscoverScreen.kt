@@ -1,7 +1,7 @@
 package com.example.recordexpenses.ui.discover
 
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
+import com.example.recordexpenses.PhotoDecoder
 import android.net.Uri
 import android.widget.ImageView
 import androidx.compose.animation.animateColorAsState
@@ -1596,7 +1596,11 @@ internal fun UriImage(
     LaunchedEffect(uri, size, retryNonce) {
         if (uri.isNullOrBlank() || size.width <= 0 || size.height <= 0) return@LaunchedEffect
         bitmap = withContext(Dispatchers.IO) {
-            decodeDownsampledBitmap(context, Uri.parse(uri), size.width, size.height)
+            try {
+                PhotoDecoder.decode(context, Uri.parse(uri), size.width, size.height)
+            } catch (_: Exception) {
+                null
+            }
         }
         loadFailed = bitmap == null
     }
@@ -1638,42 +1642,4 @@ internal fun UriImage(
             }
         }
     }
-}
-
-private fun decodeDownsampledBitmap(context: android.content.Context, uri: Uri,
-                                    targetWidth: Int, targetHeight: Int): Bitmap? {
-    return try {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        context.contentResolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream, null, bounds)
-        }
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-        val options = BitmapFactory.Options().apply {
-            inSampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, targetWidth, targetHeight)
-        }
-        context.contentResolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream, null, options)
-        }
-    } catch (_: Exception) {
-        null
-    }
-}
-
-private fun calculateInSampleSize(width: Int, height: Int, reqWidth: Int, reqHeight: Int): Int {
-    if (width <= 0 || height <= 0 || reqWidth <= 0 || reqHeight <= 0) {
-        return 1
-    }
-    var sampleSize = 1
-    if (width > reqWidth || height > reqHeight) {
-        val halfWidth = width / 2
-        val halfHeight = height / 2
-        while (halfWidth / sampleSize >= reqWidth && halfHeight / sampleSize >= reqHeight) {
-            sampleSize *= 2
-        }
-    }
-    // 极长的票据照片也要限制解码像素，不能只按短边采样。
-    while ((width / sampleSize).toLong() * (height / sampleSize) > 4_000_000L) {
-        sampleSize *= 2
-    }
-    return sampleSize
 }
