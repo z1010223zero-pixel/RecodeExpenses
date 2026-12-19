@@ -48,6 +48,25 @@ class SyncIntegrationTest {
         a.expenseDao().insertExpense(e)
     }
 
+    @Test fun recycleRoundTripKeepsLedgerAndReceipts() {
+        seed()
+        val repo = ExpenseRepository(TransactionRunner { action -> a.runInTransaction(action) },
+            a.categoryDao(), a.expenseDao(), a.ledgerDao(), a.deletedTransactionDao(),
+            a.expenseImageDao(), ProfileStore(context), null)
+        val expense = a.expenseDao().allExpenses.single()
+        val uris = listOf("file:///images/one.jpg", "file:///images/two.jpg")
+        repo.saveExpenseImages(expense.id, uris)
+        repo.deleteExpense(expense)
+        assertTrue(a.expenseDao().allExpenses.isEmpty())
+        assertTrue(a.expenseImageDao().allImages.isEmpty())
+        repo.restoreExpense(repo.listRecycleBin().single().id)
+        val restored = a.expenseDao().allExpenses.single()
+        assertEquals(expense.ledgerId, restored.ledgerId)
+        assertEquals(expense.amountCents, restored.amountCents)
+        assertEquals(uris, repo.listExpenseImages(restored.id).map { it.uri })
+        assertTrue(repo.listRecycleBin().isEmpty())
+    }
+
     @Test fun staleRepairCannotRemoveReplacementOrSibling() {
         seed()
         val owner = a.expenseDao().allExpenses.single().id

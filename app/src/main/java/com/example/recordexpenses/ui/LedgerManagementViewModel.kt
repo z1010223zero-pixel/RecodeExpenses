@@ -1,8 +1,7 @@
 package com.example.recordexpenses.ui
 
 import androidx.lifecycle.ViewModel
-import com.example.recordexpenses.ExpenseRepository
-import com.example.recordexpenses.ProfileStore
+import com.example.recordexpenses.LedgerRepository
 import com.example.recordexpenses.model.Ledger
 import java.util.function.Consumer
 
@@ -10,8 +9,7 @@ import java.util.function.Consumer
 class LedgerBundle(val ledgers: List<Ledger>, val activeLedgerId: Long)
 
 class LedgerManagementViewModel(
-    private val repository: ExpenseRepository,
-    private val profileStore: ProfileStore
+    private val repository: LedgerRepository
 ) : ViewModel() {
 
     fun loadLedgers(onResult: Consumer<LedgerBundle>, onError: Consumer<Throwable>) {
@@ -24,7 +22,7 @@ class LedgerManagementViewModel(
     fun addLedger(name: String, onDone: Runnable, onError: Consumer<Throwable>) {
         launchIo(onError, {
             val createdId = repository.createLedger(name)
-            profileStore.setActiveLedgerId(createdId)
+            repository.setActiveLedger(createdId)
         }) { onDone.run() }
     }
 

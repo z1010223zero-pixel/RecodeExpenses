@@ -7,7 +7,7 @@ import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
 
-public class ProfileStore {
+public class ProfileStore implements LedgerPreferences {
 
     public static final String CLOUD_PROTOCOL_NUTSTORE = "NUTSTORE";
     public static final String CLOUD_PROTOCOL_WEBDAV = "WEBDAV";

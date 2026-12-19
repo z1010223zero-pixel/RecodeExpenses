@@ -41,7 +41,7 @@ class AppViewModelFactory(private val container: AppContainer) : ViewModelProvid
                 MyViewModel(container.expenseRepository)
 
             modelClass.isAssignableFrom(LedgerManagementViewModel::class.java) ->
-                LedgerManagementViewModel(container.expenseRepository, container.profileStore)
+                LedgerManagementViewModel(container.expenseRepository.ledgerRepository)
 
             modelClass.isAssignableFrom(CategoryManagementViewModel::class.java) ->
                 CategoryManagementViewModel(container.expenseRepository.categoryRepository)
@@ -53,7 +53,7 @@ class AppViewModelFactory(private val container: AppContainer) : ViewModelProvid
                 AccountViewModel(container.appContext, container.profileStore)
 
             modelClass.isAssignableFrom(RecycleBinViewModel::class.java) ->
-                RecycleBinViewModel(container.expenseRepository)
+                RecycleBinViewModel(container.expenseRepository.recycleBinRepository)
 
             else -> throw IllegalArgumentException("Unknown ViewModel class: " + modelClass.name)
         }

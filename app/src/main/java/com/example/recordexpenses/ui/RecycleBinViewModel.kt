@@ -1,11 +1,11 @@
 package com.example.recordexpenses.ui
 
 import androidx.lifecycle.ViewModel
-import com.example.recordexpenses.ExpenseRepository
+import com.example.recordexpenses.RecycleBinRepository
 import com.example.recordexpenses.model.DeletedTransaction
 import java.util.function.Consumer
 
-class RecycleBinViewModel(private val repository: ExpenseRepository) : ViewModel() {
+class RecycleBinViewModel(private val repository: RecycleBinRepository) : ViewModel() {
 
     fun loadRecords(onResult: Consumer<List<DeletedTransaction>>, onError: Consumer<Throwable>) {
         launchIo(onError, { repository.listRecycleBin() }) { onResult.accept(it) }
