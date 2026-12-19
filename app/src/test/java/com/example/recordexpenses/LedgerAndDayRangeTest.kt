@@ -421,7 +421,7 @@ class LedgerAndDayRangeTest {
 
         val bin = mutableListOf<DeletedTransaction>()
         val repository = ExpenseRepository(
-            ExpenseRepository.TransactionRunner { action ->
+            TransactionRunner { action ->
                 transactionCount++
                 action.run()
             },

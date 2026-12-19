@@ -1150,7 +1150,7 @@ private fun DetailsList(
                 return Offset.Zero
             }
 
-            override suspend fun onPostFling(consumed: Velocity, velocityAvailable: Velocity): Velocity {
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
                 accum = 0f
                 hintShown = false
                 return Velocity.Zero

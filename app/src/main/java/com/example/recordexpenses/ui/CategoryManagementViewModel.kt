@@ -1,11 +1,11 @@
 package com.example.recordexpenses.ui
 
 import androidx.lifecycle.ViewModel
-import com.example.recordexpenses.ExpenseRepository
+import com.example.recordexpenses.CategoryRepository
 import com.example.recordexpenses.model.Category
 import java.util.function.Consumer
 
-class CategoryManagementViewModel(private val repository: ExpenseRepository) : ViewModel() {
+class CategoryManagementViewModel(private val repository: CategoryRepository) : ViewModel() {
 
     fun loadCategories(
         type: Int,

@@ -26,7 +26,7 @@ class StatsRepositoryTest {
     @Test fun weeklyBucketsCrossYearInNonLatinLocale() {
         val previous = Locale.getDefault()
         try {
-            Locale.setDefault(Locale("ar", "EG"))
+            Locale.setDefault(Locale.forLanguageTag("ar-EG"))
             val range = ExpenseRepository.DateRange(row(29, 0).date, row(35, 0).date)
             val points = StatsRepository.trendPoints(listOf(row(31, 10), row(31, 20), row(32, 1)),
                 ExpenseRepository.PERIOD_WEEK, range)

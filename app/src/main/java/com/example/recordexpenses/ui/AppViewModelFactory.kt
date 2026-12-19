@@ -44,7 +44,7 @@ class AppViewModelFactory(private val container: AppContainer) : ViewModelProvid
                 LedgerManagementViewModel(container.expenseRepository, container.profileStore)
 
             modelClass.isAssignableFrom(CategoryManagementViewModel::class.java) ->
-                CategoryManagementViewModel(container.expenseRepository)
+                CategoryManagementViewModel(container.expenseRepository.categoryRepository)
 
             modelClass.isAssignableFrom(CycleReminderViewModel::class.java) ->
                 CycleReminderViewModel(container.reminderRepository)

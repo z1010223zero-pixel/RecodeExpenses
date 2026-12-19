@@ -44,10 +44,6 @@ public class ExpenseRepository {
     /** 全账本汇总视图标识（PRD §5.3.3：统计支持单账本与全账本切换）。 */
     public static final long ALL_LEDGERS_ID = -1L;
 
-    interface TransactionRunner {
-        void runInTransaction(Runnable action);
-    }
-
     interface ActiveLedgerPrefs {
         long getActiveLedgerId();
         void setActiveLedgerId(long ledgerId);
@@ -56,7 +52,7 @@ public class ExpenseRepository {
 
     private final AppDatabase database;
     private final TransactionRunner transactionRunner;
-    private final CategoryDao categoryDao;
+    private final CategoryRepository categories;
     private final ExpenseDao expenseDao;
     private final LedgerDao ledgerDao;
     private final DeletedTransactionDao deletedTransactionDao;
@@ -69,8 +65,8 @@ public class ExpenseRepository {
         database = DatabaseProvider.getDatabase(context);
         reclaimer = new ImageReclaimer(database, context.getFilesDir());
         transactionRunner = database::runInTransaction;
-        categoryDao = database.categoryDao();
         expenseDao = database.expenseDao();
+        categories = new CategoryRepository(transactionRunner, database.categoryDao(), expenseDao);
         ledgerDao = database.ledgerDao();
         deletedTransactionDao = database.deletedTransactionDao();
         expenseImageDao = database.expenseImageDao();
@@ -105,7 +101,7 @@ public class ExpenseRepository {
         this.database = null;
         this.reclaimer = null;
         this.transactionRunner = transactionRunner;
-        this.categoryDao = categoryDao;
+        categories = new CategoryRepository(transactionRunner, categoryDao, expenseDao);
         this.expenseDao = expenseDao;
         this.ledgerDao = ledgerDao;
         this.deletedTransactionDao = deletedTransactionDao;
@@ -320,93 +316,12 @@ public class ExpenseRepository {
         return new UserStats(allExpenses.size(), (int) diffDays, MoneyMath.fromCents(totalCents));
     }
 
+    public CategoryRepository getCategoryRepository() {
+        return categories;
+    }
+
     public List<Category> getCategoriesByType(int type) {
-        ensureCategoriesSeeded();
-        return categoryDao.getCategoriesByType(type);
-    }
-
-    public Category addCategory(int type, String name, int iconResId) {
-        String normalizedName = normalizeCategoryName(name);
-        if (normalizedName.isEmpty()) {
-            throw new IllegalArgumentException("分类名称不能为空");
-        }
-        ensureCategoriesSeeded();
-        transactionRunner.runInTransaction(() -> {
-            if (categoryDao.countByTypeAndNameExcludeId(type, normalizedName, 0L) > 0) {
-                throw new IllegalArgumentException("同类型下分类名称不能重复");
-            }
-            List<Category> categories = categoryDao.getCategoriesByType(type);
-            int nextSortOrder = categories.isEmpty() ? 0 : categories.get(categories.size() - 1).getSortOrder() + 1;
-            categoryDao.insertCategory(new Category(normalizedName, type, iconResId, nextSortOrder));
-        });
-        return categoryDao.getCategoryByNameAndType(normalizedName, type);
-    }
-
-    public void renameCategory(int type, String oldName, String newName, int iconResId) {
-        String normalizedName = normalizeCategoryName(newName);
-        if (normalizedName.isEmpty()) {
-            throw new IllegalArgumentException("分类名称不能为空");
-        }
-        ensureCategoriesSeeded();
-        transactionRunner.runInTransaction(() -> {
-            Category existing = categoryDao.getCategoryByNameAndType(oldName, type);
-            if (existing == null) {
-                throw new IllegalArgumentException("分类不存在");
-            }
-            if (categoryDao.countByTypeAndNameExcludeId(type, normalizedName, existing.getId()) > 0) {
-                throw new IllegalArgumentException("同类型下分类名称不能重复");
-            }
-            String previousName = existing.getName();
-            existing.setName(normalizedName);
-            existing.setIconResId(iconResId);
-            categoryDao.updateCategory(existing);
-            if (!previousName.equals(normalizedName)) {
-                expenseDao.updateCategoryName(type, previousName, normalizedName);
-            }
-        });
-    }
-
-    public void mergeAndDeleteCategory(int type, String sourceName, String targetName) {
-        if (sourceName == null || targetName == null || sourceName.equals(targetName)) {
-            throw new IllegalArgumentException("请选择有效的迁移分类");
-        }
-        ensureCategoriesSeeded();
-        transactionRunner.runInTransaction(() -> {
-            List<Category> categories = categoryDao.getCategoriesByType(type);
-            if (categories.size() <= 1) {
-                throw new IllegalArgumentException("至少保留一个分类");
-            }
-            Category source = categoryDao.getCategoryByNameAndType(sourceName, type);
-            Category target = categoryDao.getCategoryByNameAndType(targetName, type);
-            if (source == null || target == null) {
-                throw new IllegalArgumentException("分类不存在");
-            }
-            expenseDao.replaceCategoryName(type, sourceName, targetName);
-            categoryDao.deleteCategoryById(source.getId());
-            normalizeSortOrders(type);
-        });
-    }
-
-    public void reorderCategories(int type, List<Long> orderedIds) {
-        ensureCategoriesSeeded();
-        transactionRunner.runInTransaction(() -> {
-            List<Category> categories = categoryDao.getCategoriesByType(type);
-            Map<Long, Category> categoryById = new LinkedHashMap<>();
-            for (Category category : categories) {
-                categoryById.put(category.getId(), category);
-            }
-            if (orderedIds.size() != categoryById.size()) {
-                throw new IllegalArgumentException("排序数据不完整");
-            }
-            for (int i = 0; i < orderedIds.size(); i++) {
-                Category category = categoryById.get(orderedIds.get(i));
-                if (category == null) {
-                    throw new IllegalArgumentException("排序数据无效");
-                }
-                category.setSortOrder(i);
-                categoryDao.updateCategory(category);
-            }
-        });
+        return categories.getCategoriesByType(type);
     }
 
     public List<Ledger> getAllLedgers() {
@@ -672,48 +587,6 @@ public class ExpenseRepository {
         calendar.set(year, Calendar.DECEMBER, 31, 23, 59, 59);
         calendar.set(Calendar.MILLISECOND, 999);
         return new DateRange(start, calendar.getTime());
-    }
-
-    private void ensureCategoriesSeeded() {
-        if (categoryDao.countCategories() > 0) {
-            return;
-        }
-        transactionRunner.runInTransaction(() -> {
-            if (categoryDao.countCategories() > 0) {
-                return;
-            }
-            for (Category category : CategoryCatalog.getCategoriesForType(TYPE_EXPENSE)) {
-                categoryDao.insertCategory(new Category(
-                        category.getName(),
-                        category.getType(),
-                        category.getIconResId(),
-                        category.getSortOrder()
-                ));
-            }
-            for (Category category : CategoryCatalog.getCategoriesForType(TYPE_INCOME)) {
-                categoryDao.insertCategory(new Category(
-                        category.getName(),
-                        category.getType(),
-                        category.getIconResId(),
-                        category.getSortOrder()
-                ));
-            }
-        });
-    }
-
-    private void normalizeSortOrders(int type) {
-        List<Category> categories = categoryDao.getCategoriesByType(type);
-        for (int i = 0; i < categories.size(); i++) {
-            Category category = categories.get(i);
-            if (category.getSortOrder() != i) {
-                category.setSortOrder(i);
-                categoryDao.updateCategory(category);
-            }
-        }
-    }
-
-    private String normalizeCategoryName(String name) {
-        return name == null ? "" : name.trim();
     }
 
     private String buildExpenseSnapshot(Expense expense, List<ExpenseImage> images) {
