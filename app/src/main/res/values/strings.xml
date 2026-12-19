@@ -237,7 +237,7 @@
     <string name="ledger_rename_success">账本已重命名</string>
     <string name="ledger_delete">删除账本</string>
     <string name="ledger_delete_summary">删除“%1$s”前，请选择迁移目标账本。该账本下的所有收支与转账将迁移到所选账本。</string>
-    <string name="ledger_delete_confirm_notice">确认删除“%1$s”并将全部记录迁移至“%2$s”？互转记录将自动清理，此操作不可撤销。</string>
+    <string name="ledger_delete_confirm_notice">确认删除“%1$s”并将记录迁移至“%2$s”？回收站也会同步迁移。两个账本之间的互转记录（含回收站内记录）将永久清理，此操作不可撤销。</string>
     <string name="ledger_delete_success">账本已删除并迁移账单</string>
     <string name="ledger_delete_default_forbidden">默认账本不能删除</string>
     <string name="ledger_keep_one">至少保留一个账本</string>

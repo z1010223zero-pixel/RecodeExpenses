@@ -11,6 +11,13 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+internal fun syncScope(config: ProfileStore.CloudSyncConfig, legacy: Boolean = false): String {
+    // S3 access keys rotate independently of the object; WebDAV users can have distinct roots.
+    val account = if (!legacy && config.protocol == ProfileStore.CLOUD_PROTOCOL_S3) null else config.username
+    return SyncMerge.hash(org.json.JSONArray(listOf(config.protocol, config.endpoint.trimEnd('/'),
+        account, config.bucket, config.remotePath.trimStart('/'))).toString())
+}
+
 /** 串行执行手动和后台同步；网络传输不持有 Room 事务。 */
 class CloudSyncManager(context: Context) {
 
@@ -37,10 +44,10 @@ class CloudSyncManager(context: Context) {
         require(config.isConfigured) { "请先配置云端连接" }
         val password = profileStore.backupPassword
         require(password.isNotBlank()) { "请先设置备份与同步口令" }
-        val scope = SyncMerge.hash(org.json.JSONArray(listOf(config.protocol, config.endpoint.trimEnd('/'),
-            config.username, config.bucket, config.remotePath.trimStart('/'))).toString())
+        val scope = syncScope(config)
         val remote = CloudStorageClient.downloadArchiveIfExists(config)
-        val book = SyncBook(DatabaseProvider.getDatabase(appContext), File(appContext.filesDir, "images"), scope)
+        val book = SyncBook(DatabaseProvider.getDatabase(appContext), File(appContext.filesDir, "images"),
+            scope, syncScope(config, legacy = true).takeIf { it != scope })
         val result = reconcile(book, scope, password, remote?.bytes, push, decision) { bytes ->
             CloudStorageClient.uploadArchive(config, bytes, remote)
         }
@@ -59,7 +66,7 @@ class CloudSyncManager(context: Context) {
         try {
             val archive = SyncArchive(stage, book.directory)
             val remote = if (bytes == null) emptyMap() else archive.unpack(bytes, password)
-            val before = book.prepare()
+            val before = book.prepare(remote)
             val merged = mutableMapOf<String, String>()
             val conflicts = mutableListOf<String>()
             for (key in before.rows.keys + remote.keys) {

@@ -476,7 +476,14 @@ class SettingsActivity : ComponentActivity() {
     private fun handleBackupZipExport(uri: Uri?) {
         if (uri == null) return
         viewModel.exportBackupZip(uri, { summary ->
-            showMessage("整包备份成功（${summary.expenseCount} 条账单、${summary.journalCount} 条手帐、${summary.imageCount} 张图片）")
+            if (summary.skippedImageCount > 0) {
+                android.app.AlertDialog.Builder(this)
+                    .setTitle("备份部分成功")
+                    .setMessage("已备份 ${summary.imageCount} 张图片，另有 ${summary.skippedImageCount} 个图片引用缺失或无法读取。请保留原数据，修复后重新备份。")
+                    .setPositiveButton("知道了", null).show()
+            } else {
+                showMessage("整包备份成功（${summary.expenseCount} 条账单、${summary.journalCount} 条手帐、${summary.imageCount} 张图片）")
+            }
         }, { error ->
             showMessage("备份失败: " + error.message)
         })

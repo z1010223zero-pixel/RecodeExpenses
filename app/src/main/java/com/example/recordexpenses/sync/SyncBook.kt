@@ -22,10 +22,12 @@ import java.util.concurrent.Callable
 internal class SyncBook internal constructor(
     private val store: Store,
     val directory: File,
-    private val scope: String
+    private val scope: String,
+    private val legacyScope: String? = null
 ) {
 
-    constructor(db: AppDatabase, directory: File, scope: String) : this(RoomStore(db), directory, scope)
+    constructor(db: AppDatabase, directory: File, scope: String, legacyScope: String? = null) :
+        this(RoomStore(db), directory, scope, legacyScope)
 
     data class Link(val id: Long, val base: String?)
     data class Snapshot(val links: Map<String, Link>, val rows: Map<String, String>)
@@ -33,6 +35,7 @@ internal class SyncBook internal constructor(
     internal interface Store {
         fun <T> runInTransaction(block: () -> T): T
         fun readCheckpoint(scope: String): String?
+        fun checkpointStates(): List<String>
         fun saveCheckpoint(checkpoint: SyncCheckpoint)
         fun allLedgers(): List<Ledger>
         fun defaultLedger(): Ledger?
@@ -58,6 +61,7 @@ internal class SyncBook internal constructor(
             db.runInTransaction(Callable { block() })
 
         override fun readCheckpoint(scope: String): String? = db.syncCheckpointDao().read(scope)
+        override fun checkpointStates(): List<String> = db.syncCheckpointDao().states()
         override fun saveCheckpoint(checkpoint: SyncCheckpoint) = db.syncCheckpointDao().save(checkpoint)
         override fun allLedgers(): List<Ledger> = db.ledgerDao().allLedgers
         override fun defaultLedger(): Ledger? = db.ledgerDao().defaultLedger
@@ -91,7 +95,7 @@ internal class SyncBook internal constructor(
         store.saveCheckpoint(SyncCheckpoint(scope, state.toString()))
     }
 
-    private fun snapshot(): Snapshot {
+    private fun snapshot(remote: Map<String, String> = emptyMap()): Snapshot {
         val state = JSONObject(store.readCheckpoint(scope) ?: "{}")
         val links = state.keys().asSequence().associateWith { uuid ->
             val a = state.getJSONArray(uuid)
@@ -99,6 +103,17 @@ internal class SyncBook internal constructor(
         }.toMutableMap()
         val ids = links.entries.associate { (uuid, link) -> uuid.first() to link.id to uuid }
         val rows = mutableMapOf<String, String>()
+        fun image(kind: Char, id: Long, uri: String?): String {
+            BackupArchiveManager.resolveExportableImageName(uri, directory)?.let { return it }
+            // unpack already validated the staged files. Only reuse the same record's image.
+            val name = BackupArchiveManager.extractFileImageName(uri)
+            val row = ids[kind to id]?.let { remote[it] }
+            if (name != null && !File(directory, name).exists() && !row.isNullOrEmpty()) {
+                val files = JSONArray(row).getJSONArray(0)
+                if ((0 until files.length()).any { files.getString(it) == name }) return name
+            }
+            error("图片缺失或不可读，同步已停止。请恢复图片或在对应记录中移除无效附件。")
+        }
         fun record(kind: Char, id: Long, payload: JSONArray) {
             val uuid = ids[kind to id] ?: "$kind:" + UUID.randomUUID()
             links.putIfAbsent(uuid, Link(id, null))
@@ -111,9 +126,7 @@ internal class SyncBook internal constructor(
             ?: "个人账本"
         val receipts = store.allExpenseImages().groupBy { it.expenseId }
         for (e in store.allExpenses()) {
-            val files = receipts[e.id].orEmpty().mapNotNull {
-                BackupArchiveManager.resolveExportableImageName(it.uri, directory)
-            }
+            val files = receipts[e.id].orEmpty().map { image('e', e.id, it.uri) }
             val to = BackupArchiveManager.resolveTransferTargetName(e, ledgers)
             val ledgerName = ledgers[e.ledgerId] ?: fallbackLedgerName
             val timeMillis = BackupArchiveManager.resolveExpenseTimestamp(e)
@@ -126,9 +139,7 @@ internal class SyncBook internal constructor(
         val images = journals.map { it.id }.chunked(900)
             .flatMap { store.journalImagesByJournalIds(it) }.groupBy { it.journalId }
         for (j in journals) {
-            val files = images[j.id].orEmpty().mapNotNull {
-                BackupArchiveManager.resolveExportableImageName(it.uri, directory)
-            }
+            val files = images[j.id].orEmpty().map { image('j', j.id, it.uri) }
             record('j', j.id, JSONArray().put(JSONArray(files)).put(j.journalDate.orEmpty()).put(j.kind.orEmpty())
                 .put(j.mood.orEmpty()).put(j.content.orEmpty()).put(j.createdAt.orEmpty()).put(j.updatedAt.orEmpty()))
         }
@@ -136,8 +147,19 @@ internal class SyncBook internal constructor(
         return Snapshot(links, rows)
     }
 
-    fun prepare(): Snapshot = store.runInTransaction {
-        snapshot().also { save(it.links) }
+    fun prepare(remote: Map<String, String> = emptyMap()): Snapshot = store.runInTransaction {
+        if (legacyScope != null && store.readCheckpoint(scope) == null) {
+            // If credentials changed before the upgrade, identify the old mapping by remote UUIDs.
+            val old = store.readCheckpoint(legacyScope) ?: if (remote.isEmpty()) null else {
+                val matches = store.checkpointStates().distinct().filter { state ->
+                    JSONObject(state).keys().asSequence().any { it in remote }
+                }
+                check(matches.size <= 1) { "存在多个匹配的同步基线，请核对云端配置" }
+                matches.singleOrNull()
+            }
+            if (old != null) store.saveCheckpoint(SyncCheckpoint(scope, old))
+        }
+        snapshot(remote).also { save(it.links) }
     }
 
     /** 网络请求期间有本地写入时，拒绝用旧快照覆盖；下一轮按原基线重试。 */

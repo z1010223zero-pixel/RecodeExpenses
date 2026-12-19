@@ -7,6 +7,8 @@ import com.example.recordexpenses.dao.ExpenseImageDao
 import com.example.recordexpenses.dao.LedgerDao
 import com.example.recordexpenses.domain.AnomalyPolicy
 import com.example.recordexpenses.model.Expense
+import com.example.recordexpenses.model.DeletedTransaction
+import org.json.JSONObject
 import com.example.recordexpenses.model.ExpenseImage
 import com.example.recordexpenses.model.Ledger
 import java.lang.reflect.Proxy
@@ -231,7 +233,17 @@ class LedgerAndDayRangeTest {
         // 当活动账本是其他账本时，删除 travelId 不应改动活动账本
         repo.setActiveLedger(1L)
         harness.budgets[travelId] = 2000.0
+        fun recycled(id: Long, from: Long, to: Long? = null) = DeletedTransaction(id,
+            JSONObject().put("ledgerId", from).put("toLedgerId", to)
+                .put("type", if (to == null) 0 else 2).put("note", "keep").toString(), "", "")
+            .also { it.id = id }
+        harness.bin.addAll(listOf(recycled(1, travelId), recycled(2, otherId, travelId),
+            recycled(3, travelId, targetId), recycled(4, targetId, travelId)))
         repo.deleteLedger(travelId, targetId)
+        assertEquals(listOf(1L, 2L), harness.bin.map { it.id })
+        assertEquals(targetId, JSONObject(harness.bin.first().snapshotJson).getLong("ledgerId"))
+        assertEquals("keep", JSONObject(harness.bin.first().snapshotJson).getString("note"))
+        assertEquals(targetId, JSONObject(harness.bin.last().snapshotJson).getLong("toLedgerId"))
 
         assertFalse(harness.ledgers.any { it.id == travelId })
         assertEquals(1L, repo.resolveActiveLedgerId())
@@ -398,6 +410,7 @@ class LedgerAndDayRangeTest {
                 throw UnsupportedOperationException("Unexpected DAO call: ${method.name}")
             } as T
 
+        val bin = mutableListOf<DeletedTransaction>()
         val repository = ExpenseRepository(
             ExpenseRepository.TransactionRunner { action ->
                 transactionCount++
@@ -406,7 +419,14 @@ class LedgerAndDayRangeTest {
             unusedDao<CategoryDao>(),
             unusedDao<ExpenseDao>(),
             ledgerDao,
-            unusedDao<DeletedTransactionDao>(),
+            object : DeletedTransactionDao {
+                override fun listAll() = bin.toList()
+                override fun getById(id: Long) = bin.single { it.id == id }
+                override fun deleteById(id: Long) { bin.removeAll { it.id == id } }
+                override fun updateSnapshot(id: Long, snapshot: String) { getById(id).snapshotJson = snapshot }
+                override fun insertDeletedTransaction(transaction: DeletedTransaction): Long = error("unexpected")
+                override fun deleteExpired(now: String) = error("unexpected")
+            },
             unusedDao<ExpenseImageDao>(),
             object : ExpenseRepository.ActiveLedgerPrefs {
                 override fun getActiveLedgerId(): Long = currentActiveLedgerId

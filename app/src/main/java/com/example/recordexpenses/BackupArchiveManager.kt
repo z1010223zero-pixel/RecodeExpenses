@@ -37,7 +37,8 @@ class BackupArchiveManager private constructor(
     data class BackupRestoreSummary(
         val expenseCount: Int,
         val journalCount: Int,
-        val imageCount: Int
+        val imageCount: Int,
+        val skippedImageCount: Int = 0
     )
 
     internal interface Store {
@@ -124,6 +125,7 @@ class BackupArchiveManager private constructor(
         val names = linkedSetOf<String>()
         var expenseCount = 0
         var journalCount = 0
+        var skipped = 0
         store.runInTransaction {
             val expenses = store.allExpenses()
             expenseCount = expenses.size
@@ -133,7 +135,7 @@ class BackupArchiveManager private constructor(
             val sanitizedExpenses = ArrayList<Expense>(expenses.size)
             for (exp in expenses) {
                 val files = receipts[exp.id].orEmpty().mapNotNull {
-                    resolveExportableImageName(it.uri, imagesDir)
+                    resolveExportableImageName(it.uri, imagesDir).also { name -> if (name == null) skipped++ }
                 }
                 names.addAll(files)
                 val target = resolveTransferTargetName(exp, ledgers)
@@ -153,7 +155,11 @@ class BackupArchiveManager private constructor(
                 .flatMap { store.journalImagesByJournalIds(it) }
             val validJournalImages = linkedMapOf<Long, MutableList<Pair<JournalImage, String>>>()
             for (img in images) {
-                val fileName = resolveExportableImageName(img.uri, imagesDir) ?: continue
+                val fileName = resolveExportableImageName(img.uri, imagesDir)
+                if (fileName == null) {
+                    skipped++
+                    continue
+                }
                 names.add(fileName)
                 validJournalImages.getOrPut(img.journalId) { mutableListOf() }.add(img to fileName)
             }
@@ -184,7 +190,8 @@ class BackupArchiveManager private constructor(
         return BackupRestoreSummary(
             expenseCount = expenseCount,
             journalCount = journalCount,
-            imageCount = imageFiles.size
+            imageCount = imageFiles.size,
+            skippedImageCount = skipped
         )
     }
 

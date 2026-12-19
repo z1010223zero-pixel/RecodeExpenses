@@ -19,6 +19,9 @@ public interface DeletedTransactionDao {
     @Query("SELECT * FROM deleted_transactions WHERE id = :id LIMIT 1")
     DeletedTransaction getById(long id);
 
+    @Query("UPDATE deleted_transactions SET snapshotJson = :snapshot WHERE id = :id")
+    void updateSnapshot(long id, String snapshot);
+
     @Query("DELETE FROM deleted_transactions WHERE id = :id")
     void deleteById(long id);
 

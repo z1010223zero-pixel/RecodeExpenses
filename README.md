@@ -2,7 +2,7 @@
 
 ![RecordExpenses](docs/assets/social-preview.png)
 
-# RecordExpenses (`v1.3.0-rc4`)
+# RecordExpenses (`v1.3.0-rc5`)
 
 **Privacy-First Android Personal Finance & Light Journal — Jetpack Compose M3, Room v9 Integer Cents, On-Device Chinese Receipt OCR, Tink Streaming AEAD Backup & BYOC WebDAV/S3 Cloud Sync**
 
@@ -20,7 +20,9 @@
 ---
 
 > **Fast daily expense tracking paired with a calm timeline journal — no mandatory account, no proprietary backend, integer-cents Room persistence, Tink streaming encryption, and BYOC cloud sync you own.**
-> Current build **`1.3.0-rc4`** (`versionCode = 6`, Room Schema **v9**) is an open release candidate for internal and early-adopter testing; see [Release Readiness](doc/release-readiness.md) for verified scope and remaining GA checks.
+> Current build **`1.3.0-rc5`** (`versionCode = 7`, Room Schema **v9**) is an open release candidate for internal and early-adopter testing; see [Release Readiness](doc/release-readiness.md) for verified scope and remaining GA checks.
+
+**RC5 data protection:** Sync restores missing images only from the same remote record or stops. Partial backups report skipped image references; keep the original data if warned. S3 key rotation retains sync history for the same endpoint, bucket and path. Ledger merges migrate recycled entries and permanently remove transfers between the merged ledgers, including recycled ones.
 
 ## Why RecordExpenses?
 
@@ -86,13 +88,13 @@ flowchart LR
 
 ## Quick Start
 
-### Option A — Install Pre-Built APK (`v1.3.0-rc4`)
+### Option A — Install Pre-Built APK
 
-1. Download `RecordExpenses-v1.3.0-rc4-release.apk` and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/z1010223zero-pixel/RecodeExpenses/releases).
+1. Check [GitHub Releases](https://github.com/z1010223zero-pixel/RecodeExpenses/releases) for published builds and matching checksums. The example uses RC5 filenames; if unavailable, build from source using Option B.
 2. Verify the SHA-256 checksum and APK signature before installing:
    ```bash
    sha256sum -c SHA256SUMS.txt --ignore-missing
-   apksigner verify --verbose --print-certs RecordExpenses-v1.3.0-rc4-release.apk
+   apksigner verify --verbose --print-certs RecordExpenses-v1.3.0-rc5-release.apk
    ```
 3. Install on Android 7.0+ (API 24–36). Note that the debug package uses the `.debug` applicationId suffix so it installs alongside the release package without sharing data.
 
@@ -131,10 +133,10 @@ Place `keystore.properties` and your `.jks` in the repo root (both gitignored) o
 
 ## Privacy, Data Boundaries & Known Limitations
 
-- **Pre-Release Candidate Scope (`1.3.0-rc4`)**: Verified for internal/early-adopter testing; not yet cleared for commercial paid distribution. See [Release Readiness](doc/release-readiness.md) for full test evidence.
+- **Pre-Release Candidate Scope (`1.3.0-rc5`)**: Intended for internal/early-adopter testing; not yet cleared for commercial paid distribution. See [Release Readiness](doc/release-readiness.md) for full test evidence.
 - **ML Kit & Optional Network Services**: Receipt OCR uses the bundled Chinese ML Kit model; images and extracted text are processed locally, while Google ML Kit SDK may transmit usage and performance metrics per [ML Kit Terms](https://developers.google.com/ml-kit/terms) — therefore this app should **not** be described as 100% network-silent. Optional AI parsing, system speech recognition, and WebDAV/S3 sync only connect when explicitly configured and triggered. Settings provides storage paths, network disclosures, and a system Clear Data entry.
 - **Backup Scope & Limits**: Local `.rebk` (`REBK0002`) enforces 512 MiB decompressed total, 8 MiB per text entry, and 4,096 entries; cloud `.sync-v1` still uses the RC2 archive format (32 MiB compressed / 64 MiB decompressed cap). Backups exclude budgets, reminders, recycle bin, unused empty ledgers, custom category definitions, and app settings. The local Room database is not SQLCipher-encrypted.
-- **Pending GA Validation**: Multi-version physical device coverage (Android 7/13/15/16) including `1.3.0-rc2` → `rc3` in-place upgrades, tilted/glare real-world receipt OCR, near-512 MiB low-storage backup recovery, live WebDAV/S3 strong-ETag conditional-write (`If-Match` / `If-None-Match`) verification, and per-item conflict resolution UI remain on the GA checklist. Some secondary UI/CSV/statistics interfaces still pass `Double` wrappers over the integer-cents database.
+- **Pending GA Validation**: Multi-version physical device coverage (Android 7/13/15/16) including `1.3.0-rc4` → `rc5` in-place upgrades, tilted/glare real-world receipt OCR, near-512 MiB low-storage backup recovery, live WebDAV/S3 strong-ETag conditional-write (`If-Match` / `If-None-Match`) verification, and per-item conflict resolution UI remain on the GA checklist. Some secondary UI/CSV/statistics interfaces still pass `Double` wrappers over the integer-cents database.
 
 ---
 
@@ -192,7 +194,7 @@ Place `keystore.properties` and your `.jks` in the repo root (both gitignored) o
 
 - [x] **v1.0.0 – v1.1.0**: PRD V1/V1.5/V2 closure, `ViewModel + launchIo` async consolidation, full Jetpack Compose M3 migration, salted PBKDF2 PIN lock & `FLAG_SECURE`
 - [x] **v1.2.0**: Per-ledger monthly budgets, All-Ledgers view, historical chart navigator & donut chart, 7-column mood calendar, 7-column CSV scoped export, 4×1 AppWidget, R8 + Android 15/16 Edge-to-Edge, initial WebDAV/S3 sync
-- [x] **v1.3.0-rc1 – rc4**: Keystore AES-GCM `CredentialStore`, Room v9 `amountCents` + `sync_checkpoint`, conflict-aware `.sync-v1` 3-way merge + S3 Virtual-Hosted-Style, on-device ML Kit Chinese receipt OCR, Tink `REBK0002` streaming encryption (512 MiB), Android 7 PBKDF2 fallback, backup/sync edge-case resilience, ledger rename/delete, day-range boundary fix, CI & open-source standardization
+- [x] **v1.3.0-rc1 – rc5**: Keystore AES-GCM `CredentialStore`, Room v9 `amountCents` + `sync_checkpoint`, conflict-aware `.sync-v1` 3-way merge + S3 Virtual-Hosted-Style, on-device ML Kit Chinese receipt OCR, Tink `REBK0002` streaming encryption (512 MiB), Android 7 PBKDF2 fallback, backup/sync edge-case resilience, ledger rename/delete, day-range boundary fix, CI & open-source standardization
 - [ ] **v1.3.0 GA**: Multi-version physical device regression (Android 7–16), real-world glare/tilted receipt OCR & low-storage 512 MiB recovery drills, live WebDAV/S3 strong-ETag & conditional-write matrix, per-item conflict picker & tombstone GC, and store privacy policy publication
 
 ## Star & Support

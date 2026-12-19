@@ -1,5 +1,7 @@
 package com.example.recordexpenses
 
+import com.example.recordexpenses.sync.syncScope
+
 import com.example.recordexpenses.model.Expense
 import com.example.recordexpenses.model.ExpenseImage
 import com.example.recordexpenses.model.Journal
@@ -110,6 +112,7 @@ class BackupSyncResilienceTest {
         val syncStore: SyncBook.Store = object : SyncBook.Store {
             override fun <T> runInTransaction(block: () -> T): T = block()
             override fun readCheckpoint(scope: String): String? = checkpoints[scope]
+            override fun checkpointStates() = checkpoints.values.toList()
             override fun saveCheckpoint(checkpoint: SyncCheckpoint) {
                 checkpoints[checkpoint.scope] = checkpoint.state
             }
@@ -270,6 +273,7 @@ class BackupSyncResilienceTest {
         assertEquals(6, exportSummary.expenseCount)
         assertEquals(1, exportSummary.journalCount)
         assertEquals(2, exportSummary.imageCount)
+        assertEquals(7, exportSummary.skippedImageCount)
 
         // 幂等校验：原库再次合并同一份归档，应跳过全部 6 笔账单和 1 条手帐
         val reimportSame = sourceManager.mergeFromZipBytes(zipBytes)
@@ -368,6 +372,10 @@ class BackupSyncResilienceTest {
 
         val bookA = SyncBook(dbA.syncStore, dirA, scope)
         val archiveA = SyncArchive(stageA, dirA)
+        assertThrows(IllegalStateException::class.java) { bookA.prepare() }
+        dbA.expenseImages.subList(1, dbA.expenseImages.size).clear()
+        assertThrows(IllegalStateException::class.java) { bookA.prepare() }
+        dbA.journalImages.removeAt(1)
         val snapA = bookA.prepare()
         val encrypted = archiveA.pack(snapA.rows, password)
         bookA.commit(snapA, snapA.rows, snapA.rows)
@@ -398,6 +406,39 @@ class BackupSyncResilienceTest {
         // Device B 再次 prepare 的业务行应与 Device A 一致
         val snapBAfter = bookB.prepare()
         assertEquals(snapA.rows, snapBAfter.rows)
+
+        check(validImg.delete() && validJournalImg.delete())
+        assertThrows(IllegalStateException::class.java) { bookA.prepare() }
+        val remote = archiveA.unpack(encrypted, password)
+        val healed = bookA.prepare(remote)
+        assertEquals(remote, healed.rows)
+        archiveA.install(remote) { bookA.commit(healed, remote, remote) }
+        assertArrayEquals(byteArrayOf(10, 20, 30), validImg.readBytes())
+        assertArrayEquals(byteArrayOf(40, 50), validJournalImg.readBytes())
+        dbA.expenseImages.clear()
+        val removed = bookA.prepare(remote)
+        assertFalse(remote == removed.rows)
+    }
+
+    @Test
+    fun rotatingS3KeysPreservesLegacyRowIdentityBeforeOrAfterUpgrade() {
+        fun cfg(key: String, protocol: String = "S3") = ProfileStore.CloudSyncConfig(
+            protocol, "https://example.org", key, "secret", "bucket", "region", "book", false, "", "")
+        val stable = syncScope(cfg("new"))
+        assertEquals(stable, syncScope(cfg("old")))
+        assertFalse(syncScope(cfg("a", "WebDAV")) == syncScope(cfg("b", "WebDAV")))
+        for (key in listOf("new", "old")) {
+            val db = InMemoryDb()
+            db.syncStore.insertExpense(Expense("test", 12.0, 0, Date(1234), "").apply { ledgerId = 1 })
+            val old = SyncBook(db.syncStore, tempRoot, syncScope(cfg("old"), true))
+            val initial = old.prepare()
+            old.commit(initial, initial.rows, initial.rows)
+            val book = SyncBook(db.syncStore, tempRoot, stable, syncScope(cfg(key), true))
+            val upgraded = book.prepare(initial.rows)
+            assertEquals(initial.rows, upgraded.rows)
+            book.commit(upgraded, initial.rows, initial.rows)
+            assertEquals(1, db.expenses.size)
+        }
     }
 
     @Test

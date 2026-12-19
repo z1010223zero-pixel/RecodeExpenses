@@ -523,12 +523,34 @@ public class ExpenseRepository {
             ledgerDao.deleteSelfTransfersOnMerge(id, targetLedgerId);
             ledgerDao.migrateExpenseLedger(id, targetLedgerId);
             ledgerDao.migrateTransferTargetLedger(id, targetLedgerId);
+            migrateRecycledExpenses(id, targetLedgerId);
             ledgerDao.deleteLedgerById(id);
         });
         if (activeLedgerPrefs.getActiveLedgerId() == id) {
             activeLedgerPrefs.setActiveLedgerId(targetLedgerId);
         }
         activeLedgerPrefs.clearMonthlyBudget(id);
+    }
+
+    private void migrateRecycledExpenses(long source, long target) {
+        for (DeletedTransaction record : deletedTransactionDao.listAll()) {
+            try {
+                JSONObject snapshot = new JSONObject(record.getSnapshotJson());
+                long from = snapshot.optLong("ledgerId", -1);
+                long to = snapshot.optLong("toLedgerId", -1);
+                if (from != source && to != source) continue;
+                if (from == source) snapshot.put("ledgerId", target);
+                if (to == source) snapshot.put("toLedgerId", target);
+                if (snapshot.optInt("type") == TYPE_TRANSFER
+                        && snapshot.optLong("ledgerId") == snapshot.optLong("toLedgerId")) {
+                    deletedTransactionDao.deleteById(record.getId());
+                } else {
+                    deletedTransactionDao.updateSnapshot(record.getId(), snapshot.toString());
+                }
+            } catch (org.json.JSONException e) {
+                throw new IllegalStateException("回收站数据异常，账本合并已取消", e);
+            }
+        }
     }
 
     public void setActiveLedger(long ledgerId) {
@@ -987,6 +1009,10 @@ public class ExpenseRepository {
         Expense restored = parseSnapshot(snapshotJson);
         List<String> receiptUris = extractSnapshotReceiptUris(snapshotJson);
         transactionRunner.runInTransaction(() -> {
+            DeletedTransaction current = findRecord(recycleBinId);
+            if (current == null || !snapshotJson.equals(current.getSnapshotJson())) {
+                throw new IllegalStateException("回收站记录已变更，请刷新后重试");
+            }
             if (ledgerDao.getLedgerById(restored.getLedgerId()) == null) {
                 restored.setLedgerId(ensureDefaultLedgerInTransaction());
             }

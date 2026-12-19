@@ -11,6 +11,9 @@ public interface SyncCheckpointDao {
     @Query("SELECT state FROM sync_checkpoint WHERE scope = :scope")
     String read(String scope);
 
+    @Query("SELECT state FROM sync_checkpoint")
+    java.util.List<String> states();
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     void save(SyncCheckpoint checkpoint);
 }

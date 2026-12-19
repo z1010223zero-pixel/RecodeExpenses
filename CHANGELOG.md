@@ -1,5 +1,15 @@
 # RecordExpenses Changelog
 
+## v1.3.0-rc5 · 2026-12-19
+
+- Recover missing attachments from the same verified remote row or stop sync. Warn about skipped image references in local backups.
+- Preserve S3 sync identities through access key rotation and migrate RC4 checkpoints. WebDAV remains account-specific.
+- Migrate recycled ledger references atomically. The merge confirmation now includes permanent removal of recycled transfers between the merged ledgers.
+
+- 同步仅从对应云端记录补回缺图，无法确认时停止；本地整包备份明确提示跳过的图片引用数量。
+- S3 轮换密钥时保留同步身份，兼容 RC4 同步基线；WebDAV 继续按账号隔离。
+- 合并账本时在同一事务迁移回收站，确认框明确提示永久清理两账本之间的互转记录（包括回收站）。
+
 ## v1.3.0-rc4 · 2026-12-18
 
 ### English
