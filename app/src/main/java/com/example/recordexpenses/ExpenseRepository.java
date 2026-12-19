@@ -63,9 +63,11 @@ public class ExpenseRepository {
     private final ExpenseImageDao expenseImageDao;
     private final ProfileStore profileStore;
     private final ActiveLedgerPrefs activeLedgerPrefs;
+    private final ImageReclaimer reclaimer;
 
     public ExpenseRepository(Context context) {
         database = DatabaseProvider.getDatabase(context);
+        reclaimer = new ImageReclaimer(database, context.getFilesDir());
         transactionRunner = database::runInTransaction;
         categoryDao = database.categoryDao();
         expenseDao = database.expenseDao();
@@ -101,6 +103,7 @@ public class ExpenseRepository {
             ActiveLedgerPrefs activeLedgerPrefs
     ) {
         this.database = null;
+        this.reclaimer = null;
         this.transactionRunner = transactionRunner;
         this.categoryDao = categoryDao;
         this.expenseDao = expenseDao;
@@ -506,6 +509,7 @@ public class ExpenseRepository {
         if (id == targetLedgerId) {
             throw new IllegalArgumentException("请选择有效的迁移账本");
         }
+        List<String> candidates = new ArrayList<>();
         transactionRunner.runInTransaction(() -> {
             Ledger source = ledgerDao.getLedgerById(id);
             Ledger target = ledgerDao.getLedgerById(targetLedgerId);
@@ -523,17 +527,18 @@ public class ExpenseRepository {
             ledgerDao.deleteSelfTransfersOnMerge(id, targetLedgerId);
             ledgerDao.migrateExpenseLedger(id, targetLedgerId);
             ledgerDao.migrateTransferTargetLedger(id, targetLedgerId);
-            migrateRecycledExpenses(id, targetLedgerId);
+            migrateRecycledExpenses(id, targetLedgerId, candidates);
             ledgerDao.deleteLedgerById(id);
         });
+        if (reclaimer != null) reclaimer.afterCommit(candidates);
         if (activeLedgerPrefs.getActiveLedgerId() == id) {
             activeLedgerPrefs.setActiveLedgerId(targetLedgerId);
         }
         activeLedgerPrefs.clearMonthlyBudget(id);
     }
 
-    private void migrateRecycledExpenses(long source, long target) {
-        purgeExpired();
+    private void migrateRecycledExpenses(long source, long target, List<String> candidates) {
+        purgeExpiredInTransaction(candidates);
         for (DeletedTransaction record : deletedTransactionDao.listAll()) {
             try {
                 JSONObject snapshot = new JSONObject(record.getSnapshotJson());
@@ -546,6 +551,7 @@ public class ExpenseRepository {
                         && !snapshot.isNull("ledgerId") && !snapshot.isNull("toLedgerId")
                         && snapshot.optLong("ledgerId") > 0
                         && snapshot.optLong("ledgerId") == snapshot.optLong("toLedgerId")) {
+                    candidates.addAll(extractSnapshotReceiptUris(record.getSnapshotJson()));
                     deletedTransactionDao.deleteById(record.getId());
                 } else {
                     deletedTransactionDao.updateSnapshot(record.getId(), snapshot.toString());
@@ -1035,11 +1041,29 @@ public class ExpenseRepository {
     }
 
     public void purgeExpense(long recycleBinId) {
-        deletedTransactionDao.deleteById(recycleBinId);
+        List<String> candidates = new ArrayList<>();
+        transactionRunner.runInTransaction(() -> {
+            DeletedTransaction row = findRecord(recycleBinId);
+            if (row == null) return;
+            candidates.addAll(extractSnapshotReceiptUris(row.getSnapshotJson()));
+            deletedTransactionDao.deleteById(recycleBinId);
+        });
+        if (reclaimer != null) reclaimer.afterCommit(candidates);
     }
 
     public void purgeExpired() {
+        List<String> candidates = new ArrayList<>();
+        transactionRunner.runInTransaction(() -> purgeExpiredInTransaction(candidates));
+        if (reclaimer != null) reclaimer.afterCommit(candidates);
+    }
+
+    private void purgeExpiredInTransaction(List<String> candidates) {
         String now = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date());
+        for (DeletedTransaction row : deletedTransactionDao.listAll()) {
+            if (row.getExpireAt() != null && row.getExpireAt().compareTo(now) < 0) {
+                candidates.addAll(extractSnapshotReceiptUris(row.getSnapshotJson()));
+            }
+        }
         deletedTransactionDao.deleteExpired(now);
     }
 

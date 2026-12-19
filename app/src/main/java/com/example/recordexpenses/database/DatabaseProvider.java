@@ -279,19 +279,16 @@ public class DatabaseProvider {
                     .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
                     .build();
             seedDefaultsIfNeeded(database, appContext);
-            purgeExpiredRecycleBin(database);
+            purgeExpiredRecycleBin(appContext);
         }
         return database;
     }
 
     /** 数据库首用时清理回收站过期快照（复用种子线程，避免裸线程）。 */
-    private static void purgeExpiredRecycleBin(AppDatabase database) {
+    private static void purgeExpiredRecycleBin(Context context) {
         SEED_EXECUTOR.execute(() -> {
             try {
-                // 过期判断是字符串比较，固定 Locale.US 保证与写入端一致
-                String now = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US)
-                        .format(new Date());
-                database.deletedTransactionDao().deleteExpired(now);
+                new com.example.recordexpenses.ExpenseRepository(context).purgeExpired();
             } catch (Exception ignored) {
                 // 清理失败不影响主流程
             }

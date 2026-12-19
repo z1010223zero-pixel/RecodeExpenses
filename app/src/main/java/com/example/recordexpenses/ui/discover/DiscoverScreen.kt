@@ -193,6 +193,7 @@ fun DiscoverScreen(
     var calendarExpanded by remember { mutableStateOf(false) }
     var calendarWeekMode by remember { mutableStateOf(false) }
     var editingJournal by remember { mutableStateOf<Journal?>(null) }
+    var confirmingDelete by remember(detail?.journal?.id) { mutableStateOf(false) }
 
     Box(
             modifier = Modifier
@@ -299,12 +300,23 @@ fun DiscoverScreen(
                     onDismissDetail()
                     editingJournal = target
                 },
-                onDelete = {
-                    val targetId = detail.journal.id
-                    onDeleteJournal(targetId)
-                },
+                onDelete = { confirmingDelete = true },
                 onOpenFullscreen = onOpenFullscreen
         )
+        if (confirmingDelete) {
+            AlertDialog(
+                onDismissRequest = { confirmingDelete = false },
+                title = { Text("确认永久删除？") },
+                text = { Text("将删除 ${detail.journal.journalDate} 的这条记录和不再使用的图片。记录不会进入回收站，无法撤销。") },
+                dismissButton = { TextButton(onClick = { confirmingDelete = false }) { Text("取消") } },
+                confirmButton = {
+                    TextButton(onClick = {
+                        confirmingDelete = false
+                        onDeleteJournal(detail.journal.id)
+                    }) { Text("永久删除", color = MaterialTheme.colorScheme.error) }
+                }
+            )
+        }
     }
 
     editingJournal?.let { target ->
