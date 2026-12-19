@@ -11,9 +11,10 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-internal fun syncScope(config: ProfileStore.CloudSyncConfig, legacy: Boolean = false): String {
+internal fun syncScope(config: ProfileStore.CloudSyncConfig, legacy: Boolean = false,
+                       username: String = config.username): String {
     // S3 access keys rotate independently of the object; WebDAV users can have distinct roots.
-    val account = if (!legacy && config.protocol == ProfileStore.CLOUD_PROTOCOL_S3) null else config.username
+    val account = if (!legacy && config.protocol == ProfileStore.CLOUD_PROTOCOL_S3) null else username
     return SyncMerge.hash(org.json.JSONArray(listOf(config.protocol, config.endpoint.trimEnd('/'),
         account, config.bucket, config.remotePath.trimStart('/'))).toString())
 }
@@ -21,8 +22,8 @@ internal fun syncScope(config: ProfileStore.CloudSyncConfig, legacy: Boolean = f
 /** 串行执行手动和后台同步；网络传输不持有 Room 事务。 */
 class CloudSyncManager(context: Context) {
 
-    private companion object {
-        val syncLock = Any()
+    companion object {
+        internal val syncLock = Any()
     }
 
     data class SyncOutcome(

@@ -25,6 +25,14 @@ import org.junit.Test
  * Issue #10（账本名称唯一性、重命名、安全删除迁移）与 Issue #13（BETWEEN 日期上界 23:59:59.999 修复）JVM 单元测试。
  */
 class LedgerAndDayRangeTest {
+    @Test fun unexpiredMalformedSnapshotBlocksLedgerRemoval() {
+        val harness = RepoHarness()
+        val id = harness.repository.createLedger("旅行")
+        harness.bin.add(DeletedTransaction(1, "broken", "", "2999-01-01 00:00:00"))
+        assertThrows(IllegalStateException::class.java) { harness.repository.deleteLedger(id, 1L) }
+        assertTrue(harness.ledgers.any { it.id == id })
+    }
+
 
     private fun cal(
         year: Int,
@@ -239,6 +247,7 @@ class LedgerAndDayRangeTest {
             .also { it.id = id }
         harness.bin.addAll(listOf(recycled(1, travelId), recycled(2, otherId, travelId),
             recycled(3, travelId, targetId), recycled(4, targetId, travelId)))
+        harness.bin.add(DeletedTransaction(5, "invalid", "", "2000-01-01 00:00:00"))
         repo.deleteLedger(travelId, targetId)
         assertEquals(listOf(1L, 2L), harness.bin.map { it.id })
         assertEquals(targetId, JSONObject(harness.bin.first().snapshotJson).getLong("ledgerId"))
@@ -425,7 +434,9 @@ class LedgerAndDayRangeTest {
                 override fun deleteById(id: Long) { bin.removeAll { it.id == id } }
                 override fun updateSnapshot(id: Long, snapshot: String) { getById(id).snapshotJson = snapshot }
                 override fun insertDeletedTransaction(transaction: DeletedTransaction): Long = error("unexpected")
-                override fun deleteExpired(now: String) = error("unexpected")
+                override fun deleteExpired(now: String) {
+                    bin.removeAll { it.expireAt.isNotEmpty() && it.expireAt < now }
+                }
             },
             unusedDao<ExpenseImageDao>(),
             object : ExpenseRepository.ActiveLedgerPrefs {

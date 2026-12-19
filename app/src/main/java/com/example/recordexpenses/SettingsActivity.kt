@@ -117,6 +117,7 @@ class SettingsActivity : ComponentActivity() {
         setContent {
             RecordExpensesTheme {
                 SettingsScreen(
+                    onIntegrityClick = { viewModel.inspect() },
                     reminderEnabled = reminderEnabled,
                     reminderTime = reminderTime,
                     securityEnabled = securityEnabled,
@@ -245,6 +246,10 @@ class SettingsActivity : ComponentActivity() {
                     },
                     onAboutClick = { }
                 )
+                com.example.recordexpenses.ui.settings.IntegrityDialogs(viewModel, this@SettingsActivity)
+                viewModel.backupDialog?.let { state ->
+                    com.example.recordexpenses.ui.common.MessageAlertDialog(state) { viewModel.backupDialog = null }
+                }
                 messageDialog?.let { state ->
                     com.example.recordexpenses.ui.common.MessageAlertDialog(
                             state = state,
@@ -475,18 +480,7 @@ class SettingsActivity : ComponentActivity() {
 
     private fun handleBackupZipExport(uri: Uri?) {
         if (uri == null) return
-        viewModel.exportBackupZip(uri, { summary ->
-            if (summary.skippedImageCount > 0) {
-                android.app.AlertDialog.Builder(this)
-                    .setTitle("备份部分成功")
-                    .setMessage("已备份 ${summary.imageCount} 张图片，另有 ${summary.skippedImageCount} 个图片引用缺失或无法读取。请保留原数据，修复后重新备份。")
-                    .setPositiveButton("知道了", null).show()
-            } else {
-                showMessage("整包备份成功（${summary.expenseCount} 条账单、${summary.journalCount} 条手帐、${summary.imageCount} 张图片）")
-            }
-        }, { error ->
-            showMessage("备份失败: " + error.message)
-        })
+        viewModel.exportBackupZip(uri)
     }
 
     private fun handleBackupZipRestore(uri: Uri?) {

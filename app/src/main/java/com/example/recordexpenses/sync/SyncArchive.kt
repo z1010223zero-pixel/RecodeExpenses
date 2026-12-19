@@ -35,7 +35,7 @@ internal class SyncArchive(private val stage: File, private val images: File) {
             val source = File(stage, name)
             val destination = File(images, name)
             require(source.isFile && source.length() > 0) { "云端图片缺失" }
-            if (destination.exists()) {
+            if (destination.exists() && !(destination.isFile && destination.length() == 0L)) {
                 require(digest(source).contentEquals(digest(destination))) { "同名图片内容冲突" }
             }
         }
@@ -53,7 +53,7 @@ internal class SyncArchive(private val stage: File, private val images: File) {
             zip.write(json)
             zip.closeEntry()
             for (name in names) {
-                val file = File(images, name).takeIf { it.isFile } ?: File(stage, name)
+                val file = File(images, name).takeIf { it.isFile && it.length() > 0 } ?: File(stage, name)
                 require(file.length() > 0) { "本机图片缺失，未上传" }
                 zip.putNextEntry(ZipEntry("images/$name"))
                 remaining -= file.inputStream().use { ArchiveIO.copy(it, zip, remaining) }
@@ -70,7 +70,7 @@ internal class SyncArchive(private val stage: File, private val images: File) {
             check(images.isDirectory || images.mkdirs())
             for (name in files(rows)) {
                 val dest = File(images, name)
-                if (!dest.exists()) {
+                if (!dest.exists() || dest.isFile && dest.length() == 0L) {
                     val src = File(stage, name)
                     check(src.isFile && src.renameTo(dest)) { "图片写入失败" }
                     added.add(dest)

@@ -89,6 +89,7 @@ fun SettingsScreen(
     onExportScoped: (Int, Boolean) -> Unit = { _, _ -> onExportClick() },
     onImportClick: () -> Unit,
     onExportBackupZipClick: () -> Unit = {},
+    onIntegrityClick: () -> Unit = {},
     onRestoreBackupZipClick: () -> Unit = {},
     onRecycleBinClick: () -> Unit,
     onCycleRemindersClick: () -> Unit,
@@ -270,6 +271,12 @@ fun SettingsScreen(
                     title = stringResource(R.string.import_excel),
                     subtitle = stringResource(R.string.import_desc),
                     onClick = onImportClick
+                )
+                RowDivider()
+                SettingsRow(
+                    title = "数据完整性检查",
+                    subtitle = "检查账单与手帐附件、恢复缺图、确认同步基线",
+                    onClick = onIntegrityClick
                 )
                 RowDivider()
                 SettingsRow(

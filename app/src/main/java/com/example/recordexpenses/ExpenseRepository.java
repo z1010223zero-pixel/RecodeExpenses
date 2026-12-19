@@ -533,6 +533,7 @@ public class ExpenseRepository {
     }
 
     private void migrateRecycledExpenses(long source, long target) {
+        purgeExpired();
         for (DeletedTransaction record : deletedTransactionDao.listAll()) {
             try {
                 JSONObject snapshot = new JSONObject(record.getSnapshotJson());
@@ -542,6 +543,8 @@ public class ExpenseRepository {
                 if (from == source) snapshot.put("ledgerId", target);
                 if (to == source) snapshot.put("toLedgerId", target);
                 if (snapshot.optInt("type") == TYPE_TRANSFER
+                        && !snapshot.isNull("ledgerId") && !snapshot.isNull("toLedgerId")
+                        && snapshot.optLong("ledgerId") > 0
                         && snapshot.optLong("ledgerId") == snapshot.optLong("toLedgerId")) {
                     deletedTransactionDao.deleteById(record.getId());
                 } else {

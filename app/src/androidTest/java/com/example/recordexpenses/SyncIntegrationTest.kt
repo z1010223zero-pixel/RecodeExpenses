@@ -5,6 +5,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.recordexpenses.database.AppDatabase
 import com.example.recordexpenses.model.Expense
+import com.example.recordexpenses.model.ExpenseImage
 import com.example.recordexpenses.model.Journal
 import com.example.recordexpenses.model.Ledger
 import com.example.recordexpenses.sync.CloudSyncManager
@@ -45,6 +46,21 @@ class SyncIntegrationTest {
         val e = Expense("午饭", 1.005, 0, Date(), "原始")
         e.ledgerId = origin
         a.expenseDao().insertExpense(e)
+    }
+
+    @Test fun staleRepairCannotRemoveReplacementOrSibling() {
+        seed()
+        val owner = a.expenseDao().allExpenses.single().id
+        val dao = a.expenseImageDao()
+        dao.insertExpenseImages(listOf(ExpenseImage(owner, "lost", 0, ""), ExpenseImage(owner, "keep", 1, "")))
+        val id = dao.getByExpenseId(owner).first().id
+        assertEquals(1, dao.replaceBroken(id, owner, "lost", "repaired"))
+        assertEquals(0, dao.removeBroken(id, owner, "lost"))
+        assertEquals(0, dao.removeBroken(id, owner + 1, "repaired"))
+        assertEquals(listOf("repaired", "keep"), dao.getByExpenseId(owner).map { it.uri })
+        assertEquals(1, dao.removeBroken(id, owner, "repaired"))
+        assertEquals("keep", dao.getByExpenseId(owner).single().uri)
+        assertEquals(owner, a.expenseDao().allExpenses.single().id)
     }
 
     @Test fun encryptedExchangeEditDeleteAndConflict() {

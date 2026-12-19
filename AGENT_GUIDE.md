@@ -4,7 +4,7 @@
 
 ## 一句话概览
 
-这是一个单模块 Android 原生记账与轻手帐应用（Java 17 数据底座 + Kotlin 业务与 Jetpack Compose Material 3 界面，当前版本 **`1.3.0-rc4`**，`versionCode = 6`）。数据库已演进至 **Room v9**（`amountCents` 整数分 + `sync_checkpoint`），异步操作统一收口至 `ViewModel + viewModelScope (launchIo)`，核心业务规则抽离为 `domain/*Policy` 纯逻辑类并配有完整 JVM 单测。
+这是一个单模块 Android 原生记账与轻手帐应用（Java 17 数据底座 + Kotlin 业务与 Jetpack Compose Material 3 界面，当前版本 **`1.3.0-rc6`**，`versionCode = 8`）。数据库已演进至 **Room v9**（`amountCents` 整数分 + `sync_checkpoint`），异步操作统一收口至 `ViewModel + viewModelScope (launchIo)`，核心业务规则抽离为 `domain/*Policy` 纯逻辑类并配有完整 JVM 单测。
 
 ## 文档基线
 

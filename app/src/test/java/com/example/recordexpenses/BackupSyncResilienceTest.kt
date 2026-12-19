@@ -1,7 +1,7 @@
 package com.example.recordexpenses
 
 import com.example.recordexpenses.sync.syncScope
-
+import com.example.recordexpenses.sync.BrokenImage
 import com.example.recordexpenses.model.Expense
 import com.example.recordexpenses.model.ExpenseImage
 import com.example.recordexpenses.model.Journal
@@ -33,6 +33,53 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 class BackupSyncResilienceTest {
+    @Test fun repairRequiresMatchingKindOwnerAndFile() {
+        val image = BrokenImage('j', 8, 17, "file:///images/moon.jpg", "手帐")
+        val state = """{"e:1":[8,"a"],"j:2":[8,"b"]}"""
+        val rows = mapOf("e:1" to """[["moon.jpg"]]""", "j:2" to """[["sun.jpg"]]""")
+        assertThrows(IllegalStateException::class.java) { image.remoteName(state, rows) }
+        assertThrows(IllegalStateException::class.java) { image.copy(owner = 9).remoteName(state, rows) }
+        assertEquals("moon.jpg", image.copy(kind = 'e').remoteName(state, rows))
+        assertThrows(IllegalStateException::class.java) { image.remoteName(state, mapOf("j:2" to "")) }
+    }
+
+    @Test fun scanRecognizesEmptyMissingExternalAndRepairedFiles() {
+        val file = File(tempRoot, "scan.jpg")
+        val item = BrokenImage('e', 1, 2, file.toURI().toString(), "账单")
+        assertTrue(item.broken(tempRoot))
+        file.createNewFile()
+        assertTrue(item.broken(tempRoot))
+        file.writeBytes(byteArrayOf(1))
+        assertFalse(item.broken(tempRoot))
+        assertTrue(item.copy(uri = "content://picker/scan.jpg").broken(tempRoot))
+    }
+
+    @Test fun changedLocationRequiresConfirmationAndKeepsSourceMapping() {
+        val db = InMemoryDb()
+        db.syncStore.insertExpense(Expense("a", 2.0, 0, Date(1000), "").apply { ledgerId = 1 })
+        val source = SyncBook(db.syncStore, tempRoot, "source")
+        val first = source.prepare()
+        source.commit(first, first.rows, first.rows)
+        db.checkpoints["another"] = db.checkpoints.getValue("source") + " "
+        val moved = SyncBook(db.syncStore, tempRoot, "target", "legacy")
+        assertThrows(IllegalStateException::class.java) { moved.prepare(first.rows) }
+        assertThrows(IllegalStateException::class.java) { moved.bind("source", mapOf("e:other" to "")) }
+        assertFalse(db.checkpoints.containsKey("target"))
+        moved.bind("source", first.rows)
+        assertEquals(first.rows, moved.prepare(first.rows).rows)
+        assertTrue(db.checkpoints.containsKey("source"))
+        assertThrows(IllegalStateException::class.java) { moved.bind(null, first.rows) }
+    }
+
+    @Test fun staleRc5LegacyRowCannotReplaceNewerBaseline() {
+        val db = InMemoryDb()
+        db.checkpoints["stable"] = "{}"
+        db.checkpoints["legacy"] = """{"e:old":[1,"base"]}"""
+        val book = SyncBook(db.syncStore, tempRoot, "stable", "legacy")
+        assertTrue(book.prepare().rows.isEmpty())
+        assertFalse(db.checkpoints.containsKey("legacy"))
+    }
+
 
     private lateinit var tempRoot: File
 
@@ -112,7 +159,7 @@ class BackupSyncResilienceTest {
         val syncStore: SyncBook.Store = object : SyncBook.Store {
             override fun <T> runInTransaction(block: () -> T): T = block()
             override fun readCheckpoint(scope: String): String? = checkpoints[scope]
-            override fun checkpointStates() = checkpoints.values.toList()
+            override fun deleteCheckpoint(scope: String) { checkpoints.remove(scope) }
             override fun saveCheckpoint(checkpoint: SyncCheckpoint) {
                 checkpoints[checkpoint.scope] = checkpoint.state
             }
@@ -407,7 +454,8 @@ class BackupSyncResilienceTest {
         val snapBAfter = bookB.prepare()
         assertEquals(snapA.rows, snapBAfter.rows)
 
-        check(validImg.delete() && validJournalImg.delete())
+        check(validImg.delete())
+        validJournalImg.writeBytes(byteArrayOf())
         assertThrows(IllegalStateException::class.java) { bookA.prepare() }
         val remote = archiveA.unpack(encrypted, password)
         val healed = bookA.prepare(remote)
@@ -434,7 +482,12 @@ class BackupSyncResilienceTest {
             val initial = old.prepare()
             old.commit(initial, initial.rows, initial.rows)
             val book = SyncBook(db.syncStore, tempRoot, stable, syncScope(cfg(key), true))
+            if (key == "new") {
+                assertThrows(IllegalStateException::class.java) { book.prepare(initial.rows) }
+                book.bind(syncScope(cfg("old"), true), initial.rows)
+            }
             val upgraded = book.prepare(initial.rows)
+            assertEquals(key == "new", db.checkpoints.containsKey(syncScope(cfg("old"), true)))
             assertEquals(initial.rows, upgraded.rows)
             book.commit(upgraded, initial.rows, initial.rows)
             assertEquals(1, db.expenses.size)

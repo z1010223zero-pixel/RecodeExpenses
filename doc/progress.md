@@ -1,9 +1,11 @@
 # RecodeExpenses 进展文档
 
 - 更新时间：2026-12-18
-- 当前版本：`1.3.0-rc4`（`versionCode = 6`）· Room Schema `v9` · 分支策略：`main` 受保护（工作分支 `ai-team/*`）
+- 当前版本：`1.3.0-rc6`（`versionCode = 8`）· Room Schema `v9` · 分支策略：`main` 受保护（工作分支 `ai-team/*`）
 
-## 当前基线总览（1.3.0-rc4）
+## 当前基线总览（1.3.0-rc6）
+
+RC5 修复附件同步与回收站迁移。RC6 新增设置中的数据完整性检查、单图修复和同步基线确认，禁止跨账号搜索基线。
 - **构建与技术栈**：Java 17 + Kotlin 2.2.21，Jetpack Compose + Material 3（BOM `2024.12.01`），MPAndroidChart，Room `2.6.1`（`version = 9`），WorkManager `2.9.0`，Tink `1.24.0`，ML Kit 中文文字识别 `16.0.1`；AGP `8.13.2` + Gradle `8.13`，`minSdk 24` / `compileSdk 36.1` / `targetSdk 36`。
 - **架构分层**：`Activity/Fragment 宿主 + Compose Screen + ViewModel (viewModelScope / launchIo) + domain/*Policy / UseCase + Repository + Room`。
 - **数据模型（Room v9）**：`1→9` 迁移链完整。`expenses` 表以 `amountCents` 整数分持久化（`MIGRATION_8_9` 使用 `MoneyMath.toCents` 按 `HALF_UP` 十进制舍入回填旧数据，SQL 先按分聚合后再除以 `100.0`），新增 `sync_checkpoint` 表维护多端同步作用域基线与删除标记映射。

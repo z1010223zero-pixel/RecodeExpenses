@@ -1,10 +1,26 @@
 # RecordExpenses Changelog
 
+## v1.3.0-rc6 · 2026-12-19
+
+### English
+
+- Added per-image diagnostics, cloud recovery, replacement and confirmed removal in Settings. Backup results now survive configuration changes.
+- Migrate only the exact legacy S3 checkpoint, atomically retiring it. Moving archives requires explicit confirmation and UUID checks. Expired recycle-bin entries no longer block ledger merges.
+
+### 中文
+
+- 设置新增数据完整性检查，支持定位附件、云端恢复、重新选图和确认移除单个失效引用。备份统计由 ViewModel 保存。
+- 仅自动迁移精确匹配的旧 S3 基线，同事务清除旧行。跨配置继承需确认并校验云端 UUID。账本合并前先清理过期回收站记录。
+
 ## v1.3.0-rc5 · 2026-12-19
+
+### English
 
 - Recover missing attachments from the same verified remote row or stop sync. Warn about skipped image references in local backups.
 - Preserve S3 sync identities through access key rotation and migrate RC4 checkpoints. WebDAV remains account-specific.
 - Migrate recycled ledger references atomically. The merge confirmation now includes permanent removal of recycled transfers between the merged ledgers.
+
+### 中文
 
 - 同步仅从对应云端记录补回缺图，无法确认时停止；本地整包备份明确提示跳过的图片引用数量。
 - S3 轮换密钥时保留同步身份，兼容 RC4 同步基线；WebDAV 继续按账号隔离。
