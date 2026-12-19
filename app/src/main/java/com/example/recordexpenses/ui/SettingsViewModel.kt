@@ -12,19 +12,22 @@ import com.example.recordexpenses.ui.common.MessageDialogState
 import androidx.lifecycle.ViewModel
 import com.example.recordexpenses.BackupArchiveManager
 import com.example.recordexpenses.CsvExpenseParser
-import com.example.recordexpenses.CsvRetryEngine
 import com.example.recordexpenses.DataTransferManager
 import com.example.recordexpenses.ExpenseRepository
 import com.example.recordexpenses.sync.CloudSyncManager
 import java.util.function.Consumer
 
-/** 导入结果：成功条数 + 失败行错误 + 写入的账本名（沿用 DataTransferManager 的行级语义）。 */
-class ImportOutcome(val successCount: Int, val errors: List<String>, val ledgerName: String)
+import androidx.lifecycle.SavedStateHandle
+import com.example.recordexpenses.R
+import com.example.recordexpenses.widget.QuickRecordWidgetProvider
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 class SettingsViewModel(
     private val appContext: Context,
     private val dataTransferManager: DataTransferManager,
-    private val expenseRepository: ExpenseRepository
+    private val expenseRepository: ExpenseRepository,
+    private val savedState: SavedStateHandle = SavedStateHandle()
 ) : ViewModel() {
 
     private val backupArchiveManager = BackupArchiveManager(appContext)
@@ -124,47 +127,56 @@ class SettingsViewModel(
         launchIo(onError, { dataTransferManager.analyzeImport(uri) }) { onResult.accept(it) }
     }
 
-    fun importFromExcel(uri: Uri, onResult: Consumer<ImportOutcome>, onError: Consumer<Throwable>) {
-        launchIo(onError, {
-            val count = dataTransferManager.importFromExcel(uri)
-            val ledgerName = resolveWriteLedgerName()
-            ImportOutcome(count, dataTransferManager.getLastImportErrors(), ledgerName)
-        }) { onResult.accept(it) }
+    private val review = MutableStateFlow(ImportReview.restore(savedState["csvReview"]))
+    internal val importReview = review.asStateFlow()
+
+    internal fun updateReview(value: ImportReview?) {
+        review.value = value
+        savedState["csvReview"] = value?.snapshot()
     }
 
-    /** 导入默认写入的是有效写入账本（即便当前统计视图处于「全部账本」模式）。 */
-    private fun resolveWriteLedgerName(): String {
-        val ledgerId = expenseRepository.resolveWriteLedgerId()
-        val match = expenseRepository.getAllLedgers().firstOrNull { it.id == ledgerId }
-        return match?.name ?: ledgerId.toString()
+    private fun submit(previous: ImportReview?, work: () -> ImportReview) {
+        if (review.value?.submitting == true) return
+        updateReview((previous ?: ImportReview("正在导入")).copy(submitting = true))
+        launchIo(Consumer { error ->
+            val reason = appContext.getString(R.string.import_failed) + ": " + error.message
+            updateReview(previous?.copy(feedback = reason) ?: ImportReview(reason))
+        }, work) { result ->
+            updateReview(result)
+            runCatching { QuickRecordWidgetProvider.updateAllWidgets(appContext) }
+        }
     }
 
-    fun retryFailedRows(
-        onResult: Consumer<DataTransferManager.RetryResult>,
-        onError: Consumer<Throwable>
-    ) {
-        launchIo(onError, { dataTransferManager.retryFailedRows() }) { onResult.accept(it) }
+    fun importFromExcel(uri: Uri, corrected: Boolean = false) = submit(review.value) {
+        val batch = dataTransferManager.importForReview(uri)
+        val outcome = batch.outcome
+        val name = runCatching {
+            expenseRepository.getAllLedgers().firstOrNull { it.id == batch.ledgerId }?.name
+        }.getOrNull() ?: batch.ledgerId.toString()
+        val message = if (corrected) appContext.getString(
+            if (outcome.failedErrors.isEmpty()) R.string.retry_fixed_file_success else R.string.retry_fixed_file_partial,
+            outcome.successCount
+        ) else appContext.getString(R.string.import_success_with_ledger, outcome.successCount, name)
+        ImportReview(message, outcome.remainingRows, outcome.failedErrors, batch.ledgerId, corrected)
     }
 
-    /** 失败行快照（行号 + 原始行内容），供单行修正重试弹窗展示。 */
-    fun getFailedRows(): List<CsvRetryEngine.FailedRow> = dataTransferManager.failedRows
-
-    /** 单行修正重试：修正后仍失败时修正内容保留在失败列表里（引擎语义），成功后该行移除。 */
-    fun retryCorrectedRow(
-        lineNo: Int,
-        correctedLine: String,
-        onResult: Consumer<DataTransferManager.RetryResult>,
-        onError: Consumer<Throwable>
-    ) {
-        launchIo(onError, { dataTransferManager.retryCorrectedRow(lineNo, correctedLine) }) { onResult.accept(it) }
-    }
-
-    fun retryFromCorrectedFile(
-        uri: Uri,
-        onResult: Consumer<DataTransferManager.RetryResult>,
-        onError: Consumer<Throwable>
-    ) {
-        launchIo(onError, { dataTransferManager.retryFromCorrectedFile(uri) }) { onResult.accept(it) }
+    internal fun retryImport() {
+        val current = review.value ?: return
+        val line = current.selectedLineNo
+        submit(current) {
+            val result = dataTransferManager.retrySnapshot(current.rows, line, current.editedLine, current.ledgerId)
+            val message = appContext.getString(R.string.retry_failed_result, result.successCount)
+            val rows = result.remainingRows
+            if (line == 0 || rows.isEmpty()) {
+                ImportReview(message, rows, result.failedErrors, current.ledgerId, retried = true)
+            } else {
+                val oldErrors = current.rows.map { it.lineNo }.zip(current.errors).toMap()
+                val errors = rows.map { if (it.lineNo == line) result.failedErrors.first() else oldErrors.getValue(it.lineNo) }
+                val next = rows.firstOrNull { it.lineNo == line } ?: rows.first()
+                val feedback = result.failedErrors.firstOrNull() ?: appContext.getString(R.string.retry_single_row_done)
+                current.copy(rows = rows, errors = errors, message = message).select(next).copy(feedback = feedback)
+            }
+        }
     }
 
     fun saveErrorReport(uri: Uri, content: String, onDone: Runnable, onError: Consumer<Throwable>) {

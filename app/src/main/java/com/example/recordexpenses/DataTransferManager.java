@@ -112,6 +112,26 @@ public class DataTransferManager {
     private final Object importLock = new Object();
     private final List<String> lastImportErrors = new ArrayList<>();
     private final List<CsvRetryEngine.FailedRow> failedImportRows = new ArrayList<>();
+    private long lastImportLedgerId;
+
+    public static final class ImportBatch {
+        public final long ledgerId;
+        public final CsvRetryEngine.RetryOutcome outcome;
+
+        private ImportBatch(long ledgerId, CsvRetryEngine.RetryOutcome outcome) {
+            this.ledgerId = ledgerId;
+            this.outcome = outcome;
+        }
+    }
+
+    public ImportBatch importForReview(Uri uri) throws Exception {
+        byte[] bytes = readAllBytes(uri);
+        synchronized (importLock) {
+            int count = importFromCsvBytes(bytes);
+            return new ImportBatch(lastImportLedgerId,
+                    new CsvRetryEngine.RetryOutcome(count, getLastImportErrors(), getFailedRows()));
+        }
+    }
 
     public static class RetryResult {
         public final int successCount;
@@ -316,6 +336,19 @@ public class DataTransferManager {
         }
     }
 
+    public CsvRetryEngine.RetryOutcome retrySnapshot(List<CsvRetryEngine.FailedRow> rows,
+            int lineNo, String correction, long ledgerId) {
+        synchronized (importLock) {
+            if (store.resolveWriteLedgerId() != ledgerId) {
+                throw new IllegalStateException("当前账本已变更，请切回原账本后重试");
+            }
+            CsvRetryEngine.RowSink sink = createRowSink(ledgerId);
+            return lineNo == 0
+                    ? CsvRetryEngine.retryRows(rows, createRowParser(), sink)
+                    : CsvRetryEngine.retrySingleRow(rows, lineNo, correction, createRowParser(), sink);
+        }
+    }
+
     public RetryResult retryFailedRows() {
         synchronized (importLock) {
             if (failedImportRows.isEmpty()) {
@@ -354,7 +387,10 @@ public class DataTransferManager {
     }
 
     private CsvRetryEngine.RowSink createRowSink() {
-        final long fallbackLedgerId = store.resolveWriteLedgerId();
+        return createRowSink(store.resolveWriteLedgerId());
+    }
+
+    private CsvRetryEngine.RowSink createRowSink(final long fallbackLedgerId) {
         return new CsvRetryEngine.RowSink() {
             @Override
             public void insert(CsvExpenseParser.ParsedRow row) throws Exception {
@@ -453,6 +489,7 @@ public class DataTransferManager {
         synchronized (importLock) {
             String content = decodeCsvBytes(bytes);
             long fallbackLedgerId = store.resolveWriteLedgerId();
+            lastImportLedgerId = fallbackLedgerId;
             lastImportErrors.clear();
             failedImportRows.clear();
 

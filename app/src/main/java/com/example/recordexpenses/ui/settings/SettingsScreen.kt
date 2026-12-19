@@ -38,6 +38,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -93,18 +94,16 @@ fun SettingsScreen(
     onRestoreBackupZipClick: () -> Unit = {},
     onRecycleBinClick: () -> Unit,
     onCycleRemindersClick: () -> Unit,
-    onAiConfigClick: () -> Unit,
     onPaymentNoticeClick: () -> Unit,
     onCategoryManageClick: () -> Unit,
     onLedgerManageClick: () -> Unit,
-    onAboutClick: () -> Unit
 ) {
-    var showTimePicker by remember { mutableStateOf(false) }
-    var showSetPinDialog by remember { mutableStateOf(false) }
-    var showDisablePinDialog by remember { mutableStateOf(false) }
-    var showAiDialog by remember { mutableStateOf(false) }
-    var showCloudDialog by remember { mutableStateOf(false) }
-    var showPassword by remember { mutableStateOf(false) }
+    var showTimePicker by rememberSaveable { mutableStateOf(false) }
+    var showSetPinDialog by rememberSaveable { mutableStateOf(false) }
+    var showDisablePinDialog by rememberSaveable { mutableStateOf(false) }
+    var showAiDialog by rememberSaveable { mutableStateOf(false) }
+    var showCloudDialog by rememberSaveable { mutableStateOf(false) }
+    var showPassword by rememberSaveable { mutableStateOf(false) }
     var configuredPassword by remember(hasPassword) { mutableStateOf(hasPassword) }
     if (showPassword) {
         var first by remember { mutableStateOf("") }
@@ -134,8 +133,8 @@ fun SettingsScreen(
             dismissButton = { TextButton(onClick = { showPassword = false }) { Text("取消") } }
         )
     }
-    var showAboutDialog by remember { mutableStateOf(false) }
-    var showPrivacy by remember { mutableStateOf(false) }
+    var showAboutDialog by rememberSaveable { mutableStateOf(false) }
+    var showPrivacy by rememberSaveable { mutableStateOf(false) }
     if (showPrivacy) {
         val context = androidx.compose.ui.platform.LocalContext.current
         AlertDialog(
@@ -168,7 +167,7 @@ fun SettingsScreen(
             }
         )
     }
-    var showExportScopeDialog by remember { mutableStateOf(false) }
+    var showExportScopeDialog by rememberSaveable { mutableStateOf(false) }
     val pinFormatError = stringResource(R.string.lock_pin_format_error)
     val pinMismatch = stringResource(R.string.lock_pin_mismatch)
 
@@ -515,26 +514,30 @@ private fun CloudSyncConfigDialog(
     onConfirm: (String, String, String, String, String, String, String, Boolean) -> Unit
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
-    var protocol by remember {
+    var protocol by rememberSaveable {
         mutableStateOf(initialConfig?.protocol ?: ProfileStore.CLOUD_PROTOCOL_NUTSTORE)
     }
-    var endpoint by remember {
+    var endpoint by rememberSaveable {
         mutableStateOf(
             initialConfig?.endpoint?.ifEmpty { CloudSyncPolicy.NUTSTORE_DEFAULT_ENDPOINT }
                 ?: CloudSyncPolicy.NUTSTORE_DEFAULT_ENDPOINT
         )
     }
-    var username by remember { mutableStateOf(initialConfig?.username ?: "") }
-    var secret by remember { mutableStateOf(initialConfig?.secret ?: "") }
-    var bucket by remember { mutableStateOf(initialConfig?.bucket ?: "") }
-    var region by remember { mutableStateOf(initialConfig?.region?.ifEmpty { "auto" } ?: "auto") }
-    var remotePath by remember {
+    var username by rememberSaveable { mutableStateOf(initialConfig?.username ?: "") }
+    var secret by remember(protocol, endpoint, username) {
+        mutableStateOf(initialConfig?.takeIf {
+            it.protocol == protocol && it.endpoint == endpoint && it.username == username
+        }?.secret.orEmpty())
+    }
+    var bucket by rememberSaveable { mutableStateOf(initialConfig?.bucket ?: "") }
+    var region by rememberSaveable { mutableStateOf(initialConfig?.region?.ifEmpty { "auto" } ?: "auto") }
+    var remotePath by rememberSaveable {
         mutableStateOf(
             initialConfig?.remotePath?.ifEmpty { CloudSyncPolicy.DEFAULT_REMOTE_PATH }
                 ?: CloudSyncPolicy.DEFAULT_REMOTE_PATH
         )
     }
-    var useVirtualHostedStyle by remember {
+    var useVirtualHostedStyle by rememberSaveable {
         mutableStateOf(initialConfig?.useVirtualHostedStyle ?: false)
     }
     val autoSync = initialConfig?.autoSyncEnabled ?: false
@@ -741,8 +744,8 @@ private fun ExportCsvScopeDialog(
     onDismiss: () -> Unit,
     onConfirm: (Int, Boolean) -> Unit
 ) {
-    var timeScope by remember { mutableIntStateOf(DataTransferManager.SCOPE_ALL_TIME) }
-    var currentLedgerOnly by remember { mutableStateOf(false) }
+    var timeScope by rememberSaveable { mutableIntStateOf(DataTransferManager.SCOPE_ALL_TIME) }
+    var currentLedgerOnly by rememberSaveable { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1004,9 +1007,9 @@ private fun AiConfigDialog(
     onDismiss: () -> Unit,
     onConfirm: (String, String, String) -> Unit
 ) {
-    var endpoint by remember { mutableStateOf(initialEndpoint) }
-    var model by remember { mutableStateOf(initialModel) }
-    var key by remember { mutableStateOf(initialApiKey) }
+    var endpoint by rememberSaveable { mutableStateOf(initialEndpoint) }
+    var model by rememberSaveable { mutableStateOf(initialModel) }
+    var key by remember(endpoint) { mutableStateOf(if (endpoint == initialEndpoint) initialApiKey else "") }
     AlertDialog(
         onDismissRequest = onDismiss,
         shape = RoundedCornerShape(24.dp),

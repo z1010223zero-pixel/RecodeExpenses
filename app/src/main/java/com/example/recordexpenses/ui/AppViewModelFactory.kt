@@ -2,9 +2,19 @@ package com.example.recordexpenses.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.createSavedStateHandle
+import androidx.lifecycle.viewmodel.CreationExtras
 import com.example.recordexpenses.AppContainer
 
 class AppViewModelFactory(private val container: AppContainer) : ViewModelProvider.Factory {
+
+    override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T {
+        if (modelClass == SettingsViewModel::class.java) {
+            return modelClass.cast(SettingsViewModel(container.appContext, container.dataTransferManager,
+                container.expenseRepository, extras.createSavedStateHandle()))!!
+        }
+        return create(modelClass)
+    }
 
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
         val viewModel: ViewModel = when {
