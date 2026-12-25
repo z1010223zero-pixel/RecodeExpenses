@@ -5,7 +5,7 @@
 ## 当前状态
 
 - **当前版本**：1.3.0-rc3（versionCode 5），仅供候选版本测试，详见[商用验收记录](doc/release-readiness.md)。
-- **数据库版本**：Room Schema **v9**（支持多账本、手帐与灵感、周期提醒、回收站、转账、标签、支付账户、账单票据图片，并建有复合索引）
+- **数据库版本**：Room Schema **v10**（支持多账本、手帐与灵感、周期提醒、回收站、转账、标签、支付账户、账单票据图片，并建有复合索引）
 - **UI 架构**：`Activity/Fragment 宿主 + Jetpack Compose (Material 3) + ViewModel (Coroutines) + UseCase + Repository + Room`
 - **进度与审查记录**：详见 [doc/progress.md](doc/progress.md) 与 [REVIEW_FIXES.md](REVIEW_FIXES.md)
 
@@ -66,7 +66,7 @@
 - **语言**：Java 17 + Kotlin 2.2.21
 - **UI**：Jetpack Compose（BOM `2024.06.00`，Material 3）+ MPAndroidChart（`AndroidView` 互操作）+ RemoteViews AppWidget
 - **架构**：`Activity/Fragment + Compose Screen + ViewModel + UseCase + Repository + Room`
-- **数据库**：Room 2.6.1（当前 `version = 9`，导出 Schema 位于 `app/schemas/`）
+- **数据库**：Room 2.6.1（当前 `version = 10`，导出 Schema 位于 `app/schemas/`）
 - **后台任务**：WorkManager 2.9.0 + Coroutines 1.7.3 + ProcessLifecycleOwner
 - **构建**：Gradle 8.13 + Android Gradle Plugin 8.13.2（启用 Release R8 `minifyEnabled` + `shrinkResources` 与 `proguard-rules.pro`）
 - **SDK 版本**：`minSdk 24`（Android 7.0）/ `compileSdk 36.1` / `targetSdk 36`（Android 16）
@@ -108,3 +108,9 @@
 - 代码审查与修复记录：[REVIEW_FIXES.md](REVIEW_FIXES.md)
 - Agent 协作指引：[AGENT_GUIDE.md](AGENT_GUIDE.md)
 - 打包与签名说明：[RELEASE.md](RELEASE.md)
+
+### 资产与升级
+
+使用同包名、同签名的新版 APK 覆盖安装，保留应用数据。Room 9 → 10 新增 asset_openings 表，不重写历史账单。首次打开「我的」或导出完整备份时，应用从旧版私有文件 bee-data.json 中读取蜜蜂账本的期初余额。已有期初余额时跳过导入，原始文件保留。净资产按人民币分计算，未指定账户的收支及转入款归入默认账户。
+
+换机或清除数据前，请先用新版导出加密完整备份并妥善保存口令。新版完整备份包含 assets-v1.json，恢复遇到同名账本期初余额冲突时会取消本次恢复。旧版备份、CSV 和多设备云同步不含期初余额。请勿降级或卸载后再安装。

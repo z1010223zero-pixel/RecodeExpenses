@@ -90,6 +90,8 @@ class BackupArchiveManager(private val context: Context) {
             images.forEach { names.add(localName(it.uri)) }
             texts[ENTRY_EXPENSES_CSV] = dataTransferManager.buildFullCsvString(expenses).toByteArray()
             texts[ENTRY_JOURNALS_JSON] = buildJournalsJson(journals, images.groupBy { it.journalId }).toByteArray()
+            val openings = AssetBooks.load(database, appContext.noBackupFilesDir)
+            if (openings.isNotEmpty()) texts[AssetBooks.ENTRY] = AssetBooks.encode(openings).toByteArray()
             texts[ENTRY_DETAILS] = details.toString().toByteArray()
         }
         val imagesDir = File(appContext.filesDir, "images")
@@ -191,6 +193,11 @@ class BackupArchiveManager(private val context: Context) {
             var journalCount = 0
             database.runInTransaction {
                 expenses = mergeExpenses(records.drop(1), details, ::imageUri)
+                texts[AssetBooks.ENTRY]?.let {
+                    AssetBooks.restore(database, appContext.noBackupFilesDir, AssetBooks.decode(it)) { name ->
+                        expenseRepository.createLedger(name)
+                    }
+                }
                 journalCount = mergeJournals(journals, ::imageUri)
             }
             return BackupRestoreSummary(expenses, journalCount, added.size)
