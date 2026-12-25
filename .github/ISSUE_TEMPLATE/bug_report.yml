@@ -1,0 +1,57 @@
+name: Bug Report
+description: Report a bug in RecordExpenses (Android app, sync, backup, OCR, or build)
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - Fast Record / Receipt OCR / Voice / AI
+        - Details / Monthly Budget / Recycle Bin
+        - Charts / Monthly & Yearly Bills
+        - Discover (Light Journal & Mood Calendar)
+        - CSV Import / Export & Retry
+        - Encrypted Backup (.rebk / ZIP) & Cloud Sync (WebDAV / S3)
+        - PIN Lock / Reminders / Home Screen Widget
+        - Build / CI / Documentation
+    validations:
+      required: true
+  - type: input
+    id: app_version
+    attributes:
+      label: App Version & Build Type
+      placeholder: "e.g. 1.3.0-rc3 (versionCode 5), release or debug"
+    validations:
+      required: true
+  - type: input
+    id: device_env
+    attributes:
+      label: Android Version & Device / Emulator
+      placeholder: "e.g. Android 16 (API 36), Pixel / Xiaomi / Emulator"
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the issue clearly. Never paste real passphrases, API keys, WebDAV/S3 credentials, or personal backups!
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open ...
+        2. Enter / tap ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Redacted logs / stacktrace (optional)
+      description: Paste sanitized logcat output (remove any endpoints, keys, or personal notes).
+      render: shell

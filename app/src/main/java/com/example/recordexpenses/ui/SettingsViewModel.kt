@@ -2,6 +2,13 @@ package com.example.recordexpenses.ui
 
 import android.content.Context
 import android.net.Uri
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.example.recordexpenses.sync.BrokenImage
+import com.example.recordexpenses.sync.IntegrityManager
+import com.example.recordexpenses.sync.IntegrityReport
+import com.example.recordexpenses.ui.common.MessageDialogState
 import androidx.lifecycle.ViewModel
 import com.example.recordexpenses.BackupArchiveManager
 import com.example.recordexpenses.CsvExpenseParser
@@ -41,14 +48,41 @@ class SettingsViewModel(
         }) { onResult.accept(it) }
     }
 
-    fun exportBackupZip(
-        uri: Uri,
-        onResult: Consumer<BackupArchiveManager.BackupRestoreSummary>,
-        onError: Consumer<Throwable>
-    ) {
-        launchIo(onError, {
-            backupArchiveManager.exportBackupZip(uri)
-        }) { onResult.accept(it) }
+    var backupDialog by mutableStateOf<MessageDialogState?>(null)
+    fun exportBackupZip(uri: Uri) {
+        launchIo(Consumer { backupDialog = MessageDialogState("备份失败", it.message.orEmpty(), "知道了") },
+            { backupArchiveManager.exportBackupZip(uri) }) { result ->
+            val skipped = result.skippedImageCount
+            val warning = if (skipped == 0) "" else
+                "。跳过 $skipped 个失效图片引用，请保留原数据，到数据完整性检查中修复后重新备份。"
+            backupDialog = MessageDialogState(if (skipped == 0) "整包备份成功" else "备份部分成功",
+                "已备份 ${result.expenseCount} 条账单、${result.journalCount} 条手帐、${result.imageCount} 张图片$warning", "知道了")
+        }
+    }
+
+    private val integrity by lazy { IntegrityManager(appContext) }
+    internal var checking by mutableStateOf(false)
+        private set
+    internal var report by mutableStateOf<IntegrityReport?>(null)
+    internal var repairMessage by mutableStateOf("")
+    internal var pendingImage by mutableStateOf<BrokenImage?>(null)
+    internal var rememberedSource by mutableStateOf<String?>(null)
+
+    internal fun inspect(success: String = "", operation: IntegrityManager.() -> Unit = {}) {
+        if (checking) return
+        checking = true
+        repairMessage = ""
+        launchIo(Consumer {
+            checking = false
+            repairMessage = it.message ?: "操作失败，请重试"
+        }, {
+            integrity.operation()
+            integrity.scan()
+        }) {
+            report = it
+            repairMessage = success
+            checking = false
+        }
     }
 
     fun restoreBackupZip(

@@ -1,0 +1,42 @@
+version: 2
+updates:
+  - package-ecosystem: "gradle"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 2
+    groups:
+      androidx-room:
+        patterns:
+          - "androidx.room:*"
+      kotlin:
+        patterns:
+          - "org.jetbrains.kotlin.*"
+      androidx:
+        patterns:
+          - "androidx.*"
+        exclude-patterns:
+          - "androidx.room:*"
+    ignore:
+      # AGP 8.13.2 requires InternalProblems removed in Gradle 9.6+; stay on Gradle 8.x until AGP is upgraded.
+      - dependency-name: "gradle-wrapper"
+        versions:
+          - ">= 9.0.0"
+      # Kotlin 2.3+ plugins require Gradle 8.14+ (currently pinned to Gradle 8.13).
+      - dependency-name: "org.jetbrains.kotlin.*"
+        versions:
+          - ">= 2.3.0"
+      # Room 2.7+ emits Kotlin metadata 2.1.0+ incompatible with the current toolchain.
+      - dependency-name: "androidx.room:*"
+        versions:
+          - ">= 2.7.0"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 2
+    groups:
+      github-actions:
+        patterns:
+          - "*"

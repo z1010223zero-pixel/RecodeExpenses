@@ -1,113 +1,213 @@
-# RecordExpenses
+<div align="center">
 
-`RecordExpenses` 是基于 Java 17、Kotlin 和 Jetpack Compose 的 Android 个人记账与手帐应用。产品需求见 [doc/prd.md](doc/prd.md)。
+![RecordExpenses](docs/assets/social-preview.png)
 
-## 当前状态
+# RecordExpenses (`v1.3.0-rc6`)
 
-- **当前版本**：1.3.0-rc3（versionCode 5），仅供候选版本测试，详见[商用验收记录](doc/release-readiness.md)。
-- **数据库版本**：Room Schema **v10**（支持多账本、手帐与灵感、周期提醒、回收站、转账、标签、支付账户、账单票据图片，并建有复合索引）
-- **UI 架构**：`Activity/Fragment 宿主 + Jetpack Compose (Material 3) + ViewModel (Coroutines) + UseCase + Repository + Room`
-- **进度与审查记录**：详见 [doc/progress.md](doc/progress.md) 与 [REVIEW_FIXES.md](REVIEW_FIXES.md)
+**Privacy-First Android Personal Finance & Light Journal — Jetpack Compose M3, Room v10 Integer Cents, On-Device Chinese Receipt OCR, Tink Streaming AEAD Backup & BYOC WebDAV/S3 Cloud Sync**
 
-## 从旧版升级
+[![Android CI](https://github.com/z1010223zero-pixel/RecodeExpenses/actions/workflows/android-ci.yml/badge.svg)](https://github.com/z1010223zero-pixel/RecodeExpenses/actions/workflows/android-ci.yml)
+[![Release](https://img.shields.io/github/v/release/z1010223zero-pixel/RecodeExpenses?include_prereleases&color=blueviolet)](https://github.com/z1010223zero-pixel/RecodeExpenses/releases)
+[![Stars](https://img.shields.io/github/stars/z1010223zero-pixel/RecodeExpenses?style=flat&color=gold)](https://github.com/z1010223zero-pixel/RecodeExpenses/stargazers)
+[![Android 7.0+](https://img.shields.io/badge/Android-7.0%2B%20(API%2024--36)-3DDC84?logo=android&logoColor=white)](app/build.gradle)
+[![Kotlin 2.2 · Compose M3](https://img.shields.io/badge/Kotlin-2.2%20%C2%B7%20Compose%20M3-7F52FF?logo=kotlin&logoColor=white)](app/build.gradle)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-1. 先在旧版各设备分别导出 ZIP 并妥善保管。升级后 Room 将账单按十进制四舍五入转换为整数分，保留账单 ID 和票据关联。不要直接降级安装。
-2. 选定一台主设备，核对账单后设置口令，先导出加密备份，再执行首次双向同步。
-3. 其他设备从空账本开始，配置相同口令、服务与路径，先执行仅拉取。已有独立历史的设备不会自动推断记录身份，直接合并可能重复。不要为此清空唯一副本。
-4. 验证后再开启自动同步。修改口令不会重加密旧文件；更换口令请保留旧口令并使用新路径。明文 CSV 仅用于交换，不作为安全备份。
+**English** · [简体中文](README_ZH.md) · [Release Guide](RELEASE.md) · [Changelog](CHANGELOG.md) · [Release Readiness](doc/release-readiness.md) · [Agent Guide](AGENT_GUIDE.md)
 
-## 已落地功能范围
+</div>
 
-- **多设备云端自动同步（BYOC：坚果云 / 自定义 WebDAV / S3 兼容对象存储）**：
-  - 支持配置 HTTPS WebDAV 或 S3 兼容接口。跨设备使用前，请先验证服务器支持强 ETag 和条件写入；仅拉取无需 ETag。
-  - **加密同步**：每个设备在本地维护上次同步基线，按记录 ID 传播新增、编辑与删除。两端同时修改时停止自动合并，手动双向同步可选择保留本机或云端版本。云端路径自动追加 `.sync-v1`，不读取或覆盖旧 ZIP。真实服务的条件写入兼容性仍待验证。
-  - 自动同步默认关闭，升级后需重新开启。先在设置中创建至少 12 位的备份口令并另行保管。所有设备使用同一口令；本机凭据通过 Android Keystore AES-GCM 保护，遗失口令无法找回。
-- **快速记账与定点数精度**：
-  - 支持支出、收入、账本间转账；内置自定义圆角金额键盘、历史日期与时间自由补录、`＋ 再记一笔` 连续录入、保存后顶部 `撤销` Snackbar
-  - 支持**支付账户维度（`💳 微信 / 支付宝 / 银行卡 / 现金`）**、最近使用分类前置、基于历史备注的分类自动推荐、标签（逗号分隔）、票据图片附件（最多 9 张，持久化至应用私有目录）
-  - **分（Cents）级定点化运算（`MoneyMath`）**：Room 的账单金额以整数分保存，SQL 汇总先按分累加，显示时再转换成元。部分界面、输入和统计接口仍使用 Double。
-- **智能记账（V1.5 / V2 能力）**：
-  - **中文图片识别**：在记账页选择票据后点击“识别这张票据”，核对商户、支付方式和金额，再点击“填入草稿”。仅保存图片无需识别。多图时按张选择，不自动汇总；金额不明确时应手工填写。
-  - 🎤 **语音记账（`VoiceEntryPolicy`）**：中文口语数字（含十/百/千/万/亿）与分类自动提取
-  - 🤖 **AI 解析记账（`AiEntryPolicy`）**：接入 OpenAI 兼容 `chat/completions` 接口，粘贴文本自动解析收支方向、金额、分类与备注草稿
-  - 🔔 **支付通知监听（`PaymentNotificationPolicy`）**：监听微信/支付宝/云闪付支付通知，60 秒去重后推送本地提醒，点击一键带入记账页预填（自动识别对应支付账户）
-- **桌面快捷记账小组件（AppWidget）**：
-  - 4×1 桌面微件（`QuickRecordWidgetProvider`），实时展示**今日支出、当前账本本月支出与月度预算进度**，提供 **「＋ 记一笔」** 与 **「🎤 语音」** 一键直达入口
-- **明细、月度预算与账单**：
-  - 按月明细列表、边缘二次滑动切月、金额隐藏开关、首页顶栏一键切换单账本或「全部账本（汇总视图）」
-  - **月度预算与超支预警（`BudgetPolicy`）**：支持按账本独立设置月度预算，首页顶卡内嵌预算进度条，实时计算已用占比、剩余预算与剩余日均可支配金额，支持正常 / 接近上限（`≥80%`） / 已超支（`≥100%`）三级动态变色提醒
-  - 当月账单按分类、备注、支付账户或 `#标签` 实时搜索过滤
-  - 单击账单快速修改金额、长按菜单（查看含票据详情 / 完整修改金额、分类、时间、支付账户、备注与标签 / 删除）
-  - 7 天回收站（JSON 快照保真恢复，含转账账本、标签、支付账户与票据图片）
-  - 月账单 / 年账单汇总（严格排除转账记录，保持收支统计口径一致）
-- **图表分析**：
-  - 支持**历史周 / 月 / 年自由前后切换**（`◀ 上一期 · 当前周期 · 下一期 ▶`），随时回溯任意历史周期与对应上期环比
-  - 分类占比（MPAndroidChart 环形饼图 `PieChart` + 可视化进度条排行榜）、周/月/年趋势折线图、上期环比涨跌、高消费日 Top 5、单日分类超近 30 天日均 1.8 倍异常消费提醒
-- **发现页手帐**：
-  - 全部 / 灵感（聊天流 + 日期分隔） / 日记（按日聚合）三视图，支持 5 种心情标签选择（`😊 开心` / `😌 平静` / `🤩 兴奋` / `😴 疲惫` / `😟 焦虑`）、图文混排内联发送
-  - **可展开 7 列月历/周历网格视图（含每日心情 Emoji 与 `📷` 图标标记）**
-  - 支持点击任意日记卡片或灵感气泡**查看当日收支摘要、编辑内容/心情或删除记录**，支持全屏图片预览与关键字转义搜索
-- **CSV 筛选导出与加密备份恢复**：
-  - **按范围筛选导出 CSV（`ExportCsvScopeDialog`）**：支持按时间范围（本月 / 本年 / 全部时间）与账本范围（仅当前账本 / 全部账本）导出 7 列 CSV（`日期,分类,类型,金额,备注,账本,标签`）
-  - **本地加密备份**：新 `.rebk` 使用 PBKDF2-HMAC-SHA256（600,000 次）与 Tink 流式 AES-256-GCM-HKDF；可导入 RC2 旧加密备份和更早的 ZIP。账单 CSV、扩展字段、手帐和关联图片合计最多 512 MiB（解压后），每个文本条目 8 MiB，最多 4096 个条目。请预留临时文件空间。云端仍使用 RC2 协议，压缩上限 32 MiB。备份不包含预算、提醒、回收站、未使用的账本或设置。
-  - **智能 CSV 导入**：兼容 5 列、7 列本机格式与 6 列第三方账单（UTF-8 / GBK 编码与多行引号字段）、SHA-256 文件指纹防重复导入警告、导入前预览、单事务批量入库、失败行批量重试、单行编辑重试与错误报告导出
-- **安全与提醒**：
-  - PBKDF2-HMAC-SHA256 加盐 PIN 启动锁（兼容旧无盐哈希自动升级、错误次数指数退避锁定、后台/息屏亮屏闸门、外部选择器免锁、`FLAG_SECURE` 防截屏泄露）
-  - 每日定时记账提醒 + 周期提醒（按月几号 / 每 N 天，支持错期补发）
+---
 
-## 隐私与数据管理
+> **Fast daily expense tracking paired with a calm timeline journal — no mandatory account, no proprietary backend, integer-cents Room persistence, Tink streaming encryption, and BYOC cloud sync you own.**
+> Current build **`1.3.0-rc6`** (`versionCode = 8`, Room Schema **v10**) is an open release candidate for internal and early-adopter testing; see [Release Readiness](doc/release-readiness.md) for verified scope and remaining GA checks.
 
-设置中可查看数据位置、联网说明和清除本机数据的系统入口。清除前请另行保管口令和备份；此操作不会删除云端文件和导出副本。不要将口令和文件存放在一起。
+**RC6 data integrity check:** In Settings, locate invalid receipt and journal references by date, category and ID. Restore a missing file from the same cloud record, choose a replacement or confirm removing one reference. Edits propagate at the next sync. Keep originals after a partial backup and export again after repair.
 
-票据识别使用随包安装的中文模型。根据 [ML Kit 隐私说明](https://developers.google.com/ml-kit/terms)，图像及识别结果在本机处理，SDK 可能向 Google 发送使用与性能指标；不能将此应用描述为全程不联网。AI 和语音是独立的可选服务。
+**Changing storage:** S3 key rotation preserves the baseline at the same endpoint, bucket and path. If keys changed before upgrading, supply only the former Access Key ID, never the secret. Before moving an archive, remember its baseline in the check dialog, stay in Settings, change and save the configuration, then scan again and confirm inheritance. Link as independent data only for disjoint collections to avoid duplicates.
 
-## 技术栈
+## Why RecordExpenses?
 
-- **语言**：Java 17 + Kotlin 2.2.21
-- **UI**：Jetpack Compose（BOM `2024.06.00`，Material 3）+ MPAndroidChart（`AndroidView` 互操作）+ RemoteViews AppWidget
-- **架构**：`Activity/Fragment + Compose Screen + ViewModel + UseCase + Repository + Room`
-- **数据库**：Room 2.6.1（当前 `version = 10`，导出 Schema 位于 `app/schemas/`）
-- **后台任务**：WorkManager 2.9.0 + Coroutines 1.7.3 + ProcessLifecycleOwner
-- **构建**：Gradle 8.13 + Android Gradle Plugin 8.13.2（启用 Release R8 `minifyEnabled` + `shrinkResources` 与 `proguard-rules.pro`）
-- **SDK 版本**：`minSdk 24`（Android 7.0）/ `compileSdk 36.1` / `targetSdk 36`（Android 16）
+Most personal finance apps either lock your ledger behind a proprietary cloud subscription or feel heavy when you just want to record lunch in 5 seconds and jot down a quick memory at night. `RecordExpenses` solves both in a single native Android codebase:
 
-## 关键目录与入口
+- **Offline-First & Ownership-First**: Your books live locally in Room SQLite (`amountCents` integer cents). Export clean CSVs, create Tink `REBK0002` encrypted `.rebk` archives, or sync across devices using **your own** Jianguoyun / WebDAV / S3-compatible bucket (`.sync-v1`).
+- **5–8 Second Fast Entry + Light Journal**: Rounded numeric keypad, recent categories surfaced first, instant Undo Snackbar, inter-ledger transfers, 7-day recycle bin, monthly budgets, and a built-in mood & photo timeline journal (`Discover`).
 
-- **应用入口与安全锁闸门**：[RecordExpensesApp.kt](app/src/main/java/com/example/recordexpenses/RecordExpensesApp.kt)、[AppContainer.kt](app/src/main/java/com/example/recordexpenses/AppContainer.kt)
-- **云端同步引擎**：[CloudStorageClient.kt](app/src/main/java/com/example/recordexpenses/sync/CloudStorageClient.kt)、[CloudSyncManager.kt](app/src/main/java/com/example/recordexpenses/sync/CloudSyncManager.kt)、[CloudSyncWorker.kt](app/src/main/java/com/example/recordexpenses/sync/CloudSyncWorker.kt)
-- **桌面快捷小组件**：[QuickRecordWidgetProvider.kt](app/src/main/java/com/example/recordexpenses/widget/QuickRecordWidgetProvider.kt)
-- **主导航**：[NavigationActivity.kt](app/src/main/java/com/example/recordexpenses/NavigationActivity.kt)、[MainNavScreen.kt](app/src/main/java/com/example/recordexpenses/ui/nav/MainNavScreen.kt)
-- **四大主 Tab**：
-  - 明细：[DetailsFragment.kt](app/src/main/java/com/example/recordexpenses/DetailsFragment.kt)、[DetailsScreen.kt](app/src/main/java/com/example/recordexpenses/ui/details/DetailsScreen.kt)、[DetailsViewModel.kt](app/src/main/java/com/example/recordexpenses/ui/DetailsViewModel.kt)
-  - 图表：[ChartsFragment.kt](app/src/main/java/com/example/recordexpenses/ChartsFragment.kt)、[ChartsScreen.kt](app/src/main/java/com/example/recordexpenses/ui/charts/ChartsScreen.kt)、[ChartsViewModel.kt](app/src/main/java/com/example/recordexpenses/ui/ChartsViewModel.kt)
-  - 发现（手帐）：[DiscoverFragment.kt](app/src/main/java/com/example/recordexpenses/DiscoverFragment.kt)、[DiscoverScreen.kt](app/src/main/java/com/example/recordexpenses/ui/discover/DiscoverScreen.kt)、[DiscoverViewModel.kt](app/src/main/java/com/example/recordexpenses/ui/DiscoverViewModel.kt)
-  - 我的：[MyFragment.kt](app/src/main/java/com/example/recordexpenses/MyFragment.kt)、[MyScreen.kt](app/src/main/java/com/example/recordexpenses/ui/mine/MyScreen.kt)、[MyViewModel.kt](app/src/main/java/com/example/recordexpenses/ui/MyViewModel.kt)
-- **记账与二级页面**：
-  - 记一笔：[RecordActivity.kt](app/src/main/java/com/example/recordexpenses/RecordActivity.kt)、[RecordScreen.kt](app/src/main/java/com/example/recordexpenses/ui/record/RecordScreen.kt)、[RecordViewModel.kt](app/src/main/java/com/example/recordexpenses/ui/RecordViewModel.kt)
-  - 账单汇总：[BillActivity.kt](app/src/main/java/com/example/recordexpenses/BillActivity.kt)、[BillScreen.kt](app/src/main/java/com/example/recordexpenses/ui/bill/BillScreen.kt)
-  - 分类/账本/回收站/周期提醒/设置/锁屏：[CategoryManagementActivity.kt](app/src/main/java/com/example/recordexpenses/CategoryManagementActivity.kt)、[LedgerManagementActivity.kt](app/src/main/java/com/example/recordexpenses/LedgerManagementActivity.kt)、[RecycleBinActivity.kt](app/src/main/java/com/example/recordexpenses/RecycleBinActivity.kt)、[CycleReminderActivity.kt](app/src/main/java/com/example/recordexpenses/CycleReminderActivity.kt)、[SettingsActivity.kt](app/src/main/java/com/example/recordexpenses/SettingsActivity.kt)、[LockActivity.kt](app/src/main/java/com/example/recordexpenses/LockActivity.kt)
-- **领域策略（纯函数可单测）**：`app/src/main/java/com/example/recordexpenses/domain/`（`RecordTransactionUseCase`、`CloudSyncPolicy`、`MoneyMath`、`BudgetPolicy`、`ReceiptOcrPolicy`、`PinLockPolicy`、`VoiceEntryPolicy`、`AiEntryPolicy`、`PaymentNotificationPolicy`、`CategoryLearningPolicy`、`AnomalyPolicy`、`CycleReminderPolicy`、`ReminderTimePolicy`）
-- **数据与备份持久化**：[AppDatabase.java](app/src/main/java/com/example/recordexpenses/database/AppDatabase.java)、[DatabaseProvider.java](app/src/main/java/com/example/recordexpenses/database/DatabaseProvider.java)、[ExpenseRepository.java](app/src/main/java/com/example/recordexpenses/ExpenseRepository.java)、[JournalRepository.java](app/src/main/java/com/example/recordexpenses/JournalRepository.java)、[ReminderRepository.java](app/src/main/java/com/example/recordexpenses/ReminderRepository.java)、[DataTransferManager.java](app/src/main/java/com/example/recordexpenses/DataTransferManager.java)、[BackupArchiveManager.kt](app/src/main/java/com/example/recordexpenses/BackupArchiveManager.kt)
+---
 
-## 构建与测试
+## Feature Showcase
 
-环境要求：JDK 17+、Android SDK（配置 `ANDROID_HOME` 或 `local.properties`）。
+<div align="center">
 
-调试包使用 `.debug` 后缀，数据与正式包隔离。
+![RecordExpenses v1.3.0-rc6 Feature Showcase — Monthly Details & Budgets, Fast Entry & Receipt OCR, Charts, Mood Calendar & Cloud Sync](docs/assets/feature-showcase.png)
 
-```bash
-./gradlew :app:lintDebug :app:testDebugUnitTest
-./gradlew :app:assembleDebug :app:assembleRelease :app:bundleRelease
-./gradlew :app:connectedDebugAndroidTest
+*Three core pillars in Jetpack Compose Material 3: monthly cashflow & budget tracking, multi-modal entry (custom keypad, on-device Chinese receipt OCR, voice, AI), and analytics + light journal + encrypted backup/sync.*
+
+</div>
+
+---
+
+## Architecture
+
+<div align="center">
+
+![RecordExpenses v1.3.0-rc6 System Architecture — Jetpack Compose M3 UI, ViewModel & Pure Domain Policies, Room v10 & Android Keystore, ML Kit / Tink / BYOC Sync](docs/assets/architecture-overview.png)
+
+*Layered single-module architecture (`Java 17 + Kotlin 2.2.21`): `Activity/Fragment` lifecycle hosts, Compose M3 screens, `ViewModel (launchIo)` + testable pure `domain/*Policy` rules, Room v10 integer-cents storage, and `CredentialStore` Keystore AES-GCM.*
+
+</div>
+
+```mermaid
+flowchart LR
+    UI["Jetpack Compose M3 UI\n(Details · Charts · Discover · Mine · Record · 4x1 Widget)"] --> VM["ViewModels & UseCases\n(launchIo · RecordTransactionUseCase)"]
+    VM --> DOM["Pure Domain Policies\n(MoneyMath · BudgetPolicy · ReceiptOcrPolicy · PinLockPolicy · CloudSyncPolicy)"]
+    VM --> REPO["Repositories & Sync/Transfer\n(Expense · Journal · Reminder · DataTransferManager · BackupArchiveManager)"]
+
+    REPO --> DB[("Room v10 SQLite\namountCents · sync_checkpoint")]
+    REPO --> KS["Android Keystore AES-GCM\n(CredentialStore · secure_prefs)"]
+
+    REPO -.->|On-Device| OCR["ML Kit Chinese OCR\n(ReceiptRecognizer)"]
+    REPO -.->|Local .rebk| TINK["Tink AesGcmHkdfStreaming\n(REBK0002 · 512 MiB cap)"]
+    REPO -.->|Optional BYOC .sync-v1| CLOUD["WebDAV / S3 (SigV4)\n(CloudSyncManager · Worker)"]
 ```
 
-## 参考文档
+---
 
-- 产品方案：[doc/prd.md](doc/prd.md)
-- 开发进展：[doc/progress.md](doc/progress.md)
-- 代码审查与修复记录：[REVIEW_FIXES.md](REVIEW_FIXES.md)
-- Agent 协作指引：[AGENT_GUIDE.md](AGENT_GUIDE.md)
-- 打包与签名说明：[RELEASE.md](RELEASE.md)
+## Headline Features
+
+| Area | Capabilities |
+| :--- | :--- |
+| **Fast Entry & Integer-Cents Precision** | Expense, income, and inter-ledger transfers (`type = 2`, strictly excluded from income/expense totals); rounded numeric keypad, historical date/time backfilling, `＋ Record Another` continuous entry, instant top `Undo` Snackbar, payment accounts (`WeChat / Alipay / Bank Card / Cash`), recent categories first, history-based category suggestions, comma-separated `#tags`, up to 9 receipt images, and `MoneyMath` / Room `amountCents` (`HALF_UP`) integer-cents persistence & SQL aggregation. |
+| **Smart Entry (On-Device OCR / Voice / AI / Pay Notice)** | **Chinese Receipt OCR** via bundled ML Kit (`ReceiptRecognizer` + `ReceiptDialog`) with EXIF correction & 4MP downsampling — extracts merchant, payment channel, category, and paid total into a reviewable draft (never auto-saves). **Voice Entry** (`VoiceEntryPolicy`: Chinese spoken numerals up to 亿), **OpenAI-Compatible AI** (`AiEntryPolicy` + `AiChatClient`), and experimental **Payment Notification Listener** (`PaymentNotificationListenerService` with 60s dedup). |
+| **Details, Monthly Budgets & Recycle Bin** | Single-ledger or **All Ledgers Summary** (`ALL_LEDGERS_ID = -1L`) switcher with unique ledger names, rename & safe target-migrating delete; edge double-swipe month switching, amount privacy mask, per-ledger **Monthly Budget** bar (`BudgetPolicy`: remaining budget, daily allowance, `<80%` / `≥80%` / `≥100%` alerts), real-time filtering by category/note/account/`#tag`, tap for quick amount edit or long-press full edit/detail/delete, 7-day JSON-snapshot Recycle Bin (restores transfers, tags, accounts & receipt links), and Monthly / Yearly Bills. |
+| **Charts & Anomaly Detection** | Free historical **Week / Month / Year** period navigation (`◀ Prev · Current · Next ▶`), MPAndroidChart donut category breakdown + progress-bar rankings, gradient trend line charts, period-over-period comparison, **Top 5 High-Spend Days**, and **1.8× 30-day category anomaly alerts** (`AnomalyPolicy`). |
+| **Discover Light Journal & Mood Calendar** | Three views (**All / Inspiration chat stream / Diary by date**), 5 selectable mood pills (`😊 / 😌 / 🤩 / 😴 / 😟`), inline photo+text publishing, expandable **7-column Month/Week Calendar Grid** with mood emoji & `📷` badges, tap any card for same-day income/expense summary + edit/delete, full-screen image preview with retry, and escaped `LIKE` search. |
+| **Encrypted Backups & CSV Transfer** | **Scoped CSV Export** (`ExportCsvScopeDialog`: this month / this year / all time × active or all ledgers, 7 columns), **Smart CSV Import** (5/6/7-column UTF-8 & GBK with multiline quoted fields, SHA-256 duplicate-file fingerprint warning, dry-run preview, single-transaction batch insert, batch & single-row inline retry, error report export). **Local `.rebk` (`REBK0002`)** uses PBKDF2-HMAC-SHA256 (600k rounds) + Tink `AesGcmHkdfStreaming` (512 MiB decompressed cap, backward-compatible with `REBK0001` & legacy ZIP). |
+| **BYOC Cloud Sync (WebDAV / S3)** | Zero-SDK **Jianguoyun / Custom WebDAV** (`MKCOL`/`PUT`/`GET`) and **S3-Compatible** (AWS SigV4, Path-Style & opt-in **Virtual-Hosted-Style**) encrypted bidirectional sync (`.sync-v1`). Uses persistent UUIDs, `SyncMerge` three-way merge, common-ancestor summaries, and tombstones; stops automatic merge on concurrent dual-device edits for explicit local/cloud choice. Local credentials protected via Keystore AES-GCM (`CredentialStore`). |
+| **Security Lock, Reminders & 4×1 Widget** | Salted PBKDF2-HMAC-SHA256 PIN lock (`PinLockPolicy` + RFC 8018 `Pbkdf2Sha256` fallback for Android 7.0/7.1, legacy hash auto-upgrade, exponential backoff lockout, single-flight unlock guard), `ProcessLifecycleOwner` + `ACTION_SCREEN_ON` lock gate, system-picker exemption, `FLAG_SECURE` recents shielding, daily & recurring reminders (monthly day / every N days with missed-day catch-up), and **4×1 Quick Record AppWidget** (`QuickRecordWidgetProvider`). |
+
+---
+
+## Quick Start
+
+### Option A — Install Pre-Built APK
+
+1. Check [GitHub Releases](https://github.com/z1010223zero-pixel/RecodeExpenses/releases) for published builds and matching checksums. The example uses RC6 filenames; if unavailable, build from source using Option B.
+2. Verify the SHA-256 checksum and APK signature before installing:
+   ```bash
+   sha256sum -c SHA256SUMS.txt --ignore-missing
+   apksigner verify --verbose --print-certs RecordExpenses-v1.3.0-rc6-release.apk
+   ```
+3. Install on Android 7.0+ (API 24–36). Note that the debug package uses the `.debug` applicationId suffix so it installs alongside the release package without sharing data.
+
+### Option B — Build from Source
+
+Requires **JDK 17+** and **Android SDK Platform `36.1`** (`ANDROID_HOME` set, or `sdk.dir=...` in `local.properties`).
+
+```bash
+git clone https://github.com/z1010223zero-pixel/RecodeExpenses.git
+cd RecodeExpenses
+
+# Run lint & all 27 JVM unit test suites (187 tests)
+./gradlew --no-daemon :app:lintDebug :app:testDebugUnitTest
+
+# Build Debug APK, signed/unsigned Release APK & Release AAB
+./gradlew --no-daemon :app:assembleDebug :app:assembleRelease :app:bundleRelease
+
+# Run Android instrumentation tests (requires connected device or emulator)
+./gradlew --no-daemon :app:connectedDebugAndroidTest
+```
+
+### Option C — Configure Release Signing
+
+Place `keystore.properties` and your `.jks` in the repo root (both gitignored) or pass `ANDROID_KEYSTORE_PATH` / `ANDROID_KEYSTORE_PASSWORD` / `ANDROID_KEY_ALIAS` / `ANDROID_KEY_PASSWORD` environment variables. Full instructions & GitHub Actions Secrets setup are in **[`RELEASE.md`](RELEASE.md)**.
+
+---
+
+## Upgrading from Earlier Versions
+
+1. **Export a ZIP backup first** on every device running an older build (`< 1.3.0-rc2`) and keep it safe. Upgrading runs Room `MIGRATION_8_9`, converting legacy `Double` amounts to integer cents (`HALF_UP` decimal rounding) while keeping transaction IDs and receipt links. **Do not downgrade** after upgrading.
+2. **Designate one primary device**: verify your ledger, configure a strong backup passphrase (≥12 characters, stored offline separately from backup files), export an encrypted `.rebk` backup, and run the initial bidirectional cloud sync (`.sync-v1`, auto-sync is off by default).
+3. **Secondary devices start from an empty ledger**: configure the exact same passphrase, endpoint, and path, then run **Pull Only** first. Devices with independent imported histories do not share record UUIDs and merging them directly can create duplicates — never wipe your only copy.
+4. Changing your passphrase does not re-encrypt older cloud files; when rotating passphrases, keep the old passphrase and switch to a new remote path. Plaintext CSV is for data exchange only, not secure archival.
+
+---
+
+## Privacy, Data Boundaries & Known Limitations
+
+- **Pre-Release Candidate Scope (`1.3.0-rc6`)**: Intended for internal/early-adopter testing; not yet cleared for commercial paid distribution. See [Release Readiness](doc/release-readiness.md) for full test evidence.
+- **ML Kit & Optional Network Services**: Receipt OCR uses the bundled Chinese ML Kit model; images and extracted text are processed locally, while Google ML Kit SDK may transmit usage and performance metrics per [ML Kit Terms](https://developers.google.com/ml-kit/terms) — therefore this app should **not** be described as 100% network-silent. Optional AI parsing, system speech recognition, and WebDAV/S3 sync only connect when explicitly configured and triggered. Settings provides storage paths, network disclosures, and a system Clear Data entry.
+- **Backup Scope & Limits**: Local `.rebk` (`REBK0002`) enforces 512 MiB decompressed total, 8 MiB per text entry, and 4,096 entries; cloud `.sync-v1` still uses the RC2 archive format (32 MiB compressed / 64 MiB decompressed cap). Backups exclude budgets, reminders, recycle bin, unused empty ledgers, custom category definitions, and app settings. The local Room database is not SQLCipher-encrypted.
+- **Pending GA Validation**: Multi-version physical device coverage (Android 7/13/15/16) including `1.3.0-rc5` → `rc6` in-place upgrades, tilted/glare real-world receipt OCR, near-512 MiB low-storage backup recovery, live WebDAV/S3 strong-ETag conditional-write (`If-Match` / `If-None-Match`) verification, and per-item conflict resolution UI remain on the GA checklist. Some secondary UI/CSV/statistics interfaces still pass `Double` wrappers over the integer-cents database.
+
+---
+
+## Verification & Quality
+
+- **JVM Unit Tests (`:app:testDebugUnitTest` — 27 suites / 187 tests passing)**: Covers pure `domain/*Policy` rules, `Pbkdf2Sha256` RFC 8018 compatibility, `MoneyMath` cents arithmetic, `CsvExpenseParser` / `CsvRetryEngine` / `DataTransferManager` import/export & retry, `Migration5To6Test`–`Migration8To9Test` schema & migration integrity, `ArchiveIO` / `BackupCipher` / `StreamingBackupTest` / `BackupSyncResilienceTest` encryption & resilience, and `LedgerAndDayRangeTest`.
+- **Instrumentation Tests (`:app:connectedDebugAndroidTest` — 4 suites)**: `DatabaseMigrationTest` (`1→9` Room migration chain), `CommercialReadinessTest`, `ReceiptRecognitionTest`, and `SyncIntegrationTest`.
+- **GitHub Actions Workflows**:
+  - [`android-ci.yml`](.github/workflows/android-ci.yml) runs `:app:testDebugUnitTest :app:assembleDebug` on every `push` (`main`, `ai-team/**`) and `pull_request`, uploading test reports and Debug APKs.
+  - [`android-migration-test.yml`](.github/workflows/android-migration-test.yml) runs unit tests, `:app:lintDebug`, `:app:assembleRelease`, and emulator instrumentation tests on PRs.
+  - [`release.yml`](.github/workflows/release.yml) runs tagged (`v*`) builds and optional GitHub Secrets signing/publishing.
+
+<details>
+<summary><strong>Repository Layout</strong></summary>
+
+```text
+.
+├── README.md                                  # English overview (this file)
+├── README_ZH.md                               # 简体中文完整文档
+├── RELEASE.md                                 # APK / AAB signing & release guide
+├── CHANGELOG.md                               # Bilingual version history
+├── SECURITY.md                                # Security architecture & private reporting
+├── CONTRIBUTING.md                            # Contribution & testing guidelines
+├── CODE_OF_CONDUCT.md                         # Contributor Covenant v2.1
+├── AGENT_GUIDE.md                             # Developer & agent architecture baseline
+├── REVIEW_FIXES.md                            # Historical code review & UI upgrade log
+├── doc/                                       # PRD, progress milestones, release readiness
+├── docs/assets/                               # Social preview, feature showcase & architecture diagrams
+├── .github/                                   # CI, migration emulator checks, release workflow, Dependabot & templates
+└── app/
+    ├── build.gradle                           # AGP 8.13.2, Compose M3, Tink, ML Kit, R8 & signing config
+    ├── proguard-rules.pro                     # R8 keep rules (Room, MPAndroidChart, WorkManager, Widget)
+    ├── schemas/                               # Exported Room schema JSONs (v6–v10)
+    └── src/
+        ├── main/java/com/example/recordexpenses/
+        │   ├── RecordExpensesApp.kt           # Application entry & ProcessLifecycleOwner PIN lock gate
+        │   ├── AppContainer.kt                # Dependency wiring
+        │   ├── domain/                        # Pure testable policies (MoneyMath, Budget, OCR, Sync, PIN, Voice, AI)
+        │   ├── data/                          # RoomTransactionStore
+        │   ├── database/                      # AppDatabase (v10) & DatabaseProvider (1→10 migrations)
+        │   ├── dao/ & model/                  # Room DAOs & Entities
+        │   ├── sync/                          # CloudStorageClient (WebDAV/S3), CloudSyncManager, SyncMerge, Worker
+        │   ├── notify/                        # DailyReminderWorker, CycleReminderWorker, PaymentNotificationListener
+        │   ├── widget/                        # 4×1 QuickRecordWidgetProvider
+        │   └── ui/                            # 100% Jetpack Compose M3 screens & ViewModels
+        ├── test/                              # 27 JVM unit test suites (187 tests)
+        └── androidTest/                       # 4 Android instrumentation suites
+```
+
+</details>
+
+---
+
+## Roadmap
+
+- [x] **v1.0.0 – v1.1.0**: PRD V1/V1.5/V2 closure, `ViewModel + launchIo` async consolidation, full Jetpack Compose M3 migration, salted PBKDF2 PIN lock & `FLAG_SECURE`
+- [x] **v1.2.0**: Per-ledger monthly budgets, All-Ledgers view, historical chart navigator & donut chart, 7-column mood calendar, 7-column CSV scoped export, 4×1 AppWidget, R8 + Android 15/16 Edge-to-Edge, initial WebDAV/S3 sync
+- [x] **v1.3.0-rc1 – rc6**: Keystore AES-GCM `CredentialStore`, Room v10 `amountCents` + `sync_checkpoint`, conflict-aware `.sync-v1` 3-way merge + S3 Virtual-Hosted-Style, on-device ML Kit Chinese receipt OCR, Tink `REBK0002` streaming encryption (512 MiB), Android 7 PBKDF2 fallback, backup/sync edge-case resilience, ledger rename/delete, day-range boundary fix, CI & open-source standardization
+- [ ] **v1.3.0 GA**: Multi-version physical device regression (Android 7–16), real-world glare/tilted receipt OCR & low-storage 512 MiB recovery drills, live WebDAV/S3 strong-ETag & conditional-write matrix, per-item conflict picker & tombstone GC, and store privacy policy publication
+
+## Star & Support
+
+If **RecordExpenses** helps you track your finances privately or learn modern Jetpack Compose + Room + Tink Android architecture, consider giving this repo a **Star ⭐**!
+
+Questions, bug reports, or ideas? Open an [Issue](https://github.com/z1010223zero-pixel/RecodeExpenses/issues), join [Discussions](https://github.com/z1010223zero-pixel/RecodeExpenses/discussions), or submit a [Pull Request](CONTRIBUTING.md).
+
+## License
+
+MIT — see [LICENSE](LICENSE).
 
 ### 资产与升级
 

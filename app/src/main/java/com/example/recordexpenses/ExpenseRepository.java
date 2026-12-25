@@ -44,22 +44,73 @@ public class ExpenseRepository {
     /** 全账本汇总视图标识（PRD §5.3.3：统计支持单账本与全账本切换）。 */
     public static final long ALL_LEDGERS_ID = -1L;
 
+    interface TransactionRunner {
+        void runInTransaction(Runnable action);
+    }
+
+    interface ActiveLedgerPrefs {
+        long getActiveLedgerId();
+        void setActiveLedgerId(long ledgerId);
+        void clearMonthlyBudget(long ledgerId);
+    }
+
     private final AppDatabase database;
+    private java.io.File legacyDir;
+    private final TransactionRunner transactionRunner;
     private final CategoryDao categoryDao;
     private final ExpenseDao expenseDao;
     private final LedgerDao ledgerDao;
     private final DeletedTransactionDao deletedTransactionDao;
     private final ExpenseImageDao expenseImageDao;
     private final ProfileStore profileStore;
+    private final ActiveLedgerPrefs activeLedgerPrefs;
 
     public ExpenseRepository(Context context) {
         database = DatabaseProvider.getDatabase(context);
+        legacyDir = context.getNoBackupFilesDir();
+        transactionRunner = database::runInTransaction;
         categoryDao = database.categoryDao();
         expenseDao = database.expenseDao();
         ledgerDao = database.ledgerDao();
         deletedTransactionDao = database.deletedTransactionDao();
         expenseImageDao = database.expenseImageDao();
         profileStore = new ProfileStore(context);
+        activeLedgerPrefs = new ActiveLedgerPrefs() {
+            @Override
+            public long getActiveLedgerId() {
+                return profileStore.getActiveLedgerId();
+            }
+
+            @Override
+            public void setActiveLedgerId(long ledgerId) {
+                profileStore.setActiveLedgerId(ledgerId);
+            }
+
+            @Override
+            public void clearMonthlyBudget(long ledgerId) {
+                profileStore.setMonthlyBudget(ledgerId, 0D);
+            }
+        };
+    }
+
+    ExpenseRepository(
+            TransactionRunner transactionRunner,
+            CategoryDao categoryDao,
+            ExpenseDao expenseDao,
+            LedgerDao ledgerDao,
+            DeletedTransactionDao deletedTransactionDao,
+            ExpenseImageDao expenseImageDao,
+            ActiveLedgerPrefs activeLedgerPrefs
+    ) {
+        this.database = null;
+        this.transactionRunner = transactionRunner;
+        this.categoryDao = categoryDao;
+        this.expenseDao = expenseDao;
+        this.ledgerDao = ledgerDao;
+        this.deletedTransactionDao = deletedTransactionDao;
+        this.expenseImageDao = expenseImageDao;
+        this.profileStore = null;
+        this.activeLedgerPrefs = activeLedgerPrefs;
     }
 
     public MonthOverview getCurrentMonthOverview() {
@@ -87,7 +138,7 @@ public class ExpenseRepository {
         Calendar expireCalendar = Calendar.getInstance();
         expireCalendar.add(Calendar.DAY_OF_MONTH, 7);
         String expireAt = timestampFormat.format(expireCalendar.getTime());
-        database.runInTransaction(() -> {
+        transactionRunner.runInTransaction(() -> {
             List<ExpenseImage> existingImages = expenseImageDao.getByExpenseId(expense.getId());
             deletedTransactionDao.insertDeletedTransaction(new DeletedTransaction(
                     expense.getId(),
@@ -309,7 +360,7 @@ public class ExpenseRepository {
             throw new IllegalArgumentException("分类名称不能为空");
         }
         ensureCategoriesSeeded();
-        database.runInTransaction(() -> {
+        transactionRunner.runInTransaction(() -> {
             if (categoryDao.countByTypeAndNameExcludeId(type, normalizedName, 0L) > 0) {
                 throw new IllegalArgumentException("同类型下分类名称不能重复");
             }
@@ -326,7 +377,7 @@ public class ExpenseRepository {
             throw new IllegalArgumentException("分类名称不能为空");
         }
         ensureCategoriesSeeded();
-        database.runInTransaction(() -> {
+        transactionRunner.runInTransaction(() -> {
             Category existing = categoryDao.getCategoryByNameAndType(oldName, type);
             if (existing == null) {
                 throw new IllegalArgumentException("分类不存在");
@@ -349,7 +400,7 @@ public class ExpenseRepository {
             throw new IllegalArgumentException("请选择有效的迁移分类");
         }
         ensureCategoriesSeeded();
-        database.runInTransaction(() -> {
+        transactionRunner.runInTransaction(() -> {
             List<Category> categories = categoryDao.getCategoriesByType(type);
             if (categories.size() <= 1) {
                 throw new IllegalArgumentException("至少保留一个分类");
@@ -367,7 +418,7 @@ public class ExpenseRepository {
 
     public void reorderCategories(int type, List<Long> orderedIds) {
         ensureCategoriesSeeded();
-        database.runInTransaction(() -> {
+        transactionRunner.runInTransaction(() -> {
             List<Category> categories = categoryDao.getCategoriesByType(type);
             Map<Long, Category> categoryById = new LinkedHashMap<>();
             for (Category category : categories) {
@@ -392,21 +443,132 @@ public class ExpenseRepository {
         return ledgerDao.getAllLedgers();
     }
 
-    public long createLedger(String name) {
-        String normalized = normalizeCategoryName(name);
+    public static String normalizeLedgerName(String name) {
+        return name == null ? "" : name.trim();
+    }
+
+    public static String validateLedgerName(String name) {
+        String normalized = normalizeLedgerName(name);
         if (normalized.isEmpty()) {
             throw new IllegalArgumentException("账本名称不能为空");
         }
-        String now = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date());
-        return ledgerDao.insertLedger(new Ledger(normalized, 0, now, now));
+        if ("全部账本".equals(normalized) || "全部账本（汇总视图）".equals(normalized)) {
+            throw new IllegalArgumentException("账本名称不能使用系统保留名称");
+        }
+        return normalized;
+    }
+
+    private void ensureUniqueLedgerNameLocked(String normalized, long excludeId) {
+        if (ledgerDao.countByNormalizedNameExcludeId(normalized, excludeId) > 0) {
+            throw new IllegalArgumentException("账本名称不能重复");
+        }
+        for (Ledger existing : ledgerDao.getAllLedgers()) {
+            if (existing.getId() != excludeId
+                    && normalizeLedgerName(existing.getName()).equalsIgnoreCase(normalized)) {
+                throw new IllegalArgumentException("账本名称不能重复");
+            }
+        }
+    }
+
+    public long createLedger(String name) {
+        String normalized = validateLedgerName(name);
+        ensureDefaultLedgerInTransaction();
+        final long[] result = new long[1];
+        transactionRunner.runInTransaction(() -> {
+            ensureUniqueLedgerNameLocked(normalized, 0L);
+            String now = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date());
+            result[0] = ledgerDao.insertLedger(new Ledger(normalized, 0, now, now));
+        });
+        return result[0];
+    }
+
+    public void renameLedger(long id, String newName) {
+        if (id <= 0L) {
+            throw new IllegalArgumentException("账本不存在");
+        }
+        String normalized = validateLedgerName(newName);
+        transactionRunner.runInTransaction(() -> {
+            Ledger existing = ledgerDao.getLedgerById(id);
+            if (existing == null) {
+                throw new IllegalArgumentException("账本不存在");
+            }
+            ensureUniqueLedgerNameLocked(normalized, id);
+            if (normalized.equals(existing.getName())) {
+                return;
+            }
+            String now = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date());
+            if (database != null) AssetBooks.INSTANCE.load(database, legacyDir);
+            ledgerDao.renameLedger(id, normalized, now);
+        });
+    }
+
+    public void deleteLedger(long id, long targetLedgerId) {
+        if (id <= 0L || targetLedgerId <= 0L) {
+            throw new IllegalArgumentException("请选择有效的账本");
+        }
+        if (id == targetLedgerId) {
+            throw new IllegalArgumentException("请选择有效的迁移账本");
+        }
+        transactionRunner.runInTransaction(() -> {
+            Ledger source = ledgerDao.getLedgerById(id);
+            Ledger target = ledgerDao.getLedgerById(targetLedgerId);
+            if (source == null || target == null) {
+                throw new IllegalArgumentException("账本不存在");
+            }
+            if (database != null) AssetBooks.INSTANCE.load(database, legacyDir);
+            if (ledgerDao.getOpenings().stream().anyMatch(row -> row.ledgerId == id)) {
+                throw new IllegalArgumentException("该账本含账户期初余额，暂不支持删除合并");
+            }
+            if (source.getIsDefault() != 0) {
+                throw new IllegalArgumentException("默认账本不能删除");
+            }
+            if (ledgerDao.countLedgers() <= 1) {
+                throw new IllegalArgumentException("至少保留一个账本");
+            }
+            // 先清理 source <-> target 之间的互转记录（含票据关联），避免合并后产生自转账或孤儿引用。
+            ledgerDao.deleteSelfTransferImagesOnMerge(id, targetLedgerId);
+            ledgerDao.deleteSelfTransfersOnMerge(id, targetLedgerId);
+            ledgerDao.migrateExpenseLedger(id, targetLedgerId);
+            ledgerDao.migrateTransferTargetLedger(id, targetLedgerId);
+            migrateRecycledExpenses(id, targetLedgerId);
+            ledgerDao.deleteLedgerById(id);
+        });
+        if (activeLedgerPrefs.getActiveLedgerId() == id) {
+            activeLedgerPrefs.setActiveLedgerId(targetLedgerId);
+        }
+        activeLedgerPrefs.clearMonthlyBudget(id);
+    }
+
+    private void migrateRecycledExpenses(long source, long target) {
+        purgeExpired();
+        for (DeletedTransaction record : deletedTransactionDao.listAll()) {
+            try {
+                JSONObject snapshot = new JSONObject(record.getSnapshotJson());
+                long from = snapshot.optLong("ledgerId", -1);
+                long to = snapshot.optLong("toLedgerId", -1);
+                if (from != source && to != source) continue;
+                if (from == source) snapshot.put("ledgerId", target);
+                if (to == source) snapshot.put("toLedgerId", target);
+                if (snapshot.optInt("type") == TYPE_TRANSFER
+                        && !snapshot.isNull("ledgerId") && !snapshot.isNull("toLedgerId")
+                        && snapshot.optLong("ledgerId") > 0
+                        && snapshot.optLong("ledgerId") == snapshot.optLong("toLedgerId")) {
+                    deletedTransactionDao.deleteById(record.getId());
+                } else {
+                    deletedTransactionDao.updateSnapshot(record.getId(), snapshot.toString());
+                }
+            } catch (org.json.JSONException e) {
+                throw new IllegalStateException("回收站数据异常，账本合并已取消", e);
+            }
+        }
     }
 
     public void setActiveLedger(long ledgerId) {
-        profileStore.setActiveLedgerId(ledgerId);
+        activeLedgerPrefs.setActiveLedgerId(ledgerId);
     }
 
     public long resolveActiveLedgerId() {
-        long ledgerId = profileStore.getActiveLedgerId();
+        long ledgerId = activeLedgerPrefs.getActiveLedgerId();
         if (ledgerId == ALL_LEDGERS_ID) {
             ensureDefaultLedgerInTransaction();
             return ALL_LEDGERS_ID;
@@ -418,7 +580,7 @@ public class ExpenseRepository {
             }
         }
         long resolved = ensureDefaultLedgerInTransaction();
-        profileStore.setActiveLedgerId(resolved);
+        activeLedgerPrefs.setActiveLedgerId(resolved);
         return resolved;
     }
 
@@ -432,7 +594,7 @@ public class ExpenseRepository {
 
     private long ensureDefaultLedgerInTransaction() {
         final long[] result = new long[1];
-        database.runInTransaction(() -> {
+        transactionRunner.runInTransaction(() -> {
             Ledger defaultLedger = ledgerDao.getDefaultLedger();
             if (defaultLedger != null) {
                 result[0] = defaultLedger.getId();
@@ -550,6 +712,24 @@ public class ExpenseRepository {
         return createMonthRange(target.get(Calendar.YEAR), target.get(Calendar.MONTH));
     }
 
+    public static DateRange createDayRange(Date date) {
+        if (date == null) {
+            throw new IllegalArgumentException("日期不能为空");
+        }
+        Calendar calendar = Calendar.getInstance();
+        calendar.setTime(date);
+        calendar.set(Calendar.HOUR_OF_DAY, 0);
+        calendar.set(Calendar.MINUTE, 0);
+        calendar.set(Calendar.SECOND, 0);
+        calendar.set(Calendar.MILLISECOND, 0);
+        Date start = calendar.getTime();
+        calendar.set(Calendar.HOUR_OF_DAY, 23);
+        calendar.set(Calendar.MINUTE, 59);
+        calendar.set(Calendar.SECOND, 59);
+        calendar.set(Calendar.MILLISECOND, 999);
+        return new DateRange(start, calendar.getTime());
+    }
+
     public static DateRange createMonthRange(int year, int month) {
         Calendar calendar = Calendar.getInstance();
         calendar.set(year, month, 1, 0, 0, 0);
@@ -581,7 +761,7 @@ public class ExpenseRepository {
         if (categoryDao.countCategories() > 0) {
             return;
         }
-        database.runInTransaction(() -> {
+        transactionRunner.runInTransaction(() -> {
             if (categoryDao.countCategories() > 0) {
                 return;
             }
@@ -838,7 +1018,20 @@ public class ExpenseRepository {
         String snapshotJson = record.getSnapshotJson();
         Expense restored = parseSnapshot(snapshotJson);
         List<String> receiptUris = extractSnapshotReceiptUris(snapshotJson);
-        database.runInTransaction(() -> {
+        transactionRunner.runInTransaction(() -> {
+            DeletedTransaction current = findRecord(recycleBinId);
+            if (current == null || !snapshotJson.equals(current.getSnapshotJson())) {
+                throw new IllegalStateException("回收站记录已变更，请刷新后重试");
+            }
+            if (ledgerDao.getLedgerById(restored.getLedgerId()) == null) {
+                restored.setLedgerId(ensureDefaultLedgerInTransaction());
+            }
+            if (restored.getType() == TYPE_TRANSFER) {
+                Long toId = restored.getToLedgerId();
+                if (toId == null || toId == restored.getLedgerId() || ledgerDao.getLedgerById(toId) == null) {
+                    throw new IllegalStateException("转账关联账本不存在，无法恢复");
+                }
+            }
             long insertedId = expenseDao.insertExpense(restored);
             long targetExpenseId = restored.getId() > 0 ? restored.getId() : insertedId;
             if (!receiptUris.isEmpty() && targetExpenseId > 0) {
@@ -951,7 +1144,7 @@ public class ExpenseRepository {
         for (String uri : uris) {
             images.add(new ExpenseImage(expenseId, uri, order++, now));
         }
-        database.runInTransaction(() -> expenseImageDao.insertExpenseImages(images));
+        transactionRunner.runInTransaction(() -> expenseImageDao.insertExpenseImages(images));
     }
 
     public List<ExpenseImage> listExpenseImages(long expenseId) {

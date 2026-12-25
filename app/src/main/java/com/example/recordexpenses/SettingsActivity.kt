@@ -117,6 +117,7 @@ class SettingsActivity : ComponentActivity() {
         setContent {
             RecordExpensesTheme {
                 SettingsScreen(
+                    onIntegrityClick = { viewModel.inspect() },
                     reminderEnabled = reminderEnabled,
                     reminderTime = reminderTime,
                     securityEnabled = securityEnabled,
@@ -245,6 +246,10 @@ class SettingsActivity : ComponentActivity() {
                     },
                     onAboutClick = { }
                 )
+                com.example.recordexpenses.ui.settings.IntegrityDialogs(viewModel, this@SettingsActivity)
+                viewModel.backupDialog?.let { state ->
+                    com.example.recordexpenses.ui.common.MessageAlertDialog(state) { viewModel.backupDialog = null }
+                }
                 messageDialog?.let { state ->
                     com.example.recordexpenses.ui.common.MessageAlertDialog(
                             state = state,
@@ -475,11 +480,7 @@ class SettingsActivity : ComponentActivity() {
 
     private fun handleBackupZipExport(uri: Uri?) {
         if (uri == null) return
-        viewModel.exportBackupZip(uri, { summary ->
-            showMessage("整包备份成功（${summary.expenseCount} 条账单、${summary.journalCount} 条手帐、${summary.imageCount} 张图片）")
-        }, { error ->
-            showMessage("备份失败: " + error.message)
-        })
+        viewModel.exportBackupZip(uri)
     }
 
     private fun handleBackupZipRestore(uri: Uri?) {

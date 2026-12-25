@@ -10,6 +10,15 @@ import java.util.List;
 
 @Dao
 public interface JournalImageDao {
+    @Query("SELECT * FROM journal_images ORDER BY journalId, sortOrder, id")
+    List<JournalImage> getAllImages();
+
+    @Query("DELETE FROM journal_images WHERE id = :id AND journalId = :owner AND uri IS :oldUri")
+    int removeBroken(long id, long owner, String oldUri);
+
+    @Query("UPDATE journal_images SET uri = :uri WHERE id = :id AND journalId = :owner AND uri IS :oldUri")
+    int replaceBroken(long id, long owner, String oldUri, String uri);
+
     @Insert
     void insertJournalImage(JournalImage image);
 

@@ -3,8 +3,6 @@ package com.example.recordexpenses.domain
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.security.SecureRandom
-import javax.crypto.SecretKeyFactory
-import javax.crypto.spec.PBEKeySpec
 
 /**
  * 启动密码（PIN）策略：只存摘要，不落明文。
@@ -43,7 +41,11 @@ object PinLockPolicy {
         require(isValidPin(pin)) { "invalid pin format" }
         val salt = ByteArray(SALT_BYTES).also { SecureRandom().nextBytes(it) }
         val key = pbkdf2(pin, salt)
-        return "$FORMAT_V2:${toHex(salt)}:${toHex(key)}"
+        return try {
+            "$FORMAT_V2:${toHex(salt)}:${toHex(key)}"
+        } finally {
+            key.fill(0)
+        }
     }
 
     /** 存量摘要是否已是加盐格式；无盐历史摘要验证成功后应由调用方重新 hash 入库。 */
@@ -64,7 +66,12 @@ object PinLockPolicy {
             }
             val salt = hexToBytes(parts[1]) ?: return false
             val expected = hexToBytes(parts[2]) ?: return false
-            MessageDigest.isEqual(pbkdf2(pin, salt), expected)
+            val derived = pbkdf2(pin, salt)
+            try {
+                MessageDigest.isEqual(derived, expected)
+            } finally {
+                derived.fill(0)
+            }
         } else {
             // 历史格式：无盐 SHA-256，常量时间比较
             val legacy = MessageDigest.getInstance("SHA-256")
@@ -87,12 +94,51 @@ object PinLockPolicy {
         return (seconds * 1000L).coerceAtMost(LOCKOUT_MAX_MILLIS)
     }
 
-    private fun pbkdf2(pin: String, salt: ByteArray): ByteArray {
-        val spec = PBEKeySpec(pin.toCharArray(), salt, PBKDF2_ITERATIONS, KEY_BITS)
-        return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
-            .generateSecret(spec)
-            .encoded
+    /**
+     * Evaluates one PIN unlock attempt against active lockout, legacy SHA-256 upgrade,
+     * and failure backoff state without mutating caller storage directly.
+     */
+    @JvmStatic
+    fun evaluateAttempt(
+        pin: String,
+        storedHash: String,
+        currentFailCount: Int,
+        currentLockoutUntilMs: Long,
+        nowMs: Long
+    ): PinAttemptEvaluation {
+        if (nowMs < currentLockoutUntilMs) {
+            return PinAttemptEvaluation(
+                outcome = PinVerifyOutcome(
+                    success = false,
+                    failCount = currentFailCount,
+                    lockoutUntilMs = currentLockoutUntilMs
+                ),
+                blockedByLockout = true
+            )
+        }
+        val ok = verify(pin, storedHash)
+        return if (ok) {
+            val upgraded = if (!hasSaltedFormat(storedHash)) hash(pin) else null
+            PinAttemptEvaluation(
+                outcome = PinVerifyOutcome(success = true, failCount = 0, lockoutUntilMs = 0L),
+                upgradedPinHash = upgraded
+            )
+        } else {
+            val nextFailCount = currentFailCount + 1
+            val lockoutMs = lockoutMillisFor(nextFailCount)
+            val nextLockoutUntil = if (lockoutMs > 0L) nowMs + lockoutMs else 0L
+            PinAttemptEvaluation(
+                outcome = PinVerifyOutcome(
+                    success = false,
+                    failCount = nextFailCount,
+                    lockoutUntilMs = nextLockoutUntil
+                )
+            )
+        }
     }
+
+    private fun pbkdf2(pin: String, salt: ByteArray): ByteArray =
+        Pbkdf2Sha256.derive(pin, salt, PBKDF2_ITERATIONS, KEY_BITS)
 
     private fun toHex(bytes: ByteArray): String =
         bytes.joinToString("") { String.format("%02x", it) }
@@ -120,3 +166,56 @@ data class PinVerifyOutcome(
     val failCount: Int,
     val lockoutUntilMs: Long
 )
+
+/**
+ * Result of evaluating one PIN verification attempt, including an optional
+ * salted v2 hash upgrade when a legacy SHA-256 hash succeeds.
+ */
+data class PinAttemptEvaluation(
+    val outcome: PinVerifyOutcome,
+    val upgradedPinHash: String? = null,
+    val blockedByLockout: Boolean = false
+)
+
+/**
+ * Thread-safe single-flight gate for PIN verification attempts.
+ * Uses a monotonic token so stale completion or cancellation callbacks
+ * cannot release a newer attempt or allow duplicate unlock completions.
+ */
+class PinVerifyGuard {
+    private val lock = Any()
+    private var activeToken: Long = 0L
+    private var nextToken: Long = 1L
+    private var unlocked: Boolean = false
+
+    fun tryAcquire(): Long {
+        synchronized(lock) {
+            if (unlocked || activeToken != 0L) {
+                return 0L
+            }
+            val token = nextToken
+            nextToken = if (nextToken == Long.MAX_VALUE) 1L else nextToken + 1L
+            activeToken = token
+            return token
+        }
+    }
+
+    fun release(token: Long, succeeded: Boolean) {
+        if (token == 0L) {
+            return
+        }
+        synchronized(lock) {
+            if (activeToken != token) {
+                return
+            }
+            activeToken = 0L
+            if (succeeded) {
+                unlocked = true
+            }
+        }
+    }
+
+    fun isInFlight(): Boolean = synchronized(lock) { activeToken != 0L }
+
+    fun isUnlocked(): Boolean = synchronized(lock) { unlocked }
+}

@@ -20,6 +20,12 @@ object CloudSyncPolicy {
     const val NUTSTORE_DEFAULT_ENDPOINT = "https://dav.jianguoyun.com/dav/"
     const val DEFAULT_REMOTE_PATH = "RecordExpenses/record-expenses-sync.zip"
 
+    data class S3RequestTarget(
+        val url: String,
+        val hostHeader: String,
+        val canonicalUri: String
+    )
+
     data class S3SignedRequest(
         val url: String,
         val hostHeader: String,
@@ -69,10 +75,62 @@ object CloudSyncPolicy {
     }
 
     /**
-     * 生成 S3 兼容对象存储（Path-Style）AWS Signature V4 签名请求。
+     * 解析 S3 请求的目标 URL、Host 头与规范化 URI。
+     *
+     * @param useVirtualHostedStyle false 使用 Path-Style（`<host>/<bucket>/<key>`）；
+     *                              true 使用 Virtual-Hosted-Style（`<bucket>.<host>/<key>`，阿里云 OSS / 腾讯云 COS / AWS S3）。
+     */
+    @JvmStatic
+    @JvmOverloads
+    fun resolveS3Target(
+        endpoint: String,
+        bucket: String,
+        objectKey: String,
+        useVirtualHostedStyle: Boolean = false
+    ): S3RequestTarget {
+        val cleanEndpoint = endpoint.trim().trimEnd('/')
+        val uri = URI(cleanEndpoint)
+        require(!uri.scheme.isNullOrBlank() && !uri.host.isNullOrBlank() && uri.userInfo == null) {
+            "S3 Endpoint 格式无效"
+        }
+        val cleanBucket = bucket.trim().trim('/')
+        require(cleanBucket.isNotEmpty() && cleanBucket.none { it.isWhitespace() || it in "/\\@?#:[]" }) {
+            "Bucket 名称无效"
+        }
+        val cleanKey = objectKey.trim().trimStart('/').ifEmpty { DEFAULT_REMOTE_PATH }
+        val scheme = uri.scheme.lowercase(Locale.US)
+        val baseHost = uri.host.lowercase(Locale.US)
+        val targetHostName = if (useVirtualHostedStyle) {
+            "$cleanBucket.$baseHost"
+        } else {
+            baseHost
+        }
+        val includePort = uri.port > 0 &&
+            !((scheme == "http" && uri.port == 80) || (scheme == "https" && uri.port == 443))
+        val host = if (includePort) "$targetHostName:${uri.port}" else targetHostName
+
+        val rawBasePath = uri.path?.trimEnd('/') ?: ""
+        val encodedSegments = buildList {
+            for (seg in rawBasePath.split('/')) {
+                if (seg.isNotEmpty()) add(uriEncodeSegment(seg))
+            }
+            if (!useVirtualHostedStyle) {
+                add(uriEncodeSegment(cleanBucket))
+            }
+            for (seg in cleanKey.split('/')) {
+                if (seg.isNotEmpty()) add(uriEncodeSegment(seg))
+            }
+        }
+        val canonicalUri = "/" + encodedSegments.joinToString("/")
+        val fullUrl = "$scheme://$host$canonicalUri"
+        return S3RequestTarget(url = fullUrl, hostHeader = host, canonicalUri = canonicalUri)
+    }
+
+    /**
+     * 生成 S3 兼容对象存储（Path-Style 或 Virtual-Hosted-Style）AWS Signature V4 签名请求。
      *
      * @param method "PUT" 或 "GET"
-     * @param endpoint 例如 "https://s3.amazonaws.com" 或 "https://<account>.r2.cloudflarestorage.com"
+     * @param endpoint 例如 "https://s3.amazonaws.com" 或 "https://oss-cn-hangzhou.aliyuncs.com"
      * @param bucket 存储桶名称
      * @param objectKey 对象路径（如 "RecordExpenses/record-expenses-sync.zip"）
      * @param region 区域（如 "auto"、"us-east-1"、"cn-hangzhou"）
@@ -80,8 +138,10 @@ object CloudSyncPolicy {
      * @param secretKey SecretAccessKey
      * @param payloadBytes 请求体字节数组（GET 传空数组）
      * @param amzDate ISO8601 基本格式 UTC 时间（如 "20261106T120000Z"）
+     * @param useVirtualHostedStyle false 为 Path-Style（默认），true 为 Virtual-Hosted-Style（`<bucket>.<host>`）
      */
     @JvmStatic
+    @JvmOverloads
     fun signS3Request(
         method: String,
         endpoint: String,
@@ -91,33 +151,25 @@ object CloudSyncPolicy {
         accessKey: String,
         secretKey: String,
         payloadBytes: ByteArray,
-        amzDate: String
+        amzDate: String,
+        useVirtualHostedStyle: Boolean = false
     ): S3SignedRequest {
-        val cleanEndpoint = endpoint.trim().trimEnd('/')
-        val uri = URI(cleanEndpoint)
-        val host = if (uri.port > 0 && uri.port != 80 && uri.port != 443) {
-            "${uri.host}:${uri.port}"
-        } else {
-            uri.host
-        }
-        val cleanBucket = bucket.trim().trim('/')
-        val cleanKey = objectKey.trim().trimStart('/').ifEmpty { DEFAULT_REMOTE_PATH }
-        val basePath = uri.path?.trimEnd('/') ?: ""
-        val canonicalUri = "$basePath/$cleanBucket/$cleanKey".replace("//", "/")
-        val fullUrl = "${uri.scheme}://$host$canonicalUri"
+        val target = resolveS3Target(endpoint, bucket, objectKey, useVirtualHostedStyle)
+        val cleanAmzDate = amzDate.trim()
+        require(cleanAmzDate.length >= 8) { "amzDate 格式无效" }
 
         val payloadHash = sha256Hex(payloadBytes)
-        val dateStamp = amzDate.take(8)
+        val dateStamp = cleanAmzDate.take(8)
         val cleanRegion = region.trim().ifEmpty { "auto" }
 
         val canonicalHeaders =
-            "host:$host\n" +
+            "host:${target.hostHeader}\n" +
             "x-amz-content-sha256:$payloadHash\n" +
-            "x-amz-date:$amzDate\n"
+            "x-amz-date:$cleanAmzDate\n"
         val signedHeaders = "host;x-amz-content-sha256;x-amz-date"
         val canonicalRequest = listOf(
             method.uppercase(Locale.US),
-            canonicalUri,
+            target.canonicalUri,
             "",
             canonicalHeaders,
             signedHeaders,
@@ -127,7 +179,7 @@ object CloudSyncPolicy {
         val credentialScope = "$dateStamp/$cleanRegion/s3/aws4_request"
         val stringToSign = listOf(
             "AWS4-HMAC-SHA256",
-            amzDate,
+            cleanAmzDate,
             credentialScope,
             sha256Hex(canonicalRequest.toByteArray(StandardCharsets.UTF_8))
         ).joinToString("\n")
@@ -139,12 +191,33 @@ object CloudSyncPolicy {
             "SignedHeaders=$signedHeaders, Signature=$signature"
 
         return S3SignedRequest(
-            url = fullUrl,
-            hostHeader = host,
-            amzDate = amzDate,
+            url = target.url,
+            hostHeader = target.hostHeader,
+            amzDate = cleanAmzDate,
             payloadSha256 = payloadHash,
             authorizationHeader = authorization
         )
+    }
+
+    private fun uriEncodeSegment(segment: String): String {
+        val bytes = segment.toByteArray(StandardCharsets.UTF_8)
+        val sb = StringBuilder(bytes.size)
+        for (b in bytes) {
+            val code = b.toInt() and 0xff
+            val isUnreserved = (code in 'A'.code..'Z'.code) ||
+                (code in 'a'.code..'z'.code) ||
+                (code in '0'.code..'9'.code) ||
+                code == '-'.code ||
+                code == '_'.code ||
+                code == '.'.code ||
+                code == '~'.code
+            if (isUnreserved) {
+                sb.append(code.toChar())
+            } else {
+                sb.append(String.format(Locale.US, "%%%02X", code))
+            }
+        }
+        return sb.toString()
     }
 
     /** 计算账单跨设备唯一业务指纹（防止多端合并时重复入库同一笔账单）。 */

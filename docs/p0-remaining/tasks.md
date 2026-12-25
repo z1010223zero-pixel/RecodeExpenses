@@ -1,6 +1,6 @@
 # P0 剩余项任务清单
 
-> 规格：[spec.md](file:///home/zero/code/RecodeExpenses/docs/p0-remaining/spec.md)
+> 规格：[spec.md](spec.md)
 > 约束：本机禁止 Gradle / 模拟器；不 commit、不 push。
 
 ## T1 依赖与容器
@@ -41,7 +41,7 @@
 - [x] 解压、写 `local.properties`（`sdk.dir=/data/workspace/android-test/sdk`）
 - [x] 后台执行 `./gradlew :app:testDebugUnitTest :app:assembleDebug`
 - [x] 检查 `build.log`、单测 XML、APK；确认 4 个目标文件裸线程清零
-- [x] `instabox suspend builder`
+- [x] 挂起远程构建沙箱
 
 ## T7 汇报
 
@@ -119,7 +119,7 @@
 - StateFlow 生命周期迁移维持 PRD §8 已确认决策（回调式），列入 V1.5 候选，不做
 
 ### 验证约定
-- 每步：instabox builder 沙箱 `assembleDebug` + `testDebugUnitTest` 全绿 → commit → push
+- 每步：远程构建沙箱 `assembleDebug` + `testDebugUnitTest` 全绿 → commit → push
 - 通知/提醒运行时行为无法在沙箱模拟，靠纯逻辑单测 + 构建验证，真机行为待用户验证
 
 ## P3 功能推进大纲（2026-10-28 起，按功能节奏逐步执行、每步提交推送）
@@ -147,7 +147,7 @@
 - [x] PIN 设置（两遍输入）+ 关闭验证 + LockActivity 校验页；NavigationActivity 启动校验（后台返回校验列入 V1.5 候选）
 
 ### 验证约定
-- 每步：instabox builder 沙箱 `assembleDebug` + `testDebugUnitTest` 全绿 → commit → push
+- 每步：远程构建沙箱 `assembleDebug` + `testDebugUnitTest` 全绿 → commit → push
 
 ## P4 收尾（2026-10-28）
 
@@ -197,5 +197,5 @@
 - [x] 设置页「支付通知监听」入口：显示系统授权状态、跳转通知使用权设置、开启后申请通知权限
 
 ### 验证约定
-- 每步：instabox builder 沙箱 `assembleDebug` + `testDebugUnitTest` 全绿 → commit → push
+- 每步：远程构建沙箱 `assembleDebug` + `testDebugUnitTest` 全绿 → commit → push
 - 语音识别/通知监听运行时行为无法在沙箱验证，靠纯逻辑单测 + 构建验证

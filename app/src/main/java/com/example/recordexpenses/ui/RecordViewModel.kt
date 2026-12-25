@@ -200,23 +200,18 @@ class RecordViewModel(
             Log.e("RecordViewModel", "checkAnomaly failed", error)
         }, {
             val ledgerId = repository.resolveWriteLedgerId()
-            val dayStart = (Calendar.getInstance().apply {
-                set(Calendar.HOUR_OF_DAY, 0)
-                set(Calendar.MINUTE, 0)
-                set(Calendar.SECOND, 0)
-                set(Calendar.MILLISECOND, 0)
-            })
-            val dayEnd = (dayStart.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 1) }
-            val windowStart = (dayStart.clone() as Calendar).apply {
+            val dayRange = ExpenseRepository.createDayRange(Date())
+            val windowStart = Calendar.getInstance().apply {
+                time = dayRange.start
                 add(Calendar.DAY_OF_YEAR, -(AnomalyPolicy.WINDOW_DAYS - 1))
             }
             val todayTotal = repository.sumCategoryAmountInRange(
                 ledgerId, ExpenseRepository.TYPE_EXPENSE, categoryName,
-                dayStart.time, dayEnd.time
+                dayRange.start, dayRange.end
             )
             val windowTotal = repository.sumCategoryAmountInRange(
                 ledgerId, ExpenseRepository.TYPE_EXPENSE, categoryName,
-                windowStart.time, dayEnd.time
+                windowStart.time, dayRange.end
             )
             val priorAvg = AnomalyPolicy.priorDailyAvg(windowTotal, todayTotal)
             val anomaly = AnomalyPolicy.isAnomaly(todayTotal, windowTotal, AnomalyPolicy.DEFAULT_THRESHOLD)

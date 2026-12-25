@@ -1,5 +1,6 @@
 package com.example.recordexpenses
 
+import com.example.recordexpenses.domain.Pbkdf2Sha256
 import com.google.crypto.tink.subtle.AesGcmHkdfStreaming
 import java.io.DataInputStream
 import java.io.InputStream
@@ -7,9 +8,7 @@ import java.io.OutputStream
 import java.security.GeneralSecurityException
 import java.security.SecureRandom
 import javax.crypto.Cipher
-import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
-import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 
 internal object BackupCipher {
@@ -45,34 +44,19 @@ internal object BackupCipher {
         return streaming(password, header.copyOfRange(8, 24)).newDecryptingStream(input, header)
     }
 
-    // Android 7 没有系统 PBKDF2-HMAC-SHA256 工厂，使用同一算法的兼容实现。
+    // Android 7 没有系统 PBKDF2-HMAC-SHA256 工厂，使用共享兼容实现。
     private fun key(password: String, salt: ByteArray): SecretKeySpec {
-        val spec = PBEKeySpec(password.toCharArray(), salt, ROUNDS, 256)
-        try {
-            val material = try {
-                SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
-            } catch (_: java.security.NoSuchAlgorithmException) {
-                deriveCompat(password, salt, ROUNDS)
-            }
-            return try { SecretKeySpec(material, "AES") } finally { material.fill(0) }
+        val material = Pbkdf2Sha256.derive(password, salt, ROUNDS, 256)
+        return try {
+            SecretKeySpec(material, "AES")
         } finally {
-            spec.clearPassword()
+            material.fill(0)
         }
     }
 
-    // RFC 8018: 256 位输出只需第一个块。
-    internal fun deriveCompat(password: String, salt: ByteArray, rounds: Int): ByteArray {
-        val mac = javax.crypto.Mac.getInstance("HmacSHA256")
-        mac.init(SecretKeySpec(password.toByteArray(), "HmacSHA256"))
-        var block = mac.doFinal(salt + byteArrayOf(0, 0, 0, 1))
-        val result = block.copyOf()
-        repeat(rounds - 1) {
-            block = mac.doFinal(block)
-            for (i in result.indices) result[i] = (result[i].toInt() xor block[i].toInt()).toByte()
-        }
-        block.fill(0)
-        return result
-    }
+    // 保留 internal 委托入口，兼容已有回归测试（P0RegressionTest）。
+    internal fun deriveCompat(password: String, salt: ByteArray, rounds: Int): ByteArray =
+        Pbkdf2Sha256.deriveCompat(password, salt, rounds, 256)
 
     fun encrypt(data: ByteArray, password: String): ByteArray {
         require(password.length >= 12) { "请先设置至少 12 位备份口令" }

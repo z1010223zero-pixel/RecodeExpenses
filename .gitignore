@@ -1,9 +1,32 @@
+# Signing & Local Secrets
 *.jks
 *.keystore
 keystore.properties
 local.properties
+
+# Gradle & IDE Build Artifacts
 .gradle/
 .kotlin/
 build/
 app/build/
 .idea/
+*.iml
+.cxx/
+captures/
+.externalNativeBuild/
+
+# Release Staging & Packages
+release-artifacts/
+dist/
+*.apk
+*.aab
+*.ap_
+*.idsig
+SHA256SUMS.txt
+
+# OS & Temp Files
+.DS_Store
+Thumbs.db
+*.swp
+*.log
+window_dump.xml

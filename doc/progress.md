@@ -1,129 +1,104 @@
 # RecodeExpenses 进展文档
 
-更新时间：2026-10-28
-当前分支：`main`
+- 更新时间：2026-12-18
+- 当前版本：`1.3.0-rc6`（`versionCode = 8`）· Room Schema `v9` · 分支策略：`main` 受保护（工作分支 `ai-team/*`）
 
-## 2026-10-28 远端分支合并
-- 合并 4 个功能分支到 `main`：
-  - `feature/csv-retry`：解析与失败行重试抽成 `CsvExpenseParser` / `CsvRetryEngine`，`DataTransferManager` 瘦身并补 JVM 单测。
-  - `feature/journal-image-placeholder`：全屏图片加载失败占位 + 点击重试，补 instrumented 测试。
-  - `feature/migration-tests`：迁移测试补到 1→5 / 3→5 / 4→5 全路径；`DatabaseProvider` 旧库回退默认值改为 `'manual'` / `'confirmed'`。
-  - `refactor/p0-record-pipeline`：引入 Kotlin 分层（`AppContainer`、`RecordTransactionUseCase`、`ui/*ViewModel`），记账链路改走 UseCase，Room 升到 v6 并补索引。
-- 首页明细的账单编辑弹窗已适配重构后的 `DetailsViewModel`（取类目、更新、删除均走 ViewModel）。
-- 迁移测试改为「手工构造旧库 + Room 打开触发迁移」，不再依赖仓库中不存在的 v1~v5 导出 schema。
-- 文档中的构建基线更新为 AGP 8.13.2 / Gradle 8.13 / JDK 17 / Kotlin 2.2.21。
+## 当前基线总览（1.3.0-rc6）
 
-## 当前开发进展总结（2026-04-08）
-- 数据库已完成 v3 迁移落地，账本/手帐/提醒/回收站等核心表结构已就位，并保留旧调用兼容能力。
-- 账本维度统计链路已串通：活动账本可持久化、记账写入账本 ID、明细与统计按当前账本口径计算。
-- 发现页手帐已支持文字+图片记录、日期筛选、缩略图与全屏查看，形成可用闭环。
-- 数据导入导出已完成 CSV 替换，并支持错误报告导出；当前正在补齐“失败行重试导入”能力，降低手工修复成本。
-- 迁移测试与 CI 工作流已接入，但本地仍受 Android SDK 环境缺失影响，完整构建验证需在 CI 或具备 SDK 的机器执行。
+RC5 修复附件同步与回收站迁移。RC6 新增设置中的数据完整性检查、单图修复和同步基线确认，禁止跨账号搜索基线。
+- **构建与技术栈**：Java 17 + Kotlin 2.2.21，Jetpack Compose + Material 3（BOM `2024.12.01`），MPAndroidChart，Room `2.6.1`（`version = 9`），WorkManager `2.9.0`，Tink `1.24.0`，ML Kit 中文文字识别 `16.0.1`；AGP `8.13.2` + Gradle `8.13`，`minSdk 24` / `compileSdk 36.1` / `targetSdk 36`。
+- **架构分层**：`Activity/Fragment 宿主 + Compose Screen + ViewModel (viewModelScope / launchIo) + domain/*Policy / UseCase + Repository + Room`。
+- **数据模型（Room v9）**：`1→9` 迁移链完整。`expenses` 表以 `amountCents` 整数分持久化（`MIGRATION_8_9` 使用 `MoneyMath.toCents` 按 `HALF_UP` 十进制舍入回填旧数据，SQL 先按分聚合后再除以 `100.0`），新增 `sync_checkpoint` 表维护多端同步作用域基线与删除标记映射。
+- **质量与验收门禁**：`.github/workflows/android-ci.yml` 在 `push` / `pull_request` 自动运行 `:app:testDebugUnitTest` 与 `:app:assembleDebug`；`.github/workflows/android-migration-test.yml` 负责 PR 迁移与仪器化测试。商用验收状态与上线前清单详见 [商用验收记录](release-readiness.md)。
 
-## 总览
-- 阶段：Sprint 1（数据层与架构地基）
-- 状态：✅ 已完成首轮落地（Schema/DAO/Repository 骨架）
-- 说明：当前 UI 未改动，聚焦“先架构后界面”的路线。
+---
 
-## Sprint 1 目标与完成情况
+## 阶段性演进里程碑（P1–P6 + Compose + RC1–RC4）
 
-### 目标 A：数据库模型扩展
-- [x] Room DB 版本从 v2 升级到 v3
-- [x] 新增表：`ledgers`、`journals`、`journal_images`、`reminders`、`deleted_transactions`
-- [x] `expenses` 补充字段：`ledgerId/accountName/source/status/createdAt/updatedAt`
-- [x] 增加 `MIGRATION_2_3`
+### 1. 远端合并与 P1 异步收口（2026-10）
+- 合并 `feature/csv-retry`、`feature/journal-image-placeholder`、`feature/migration-tests`、`refactor/p0-record-pipeline`：
+  - 解析与失败行重试抽离为 `CsvExpenseParser` / `CsvRetryEngine`，`DataTransferManager` 瘦身并补齐 JVM 单测。
+  - 发现页全屏图片加载失败占位与点击重试（`FullscreenImageActivity`）。
+  - 引入 Kotlin 分层（`AppContainer`、`RecordTransactionUseCase`、`RoomTransactionStore`、`ui/*ViewModel`），数据库升至 Room v6 并补齐 5 个复合索引。
+- **P1 收口**：剩余裸线程全部收口至 `ViewModel + viewModelScope (launchIo)`，补齐首页明细编辑弹窗（金额/类目/时间/备注）与 IO 异常边界处理。
 
-### 目标 B：数据访问层拆分
-- [x] 新增 DAO：`LedgerDao`、`JournalDao`、`JournalImageDao`、`ReminderDao`、`DeletedTransactionDao`
-- [x] 新增仓库骨架：`TransactionRepository`、`CategoryRepository`
+### 2. P2–P4：PRD V1 闭环与安全锁加固
+- **P2（PRD V1 缺口收尾）**：
+  - 每日记账提醒（`DailyReminderWorker`）与周期提醒及错期补发（`CycleReminderWorker` / `CycleReminderPolicy`）。
+  - 异常消费提醒（`AnomalyPolicy`：单日分类超近 30 天日均 1.8 倍）。
+  - CSV 导入前预览与目标账本反馈；发现页灵感聊天流时间分隔与手帐详情当日收支摘要；资料导出与关于入口。
+- **P3（高频核心体验）**：
+  - 记账保存后顶部即时撤销 Snackbar、`＋ 再记一笔`、最近使用分类前置。
+  - 7 天回收站恢复与彻底删除（`DeletedTransaction` JSON 快照）。
+  - 账本间转账（Room v7 `toLedgerId`），所有收支统计严格排除 `type = 2`。
+  - 发现页手帐关键字转义搜索；PBKDF2-HMAC-SHA256 加盐 PIN 启动锁（`PinLockPolicy`）。
+- **P4（锁屏闸门与转账兼容性）**：
+  - `RecordExpensesApp` 接入 `ProcessLifecycleOwner` 与 `ACTION_SCREEN_ON` 锁屏闸门，增加 `suppressNextForegroundLock` 避免外部系统选择器返回误锁，并在后台切换时启用 `FLAG_SECURE`。
+  - CSV 导入导出支持 `转入:账本名` 转账行编码与失败重试保真。
 
-### 目标 C：默认数据与兼容
-- [x] 保留 `Expense` 原有构造方法，兼容现有调用
-- [x] 默认账本补种（个人账本）
+### 3. P5–P6：V1.5 与 V2 智能记账能力
+- **P5（V1.5 能力）**：
+  - 图表周期环比与高消费日 Top 5、基于历史备注的自动分类推荐（`CategoryLearningPolicy`）。
+  - 账单票据图片附件（Room v8 新增 `expense_images` 表与 `index_expense_images_expenseId`）与逗号分隔标签（`tags`）。
+- **P6（V2 能力）**：
+  - 语音记账（`VoiceEntryPolicy`：中文口语数字与分类提取）。
+  - 大模型文本自动解析记账（`AiEntryPolicy` + `AiChatClient` OpenAI 兼容接口）。
+  - 实验性支付通知监听（`PaymentNotificationPolicy` + `PaymentNotificationListenerService`，60 秒去重并自动识别支付账户）。
 
-## 本轮代码审查结论
+### 4. Jetpack Compose Material 3 全量迁移与二轮代码审查（2026-11）
+- 全量页面从旧 XML/Controller 迁移至 Jetpack Compose Material 3（回收站试点 → 锁屏/周期提醒 → 我的/设置/图表/发现 → 明细/记账/导航 → 账单/分类/账本/账户设置），移除遗留旧布局与残留 View 组件。
+- 二轮代码审查与视觉升级（[REVIEW_FIXES.md](../REVIEW_FIXES.md) #49–#60）：修复票据主键回填、`copyExpense` 字段保真、年账单排除转账、系统选择器免锁、回收站票据快照恢复与 AI 跨类型回填竞态；统一云灰/纯白/琥珀金高对比度配色与双色矢量分类徽章。
 
-### 通过项
-1. 迁移逻辑完整，覆盖新增字段与新增表。
-2. 旧功能兼容策略明确（`Expense` 旧构造保留）。
-3. 新增 DAO 与实体命名与 PRD 对齐。
+### 5. 阶段五–九：高频闭环、精度治理与云端同步（2026-11，#61–#81）
+- **多账本与预算**：全账本汇总视图（`ALL_LEDGERS_ID = -1L`）与首页一键切账本；按账本独立月度预算、日均可用额度与三级超支预警（`BudgetPolicy`）。
+- **图表与手帐增强**：历史周/月/年自由切换（`PeriodNavigatorBar`）+ MPAndroidChart 环形饼图；发现页可展开 7 列月历/周历网格（含心情 Emoji 与 `📷` 标记）、5 种心情标签与日记/灵感编辑删除闭环。
+- **CSV / 账户 / 小组件 / Edge-to-Edge**：按时间与账本范围筛选导出 7 列 CSV（`ExportCsvScopeDialog`）与 SHA-256 文件指纹防重复导入；支付账户维度（`微信/支付宝/银行卡/现金`）；`MoneyMath` 分级定点运算；`ReceiptOcrPolicy` 票据解析；4×1 桌面快捷记账与预算小组件（`QuickRecordWidgetProvider`）；Android 15/16 Edge-to-Edge 适配。
+- **多设备云端同步**：零第三方 SDK 支持坚果云 / 自定义 WebDAV（`MKCOL`/`PUT`/`GET`）与 S3 兼容协议（AWS SigV4 签名），通过 `CloudSyncManager` 与 `CloudSyncWorker`（记账后静默同步 + 6 小时联网周期同步）实现跨端同步。
 
-### 需关注项（已记录待 Sprint 2 处理）
-1. 构建环境问题：当前环境无法解析 `org.gradle.toolchains.foojay-resolver-convention:1.0.0`，导致无法完成编译验证。
-2. 迁移可靠性：需补充数据库迁移测试（含旧库升级路径）。
-3. Repository 拆分尚处骨架阶段，业务逻辑仍主要在 `ExpenseRepository`。
+### 6. 商业化预发布加固（1.3.0-rc1 → rc2 → rc3 → rc4，2026-12）
+- **`1.3.0-rc1`（`82c330f`）**：合并 CSV 单行修正重试 UI 与手帐全屏图片点击重试；新增 `CredentialStore`（Android Keystore AES-GCM 绑定 `endpoint` AAD 保护凭据）；修复同秒同额账单去重计数与坏手帐导致账单/账本事务回滚。
+- **`1.3.0-rc2`（`68330e1`）**：数据库升级 **Room v9**（`amount` 迁移至 `amountCents` 整数分并按 `HALF_UP` 舍入，新增 `sync_checkpoint` 表）；本地备份切换为 `.rebk` 加密格式（PBKDF2 600,000 轮 + AES-GCM）；云同步重构为基于持久 UUID、`SyncMerge` 三路合并、共同版本摘要与删除标记的冲突感知双向同步（`.sync-v1`）。
+- **`1.3.0-rc3`（`d4ceb71`）**：
+  - 接入 ML Kit 本机中文票据图片识别（`ReceiptRecognizer` + `ReceiptDialog`，含 EXIF 校正、4MP 降采样与人工核对填入草稿）。
+  - 升级本地流式加密备份 `REBK0002`（Tink `AesGcmHkdfStreaming`，解压上限 512 MiB，兼容恢复 `REBK0001` 与旧 ZIP）。
+  - 设置页新增隐私说明、ML Kit/AI/语音联网披露与系统清除本机数据入口。
+- **工程收尾与 CI 完善（当前分支）**：
+  - 新增 `.github/workflows/android-ci.yml` 自动运行 JVM 单测与 Debug APK 构建并归档产物。
+  - 新增 `Migration8To9Test.kt` 校验 `MIGRATION_8_9` 与 `9.json` Schema 一致性及 `amountCents` 舍入回填；新增 `DataTransferManager` 纯 JVM 单元测试覆盖转账行保真、失败重试与 CSV 往返。
+  - 清理根目录遗留 `window_dump.xml`，同步 `README.md`、`AGENT_GUIDE.md`、`doc/progress.md` 与 `DatabaseMigrationTest` Javadoc 至 Room v9 / `1.3.0-rc3`。
+- **`1.3.0-rc4`（`e8f879e` – `10287cf`）**：
+  - 修复 Android 7.0/7.1 PIN 锁缺失 `PBKDF2WithHmacSHA256` 降级与并发双击竞态（抽离 `Pbkdf2Sha256`、`PinVerifyGuard` 与 `LockScreen` `verifying` 态，#8）。
+  - 强化 `BackupArchiveManager` 与 `SyncBook` 对可空 `Expense.date`、缺失转账目标账本与失效/`content://` 图片引用的容错（#9）。
+  - 补齐账本唯一性校验、重命名与安全迁移删除界面（#10）；新增 S3 Virtual-Hosted-Style 与 AWS SigV4 支持（#11 第一阶段）；统一 `createDayRange` 修复单日 `BETWEEN` 零点 +1ms 边界问题（#13）；加固 `android-migration-test.yml` 模拟器等待、`release.yml` 分步打包与 `dependabot.yml`（#12），JVM 单测扩充至 27 套 / 181 项。
 
+---
 
-### 构建环境修复进展
-1. 已移除 `settings.gradle` 中无法解析的 `foojay-resolver-convention:1.0.0` 插件配置。
-2. 已将 Android Gradle Plugin 调整为 `8.5.2`，并将 Gradle Wrapper 调整为 `8.7`，解决插件坐标不可解析问题。
-3. 当前剩余阻塞为本地 Android SDK 路径缺失（`ANDROID_HOME` / `local.properties`）。
+## 待验证与后续演进（对齐商用验收清单）
+1. **真机与多版本回归**：覆盖 Android 7、13、15、16 真机（含 `1.3.0-rc2` → `rc3` 覆盖升级、Release R8 混淆包实测、弱网与进程回收）。
+2. **实拍 OCR 与大容量恢复**：补充倾斜、反光、复杂优惠实拍票据测试，以及接近 512 MiB 实拍图库在低存储设备上的流式备份恢复演练。
+3. **云同步实测与冲突优化**：使用隔离账号实测坚果云 / WebDAV / S3 的强 ETag 与条件写入（`If-Match` / `If-None-Match`）；完善逐笔冲突选择 UI 与 tombstone 回收策略。
+4. **架构与精度收口**：继续按领域拆分 `ExpenseRepository`，并将剩余界面、CSV 与统计接口中的 `Double` 金额逐步收敛至 `Long` 分（`amountCents`）。
 
+---
 
-## Sprint 2 实施进展（已完成）
-1. 已在 `ExpenseDao` 增加按 `ledgerId` 的查询/聚合接口。
-2. 已在 `ExpenseRepository` 接入活动账本解析逻辑，并让月总览、年汇总、图表、用户统计按当前账本口径计算。
-3. 已新增 `LedgerRepository`（账本创建/默认账本兜底）。
-4. 已在 `ProfileStore` 增加 `active_ledger_id` 持久化字段。
-5. 已在 `RecordActivity` 保存交易时写入当前活动账本 ID。
-6. 已新增“账本管理”页面（新增/切换账本），并从设置页接入入口。
-7. 发现页已落地手帐基础流（发布/列表/日期详情）。
-8. 导入导出已从 Excel 迁移为 CSV 格式（兼容原方法签名）。
+## 早期阶段归档（Sprint 1–4，2026-04 历史记录）
+<details>
+<summary>展开查看 Sprint 1–4 原始实施明细（2026-04-08 至 2026-04-12）</summary>
 
+### Sprint 1（2026-04-08）：数据层与架构地基
+- Room DB 从 v2 升至 v3，新增 `ledgers`、`journals`、`journal_images`、`reminders`、`deleted_transactions`，`expenses` 补充 `ledgerId/accountName/source/status/createdAt/updatedAt`。
+- 新增对应 DAO 与仓库骨架，保留 `Expense` 旧构造兼容并补种默认账本（个人账本）。
 
-## Sprint 3 实施进展（已完成）
-1. 手帐图片能力已接入：支持系统选择图片并落库到 `journal_images`。
-2. 发现页月视图支持状态标记，并支持点击日期过滤/单日详情跳转。
-3. CSV 导入支持错误详情弹窗与错误报告导出（txt）。
-4. 新增数据库迁移测试骨架 `DatabaseMigrationTest`（1->2->3）。
-5. 已新增 GitHub Actions 工作流，在 PR 中执行迁移 `androidTest`。
+### Sprint 2：账本口径与基础流
+- `ExpenseDao` 与 `ExpenseRepository` 接入活动账本口径，`ProfileStore` 增加 `active_ledger_id` 持久化，新增“账本管理”页面。
+- 发现页落地手帐基础流，导入导出从 Excel 切换为 CSV（保留方法签名）。
 
+### Sprint 3：图片、日历与迁移 CI
+- 手帐接入 `journal_images` 图片落库；发现页月视图支持标记与单日跳转；CSV 导入支持错误弹窗与错误报告导出。
+- 新增 `DatabaseMigrationTest` 骨架与 `.github/workflows/android-migration-test.yml`。
 
-## Sprint 4 实施进展（进行中）
-1. 手帐详情已支持图片缩略图网格展示，并支持点击进入全屏滑动浏览。
-2. 月历格子新增选中态高亮，并支持跨月切换与周起始日切换。
-3. CSV 错误报告已包含失败行原始内容摘要。
-4. 发现页手帐列表已切换为聊天流样式，支持按过滤后的记录点击查看详情。
-5. 发现页日历新增“展开/收起”与“月视图/周视图”切换能力。
-6. 手帐缩略图增加加载失败占位与点击重试兜底。
-7. CSV 失败行重试已补充结果明细（成功数 + 失败原因预览 + 错误报告导出）。
-8. 失败行重试弹窗已支持“导入修复文件”路径，允许用户修正 CSV 后再次导入。
-9. 数据库迁移测试新增 `2->3->4` 旧数据一致性断言样例。
-10. 已修复真机保存账单时的主线程查库崩溃，`RecordActivity` 改为后台线程解析活动账本并写库。
-11. CSV 导入已兼容第三方账单格式：支持 `GBK/ANSI` 编码兜底、`6` 列结构映射、`yyyy年M月d日` 日期格式。
-12. CSV 导入已按当前活动账本写入，避免“导入成功但当前账本不可见”的问题。
-13. 首页明细已支持长按操作菜单：查看明细、修改金额/类目、删除。
-14. 删除账单已接入 `deleted_transactions` 回收站快照写入。
-15. 首页明细已支持按月滑动切换：到底后二次上滑切上个月，到顶后二次下拉切下个月。
-16. 已移除首页重复 `FAB`，修复底部空白区域与双加号问题。
-17. 发现页顶部已改为真实头图 + 沉浸式横幅，不再是工具式标题栏。
-18. 发现页底部“发手帐”已改为内联输入区：左侧选图、中间输入、右侧发送，不再使用弹窗。
-19. 已补充发送前图片缩略预览，并支持单张移除。
-20. 已将发现页数据语义拆分为 `inspiration` 与 `diary`：
-    - `灵感` 为独立消息流，每次发送单独落库。
-    - `日记` 为当日聚合手帐，继续按日期卡片展示。
-21. 已完成 `journals.kind` 字段与 `4 -> 5` 数据库迁移，保证旧数据默认归为 `diary`。
-22. 已在模拟器完成“发现页/灵感 tab/发送消息”真实验证，并生成页面预览截图。
+### Sprint 4（2026-04-09 至 2026-04-12）：交互打磨与灵感/日记分流
+- 手帐详情缩略图网格 + 全屏滑动浏览、月历选中态与周起始日切换、发现页聊天流样式与头图内联输入区。
+- 完成 `journals.kind` 与 `4→5` 迁移（拆分 `inspiration` 与 `diary`），兼容第三方 GBK/6 列/中文日期 CSV，新增明细长按菜单、回收站快照写入与按月边缘二次滑动切月。
 
-## 下一步计划（Sprint 4）
-1. 迁移测试补充更多多版本真实旧库样本与断言业务数据一致性
-2. 记账历史编辑继续补齐时间、备注等字段编辑能力，并评估“点击编辑 / 长按菜单”最终交互收口
-3. 导入流程补充导入预览、导入后所属账本/时间范围反馈，降低“导入成功但感知不到”的误判
-4. 将周视图切换与日期筛选联动到跨月周范围（当前仍按单月数据集展示）
-5. 校验并完善“修复文件重试”在大文件下的性能与异常恢复
-6. 明确定义“全部”页聚合规则，决定其更偏总览流还是推荐流，并同步收口视觉排序策略
-7. 继续打磨“灵感”聊天窗体验：补齐时间分隔、连续消息分组、气泡层级与更接近 Telegram 的阅读节奏
-
-## 变更记录
-- 2026-04-08：完成 Sprint 1 数据层首轮改造与文档化。
-- 2026-04-09：完成发现页聊天流、日历展开/周视图切换、手帐图片失败重试兜底。
-- 2026-04-10：完成真机保存崩溃修复、第三方 CSV 导入兼容、明细长按操作、按月滑动切换与首页 FAB 空白修复。
-- 2026-04-12：完成发现页头图改造、内联发送、图片缩略预览、灵感/日记分流与 `journals.kind` 迁移。
-- 2026-10-28：合并 4 个远端分支（CSV 重试抽离、全屏图片兜底、迁移测试补强、记账链路分层），数据库升至 v6，明细编辑弹窗适配 ViewModel。
-
-- 2026-11-05：完成全量 Compose + Room v8 阶段代码复审与 6 项核心缺陷修复（票据图片主键回填、转账编辑与 `toLedgerId/tags` 保真、年账单排除转账、系统选择器返回免弹 PIN 锁、回收站票据快照恢复与转账渲染、AI 跨类型分类回填与页面旋转状态保持），同步刷新 `README.md` 与 `AGENT_GUIDE.md`。
-
-- 2026-11-06：完成全账本汇总视图与首页一键切账本（PRD §5.3.3）、记账页历史日期选择与「再记一笔 + 即时撤销 Snackbar」（PRD §5.1.2/§5.1.3）、首页明细实时搜索与标签编辑、图表页环形分类占比饼图（PRD §5.4.1）、发现页日记心情选择胶囊（PRD §5.5.2），以及 CSV 7 列账本/标签无损往返与 SHA-256 文件指纹防重复导入提醒。
-- 2026-11-06（阶段五）：完成按账本月度预算管理与三级超支预警（`BudgetPolicy` + 首页可视化预算进度条 + 日均剩余可用额度）、图表页历史周/月/年自由前后切换（`PeriodNavigatorBar` + `offset` 周期偏移与环比联动），以及发现页可展开 7 列月历/周历网格视图（`CalendarGridCard`，含心情 Emoji 与 `📷` 图片标记）。
-- 2026-11-06（阶段六、七、八）：完成按时间/账本筛选导出 CSV（`ExportCsvScopeDialog`）、手帐与灵感编辑及删除闭环（`JournalEditDialog`）、支付账户维度（`微信/支付宝/银行卡/现金`）、金额分（Cents）级定点化运算（`MoneyMath`）、小票票据文本智能识别（`ReceiptOcrPolicy`）、桌面快捷记账小组件（`QuickRecordWidgetProvider`）、全量带图 ZIP 备份与恢复（`BackupArchiveManager`），以及 `targetSdk 35` 与 `proguard-rules.pro` 构建加固。
-- 2026-11-06（阶段九）：完成多设备云端自动同步模块（原生支持坚果云 WebDAV、Nextcloud/群晖/Alist 自定义 WebDAV 与 AWS S3 / Cloudflare R2 / 阿里云 OSS / MinIO 等 S3 兼容协议），实现基于业务指纹的多端双向去重合并（`CloudSyncManager`）、记账后静默同步与定时后台同步（`CloudSyncWorker`）。
+</details>

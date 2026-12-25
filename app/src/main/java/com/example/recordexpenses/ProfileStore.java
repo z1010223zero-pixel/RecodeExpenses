@@ -43,6 +43,7 @@ public class ProfileStore {
     private static final String KEY_CLOUD_BUCKET = "cloud_bucket";
     private static final String KEY_CLOUD_REGION = "cloud_region";
     private static final String KEY_CLOUD_REMOTE_PATH = "cloud_remote_path";
+    private static final String KEY_CLOUD_S3_VIRTUAL_HOSTED = "cloud_s3_virtual_hosted";
     private static final String KEY_CLOUD_AUTO_SYNC = "cloud_auto_sync_encrypted_v1";
     private static final String KEY_CLOUD_LAST_SYNC_TIME = "cloud_last_sync_time";
     private static final String KEY_CLOUD_LAST_SYNC_STATUS = "cloud_last_sync_status";
@@ -242,7 +243,8 @@ public class ProfileStore {
                 preferences.getString(KEY_CLOUD_REMOTE_PATH, "RecordExpenses/record-expenses-sync.zip"),
                 preferences.getBoolean(KEY_CLOUD_AUTO_SYNC, false),
                 preferences.getString(KEY_CLOUD_LAST_SYNC_TIME, ""),
-                preferences.getString(KEY_CLOUD_LAST_SYNC_STATUS, "")
+                preferences.getString(KEY_CLOUD_LAST_SYNC_STATUS, ""),
+                isS3VirtualHostedStyle()
         );
     }
 
@@ -280,6 +282,14 @@ public class ProfileStore {
 
     public void setCloudAutoSyncEnabled(boolean enabled) {
         preferences.edit().putBoolean(KEY_CLOUD_AUTO_SYNC, enabled).apply();
+    }
+
+    public boolean isS3VirtualHostedStyle() {
+        return preferences.getBoolean(KEY_CLOUD_S3_VIRTUAL_HOSTED, false);
+    }
+
+    public void setS3VirtualHostedStyle(boolean enabled) {
+        preferences.edit().putBoolean(KEY_CLOUD_S3_VIRTUAL_HOSTED, enabled).apply();
     }
 
     public boolean isCloudSyncConfigured() {
@@ -381,6 +391,7 @@ public class ProfileStore {
         public final boolean autoSyncEnabled;
         public final String lastSyncTime;
         public final String lastSyncStatus;
+        public final boolean useVirtualHostedStyle;
 
         public CloudSyncConfig(
                 String protocol,
@@ -394,6 +405,23 @@ public class ProfileStore {
                 String lastSyncTime,
                 String lastSyncStatus
         ) {
+            this(protocol, endpoint, username, secret, bucket, region, remotePath,
+                    autoSyncEnabled, lastSyncTime, lastSyncStatus, false);
+        }
+
+        public CloudSyncConfig(
+                String protocol,
+                String endpoint,
+                String username,
+                String secret,
+                String bucket,
+                String region,
+                String remotePath,
+                boolean autoSyncEnabled,
+                String lastSyncTime,
+                String lastSyncStatus,
+                boolean useVirtualHostedStyle
+        ) {
             this.protocol = protocol == null ? CLOUD_PROTOCOL_NUTSTORE : protocol;
             this.endpoint = endpoint == null ? "" : endpoint;
             this.username = username == null ? "" : username;
@@ -404,6 +432,7 @@ public class ProfileStore {
             this.autoSyncEnabled = autoSyncEnabled;
             this.lastSyncTime = lastSyncTime == null ? "" : lastSyncTime;
             this.lastSyncStatus = lastSyncStatus == null ? "" : lastSyncStatus;
+            this.useVirtualHostedStyle = useVirtualHostedStyle;
         }
 
         public boolean isConfigured() {

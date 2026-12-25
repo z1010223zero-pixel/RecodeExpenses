@@ -1,85 +1,198 @@
 package com.example.recordexpenses.sync
 
-import android.net.Uri
 import com.example.recordexpenses.ArchiveIO
+import com.example.recordexpenses.BackupArchiveManager
 import com.example.recordexpenses.database.AppDatabase
-import com.example.recordexpenses.model.Ledger
 import com.example.recordexpenses.model.Expense
 import com.example.recordexpenses.model.ExpenseImage
 import com.example.recordexpenses.model.Journal
 import com.example.recordexpenses.model.JournalImage
+import com.example.recordexpenses.model.Ledger
 import com.example.recordexpenses.model.SyncCheckpoint
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.text.SimpleDateFormat
 import java.util.Date
+import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.Callable
 
 /** 每个远端保存独立的本地主键映射和上次共同版本，不把本机 Room 主键发送到云端。 */
-internal class SyncBook(private val db: AppDatabase, val directory: File, private val scope: String) {
+internal class SyncBook internal constructor(
+    private val store: Store,
+    val directory: File,
+    private val scope: String,
+    private val legacyScope: String? = null
+) {
+
+    constructor(db: AppDatabase, directory: File, scope: String, legacyScope: String? = null) :
+        this(RoomStore(db), directory, scope, legacyScope)
 
     data class Link(val id: Long, val base: String?)
     data class Snapshot(val links: Map<String, Link>, val rows: Map<String, String>)
+
+    internal interface Store {
+        fun <T> runInTransaction(block: () -> T): T
+        fun readCheckpoint(scope: String): String?
+        fun deleteCheckpoint(scope: String)
+        fun saveCheckpoint(checkpoint: SyncCheckpoint)
+        fun allLedgers(): List<Ledger>
+        fun defaultLedger(): Ledger?
+        fun insertLedger(ledger: Ledger): Long
+        fun allExpenses(): List<Expense>
+        fun insertExpense(expense: Expense): Long
+        fun updateExpense(expense: Expense)
+        fun deleteExpense(id: Long)
+        fun allExpenseImages(): List<ExpenseImage>
+        fun deleteExpenseImagesByExpenseId(expenseId: Long)
+        fun insertExpenseImages(images: List<ExpenseImage>)
+        fun allJournals(): List<Journal>
+        fun insertJournal(journal: Journal): Long
+        fun updateJournal(journal: Journal)
+        fun deleteJournalById(id: Long)
+        fun journalImagesByJournalIds(journalIds: List<Long>): List<JournalImage>
+        fun deleteJournalImagesByJournalId(journalId: Long)
+        fun insertJournalImage(image: JournalImage)
+    }
+
+    private class RoomStore(private val db: AppDatabase) : Store {
+        override fun <T> runInTransaction(block: () -> T): T =
+            db.runInTransaction(Callable { block() })
+
+        override fun readCheckpoint(scope: String): String? = db.syncCheckpointDao().read(scope)
+        override fun deleteCheckpoint(scope: String) = db.syncCheckpointDao().delete(scope)
+        override fun saveCheckpoint(checkpoint: SyncCheckpoint) = db.syncCheckpointDao().save(checkpoint)
+        override fun allLedgers(): List<Ledger> = db.ledgerDao().allLedgers
+        override fun defaultLedger(): Ledger? = db.ledgerDao().defaultLedger
+        override fun insertLedger(ledger: Ledger): Long = db.ledgerDao().insertLedger(ledger)
+        override fun allExpenses(): List<Expense> = db.expenseDao().allExpenses
+        override fun insertExpense(expense: Expense): Long = db.expenseDao().insertExpense(expense)
+        override fun updateExpense(expense: Expense) = db.expenseDao().updateExpense(expense)
+        override fun deleteExpense(id: Long) = db.expenseDao().deleteExpense(id)
+        override fun allExpenseImages(): List<ExpenseImage> = db.expenseImageDao().allImages
+        override fun deleteExpenseImagesByExpenseId(expenseId: Long) =
+            db.expenseImageDao().deleteByExpenseId(expenseId)
+        override fun insertExpenseImages(images: List<ExpenseImage>) =
+            db.expenseImageDao().insertExpenseImages(images)
+        override fun allJournals(): List<Journal> = db.journalDao().allJournals
+        override fun insertJournal(journal: Journal): Long = db.journalDao().insertJournal(journal)
+        override fun updateJournal(journal: Journal) = db.journalDao().updateJournal(journal)
+        override fun deleteJournalById(id: Long) = db.journalDao().deleteById(id)
+        override fun journalImagesByJournalIds(journalIds: List<Long>): List<JournalImage> =
+            db.journalImageDao().getByJournalIds(journalIds)
+        override fun deleteJournalImagesByJournalId(journalId: Long) =
+            db.journalImageDao().deleteByJournalId(journalId)
+        override fun insertJournalImage(image: JournalImage) =
+            db.journalImageDao().insertJournalImage(image)
+    }
 
     private fun save(links: Map<String, Link>) {
         val state = JSONObject()
         links.forEach { (uuid, link) ->
             state.put(uuid, JSONArray().put(link.id).put(link.base ?: JSONObject.NULL))
         }
-        db.syncCheckpointDao().save(SyncCheckpoint(scope, state.toString()))
+        store.saveCheckpoint(SyncCheckpoint(scope, state.toString()))
     }
 
-    private fun snapshot(): Snapshot {
-        val state = JSONObject(db.syncCheckpointDao().read(scope) ?: "{}")
+    private fun snapshot(remote: Map<String, String> = emptyMap()): Snapshot {
+        val state = JSONObject(store.readCheckpoint(scope) ?: "{}")
         val links = state.keys().asSequence().associateWith { uuid ->
             val a = state.getJSONArray(uuid)
             Link(a.getLong(0), if (a.isNull(1)) null else a.getString(1))
         }.toMutableMap()
         val ids = links.entries.associate { (uuid, link) -> uuid.first() to link.id to uuid }
         val rows = mutableMapOf<String, String>()
+        fun image(kind: Char, id: Long, uri: String?, label: () -> String): String {
+            BackupArchiveManager.resolveExportableImageName(uri, directory)?.let { return it }
+            // unpack already validated the staged files. Only reuse the same record's image.
+            val name = BackupArchiveManager.extractFileImageName(uri)
+            val row = ids[kind to id]?.let { remote[it] }
+            val local = name?.let { File(directory, it) }
+            if (name != null && local != null && (!local.exists() || local.isFile && local.length() == 0L)
+                && !row.isNullOrEmpty()) {
+                val files = JSONArray(row).getJSONArray(0)
+                if ((0 until files.length()).any { files.getString(it) == name }) return name
+            }
+            error("${label()} #$id 的图片 ${name ?: "外部引用"} 不可用。请在设置 → 数据完整性检查中修复。")
+        }
         fun record(kind: Char, id: Long, payload: JSONArray) {
             val uuid = ids[kind to id] ?: "$kind:" + UUID.randomUUID()
             links.putIfAbsent(uuid, Link(id, null))
             rows[uuid] = payload.toString()
         }
-        fun name(uri: String) = ArchiveIO.imageName(requireNotNull(Uri.parse(uri).lastPathSegment))
-        val ledgers = db.ledgerDao().allLedgers.associate { it.id to it.name }
+        val ledgers = store.allLedgers().associate { it.id to it.name }
         require(ledgers.values.distinct().size == ledgers.size) { "存在同名账本，请先重命名" }
-        val receipts = db.expenseImageDao().allImages.groupBy { it.expenseId }
-        for (e in db.expenseDao().allExpenses) {
-            val files = receipts[e.id].orEmpty().map { name(it.uri) }
-            val to = if (e.type == 2) requireNotNull(ledgers[e.toLedgerId]) { "转账缺少目标账本" } else ""
-            record('e', e.id, JSONArray().put(JSONArray(files)).put(ledgers.getValue(e.ledgerId))
-                .put(e.category.orEmpty()).put(e.amountCents).put(e.type).put(e.date.time)
+        val fallbackLedgerName = store.defaultLedger()?.name
+            ?: ledgers.values.firstOrNull()
+            ?: "个人账本"
+        val receipts = store.allExpenseImages().groupBy { it.expenseId }
+        for (e in store.allExpenses()) {
+            val files = receipts[e.id].orEmpty().map {
+                image('e', e.id, it.uri) { "账单 ${e.category} ${e.date ?: "日期未知"}" }
+            }
+            val to = BackupArchiveManager.resolveTransferTargetName(e, ledgers)
+            val ledgerName = ledgers[e.ledgerId] ?: fallbackLedgerName
+            val timeMillis = BackupArchiveManager.resolveExpenseTimestamp(e)
+            record('e', e.id, JSONArray().put(JSONArray(files)).put(ledgerName)
+                .put(e.category.orEmpty()).put(e.amountCents).put(e.type).put(timeMillis)
                 .put(e.note.orEmpty()).put(e.accountName.orEmpty()).put(e.tags.orEmpty()).put(to)
                 .put(e.source.orEmpty()).put(e.status.orEmpty()).put(e.createdAt.orEmpty()).put(e.updatedAt.orEmpty()))
         }
-        val journals = db.journalDao().allJournals
+        val journals = store.allJournals()
         val images = journals.map { it.id }.chunked(900)
-            .flatMap { db.journalImageDao().getByJournalIds(it) }.groupBy { it.journalId }
+            .flatMap { store.journalImagesByJournalIds(it) }.groupBy { it.journalId }
         for (j in journals) {
-            val files = images[j.id].orEmpty().map { name(it.uri) }
-            record('j', j.id, JSONArray().put(JSONArray(files)).put(j.journalDate).put(j.kind)
+            val files = images[j.id].orEmpty().map {
+                image('j', j.id, it.uri) { "手帐 ${j.journalDate}" }
+            }
+            record('j', j.id, JSONArray().put(JSONArray(files)).put(j.journalDate.orEmpty()).put(j.kind.orEmpty())
                 .put(j.mood.orEmpty()).put(j.content.orEmpty()).put(j.createdAt.orEmpty()).put(j.updatedAt.orEmpty()))
         }
         for (uuid in links.keys) rows.putIfAbsent(uuid, "")
         return Snapshot(links, rows)
     }
 
-    fun prepare(): Snapshot = db.runInTransaction(java.util.concurrent.Callable {
-        snapshot().also { save(it.links) }
-    })
+    fun prepare(remote: Map<String, String> = emptyMap()): Snapshot = store.runInTransaction {
+        val current = store.readCheckpoint(scope)
+        val old = legacyScope?.takeIf { it != scope && store.readCheckpoint(it) != null }
+        if (current == null && old != null) {
+            store.saveCheckpoint(SyncCheckpoint(scope, checkNotNull(store.readCheckpoint(old))))
+        }
+        if (current == null && old == null && remote.isNotEmpty() &&
+            (store.allExpenses().isNotEmpty() || store.allJournals().isNotEmpty())) {
+            error("本机和云端都有数据，未找到对应同步基线。请在设置 → 数据完整性检查中确认来源。")
+        }
+        if (old != null) store.deleteCheckpoint(old)
+        snapshot(remote).also { save(it.links) }
+    }
+
+    // Explicit, non-destructive copy for a moved archive. Never guess from other accounts.
+    fun bind(source: String?, remote: Map<String, String>) = store.runInTransaction {
+        check(store.readCheckpoint(scope) == null && legacyScope?.let(store::readCheckpoint) == null) {
+            "当前配置已有基线，请重新检查"
+        }
+        check(remote.isNotEmpty()) { "云端无数据，请直接同步" }
+        val state = if (source == null) "{}" else {
+            val raw = checkNotNull(store.readCheckpoint(source)) { "旧配置没有同步记录" }
+            val json = JSONObject(raw)
+            val known = json.keys().asSequence().filter { !json.getJSONArray(it).isNull(1) }.toList()
+            check(known.isNotEmpty() && known.all { it in remote }) { "云端记录与原配置不匹配，未更改基线" }
+            raw
+        }
+        store.saveCheckpoint(SyncCheckpoint(scope, state))
+    }
 
     /** 网络请求期间有本地写入时，拒绝用旧快照覆盖；下一轮按原基线重试。 */
     fun commit(before: Snapshot, merged: Map<String, String>, accepted: Map<String, String>) {
-        db.runInTransaction {
+        store.runInTransaction {
             check(snapshot() == before) { "同步期间本机记录发生变化，请重新同步" }
-            val ledgers = db.ledgerDao().allLedgers.associate { it.name to it.id }.toMutableMap()
+            val ledgers = store.allLedgers().associate { it.name to it.id }.toMutableMap()
             fun ledger(name: String): Long {
                 require(name.isNotBlank())
                 return ledgers.getOrPut(name) {
-                    val now = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(Date())
-                    db.ledgerDao().insertLedger(Ledger(name, if (ledgers.isEmpty()) 1 else 0, now, now))
+                    val now = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
+                    store.insertLedger(Ledger(name, if (ledgers.isEmpty()) 1 else 0, now, now))
                 }
             }
             val links = before.links.toMutableMap()
@@ -90,12 +203,12 @@ internal class SyncBook(private val db: AppDatabase, val directory: File, privat
                     val isExpense = uuid.startsWith("e:")
                     if (before.rows[uuid].isNullOrEmpty()) id = 0L
                     if (id != 0L) {
-                        if (isExpense) db.expenseImageDao().deleteByExpenseId(id)
-                        else db.journalImageDao().deleteByJournalId(id)
+                        if (isExpense) store.deleteExpenseImagesByExpenseId(id)
+                        else store.deleteJournalImagesByJournalId(id)
                     }
                     if (row.isEmpty()) {
                         if (id != 0L) {
-                            if (isExpense) db.expenseDao().deleteExpense(id) else db.journalDao().deleteById(id)
+                            if (isExpense) store.deleteExpense(id) else store.deleteJournalById(id)
                         }
                         id = 0
                     } else {
@@ -104,7 +217,7 @@ internal class SyncBook(private val db: AppDatabase, val directory: File, privat
                         val uris = List(files.length()) { i ->
                             val file = File(directory, ArchiveIO.imageName(files.getString(i)))
                             require(file.isFile && file.length() > 0) { "缺少同步图片" }
-                            Uri.fromFile(file).toString()
+                            BackupArchiveManager.toFileUriString(file)
                         }
                         if (isExpense) {
                             val exp = Expense().apply {
@@ -116,7 +229,12 @@ internal class SyncBook(private val db: AppDatabase, val directory: File, privat
                                 note = data.getString(6)
                                 accountName = data.getString(7)
                                 tags = data.getString(8)
-                                if (type == 2) toLedgerId = ledger(data.getString(9))
+                                if (type == 2) {
+                                    val targetName = data.getString(9).trim()
+                                    if (targetName.isNotEmpty()) {
+                                        toLedgerId = ledger(targetName)
+                                    }
+                                }
                                 source = data.getString(10)
                                 status = data.getString(11)
                                 createdAt = data.getString(12)
@@ -124,19 +242,19 @@ internal class SyncBook(private val db: AppDatabase, val directory: File, privat
                                 require(type in 0..2 && amountCents > 0 && ledgerId != toLedgerId)
                             }
                             exp.id = id
-                            if (id == 0L) id = db.expenseDao().insertExpense(exp)
-                            else db.expenseDao().updateExpense(exp)
-                            db.expenseImageDao().insertExpenseImages(uris.mapIndexed { i, uri ->
+                            if (id == 0L) id = store.insertExpense(exp)
+                            else store.updateExpense(exp)
+                            store.insertExpenseImages(uris.mapIndexed { i, uri ->
                                 ExpenseImage(id, uri, i, exp.createdAt)
                             })
                         } else {
                             val j = Journal(data.getString(1), data.getString(2), data.getString(3),
                                 data.getString(4), data.getString(5), data.getString(6))
                             j.id = id
-                            if (id == 0L) id = db.journalDao().insertJournal(j)
-                            else db.journalDao().updateJournal(j)
+                            if (id == 0L) id = store.insertJournal(j)
+                            else store.updateJournal(j)
                             uris.forEachIndexed { i, uri ->
-                                db.journalImageDao().insertJournalImage(JournalImage(id, uri, i, j.createdAt))
+                                store.insertJournalImage(JournalImage(id, uri, i, j.createdAt))
                             }
                         }
                     }

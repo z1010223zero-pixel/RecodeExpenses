@@ -10,6 +10,12 @@ import java.util.List;
 
 @Dao
 public interface ExpenseImageDao {
+    @Query("DELETE FROM expense_images WHERE id = :id AND expenseId = :owner AND uri IS :oldUri")
+    int removeBroken(long id, long owner, String oldUri);
+
+    @Query("UPDATE expense_images SET uri = :uri WHERE id = :id AND expenseId = :owner AND uri IS :oldUri")
+    int replaceBroken(long id, long owner, String oldUri, String uri);
+
     @Insert
     void insertExpenseImages(List<ExpenseImage> images);
 

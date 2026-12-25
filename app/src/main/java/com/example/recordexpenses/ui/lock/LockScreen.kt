@@ -5,12 +5,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -18,8 +20,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -63,6 +67,8 @@ fun LockScreen(
     onUnlock: () -> Unit
 ) {
     var pin by remember { mutableStateOf("") }
+    var verifying by remember { mutableStateOf(false) }
+    var unlocked by remember { mutableStateOf(false) }
     var failCount by rememberSaveable { mutableIntStateOf(initialFailCount) }
     var lockoutUntilMs by rememberSaveable { mutableLongStateOf(initialLockoutUntilMs) }
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -77,19 +83,24 @@ fun LockScreen(
         nowMs = System.currentTimeMillis()
     }
     val lockedOut = nowMs < lockoutUntilMs
+    val inputEnabled = !lockedOut && !verifying && !unlocked
     val wrongPinMessage = stringResource(R.string.lock_wrong_pin)
     val tooManyAttemptsMessage = stringResource(R.string.lock_too_many_attempts)
 
     fun tryUnlock() {
-        if (lockedOut) {
+        if (!inputEnabled) {
             return
         }
         val attempt = pin.trim()
         if (attempt.isEmpty()) {
             return
         }
+        verifying = true
         verifyPin(attempt) { outcome ->
+            verifying = false
             if (outcome.success) {
+                unlocked = true
+                pin = ""
                 onUnlock()
             } else {
                 failCount = outcome.failCount
@@ -177,11 +188,15 @@ fun LockScreen(
                     Spacer(Modifier.height(24.dp))
                     OutlinedTextField(
                         value = pin,
-                        onValueChange = { pin = it.filter { c -> c.isDigit() }.take(6) },
+                        onValueChange = {
+                            if (inputEnabled) {
+                                pin = it.filter { c -> c.isDigit() }.take(6)
+                            }
+                        },
                         modifier = Modifier.fillMaxWidth(),
                         label = { Text(stringResource(R.string.lock_pin_hint)) },
                         singleLine = true,
-                        enabled = !lockedOut,
+                        enabled = inputEnabled,
                         shape = RoundedCornerShape(16.dp),
                         visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword)
@@ -197,13 +212,26 @@ fun LockScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(52.dp),
-                        enabled = pin.isNotEmpty() && !lockedOut
+                        enabled = pin.isNotEmpty() && inputEnabled
                     ) {
-                        Text(
-                            stringResource(R.string.lock_unlock),
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            if (verifying) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = LocalContentColor.current
+                                )
+                                Spacer(Modifier.width(8.dp))
+                            }
+                            Text(
+                                stringResource(R.string.lock_unlock),
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                 }
             }

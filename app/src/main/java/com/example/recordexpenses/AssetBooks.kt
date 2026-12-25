@@ -68,7 +68,7 @@ internal object AssetBooks {
                 Opening(rows.single { it.fallback }.name, rows.associate { it.name to it.cents })
             }.toMutableMap()
         val file = File(dir, "bee-data.json")
-        if (LEGACY !in books && file.isFile) {
+        if (books.isEmpty() && file.isFile) {
             val id = ledgers.entries.single { it.value == LEGACY }.key
             val opening = legacy(file.readText())
             insert(db, id, opening)
