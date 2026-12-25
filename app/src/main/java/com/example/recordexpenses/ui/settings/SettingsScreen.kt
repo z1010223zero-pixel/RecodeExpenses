@@ -53,6 +53,8 @@ import com.example.recordexpenses.DataTransferManager
 import com.example.recordexpenses.ProfileStore
 import com.example.recordexpenses.R
 import com.example.recordexpenses.domain.CloudSyncPolicy
+import com.example.recordexpenses.sync.DailyBackup
+import com.example.recordexpenses.sync.DriveSnapshots
 import com.example.recordexpenses.domain.PinLockPolicy
 import com.example.recordexpenses.ui.common.PageHeader
 import com.example.recordexpenses.ui.theme.IncomeGreen
@@ -189,6 +191,7 @@ fun SettingsScreen(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            DriveBackupCard(configuredPassword)
             // 多设备云端同步卡片（坚果云 / 自定义 WebDAV / S3）
             SectionCard(title = "多设备云端同步（坚果云 / WebDAV / S3）") {
                 SettingsRow(
@@ -1012,4 +1015,55 @@ private fun AiConfigDialog(
             }) { Text(stringResource(R.string.confirm), fontWeight = FontWeight.Bold) }
         }
     )
+}
+
+@Composable
+private fun DriveBackupCard(hasPassword: Boolean) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val prefs = remember { DailyBackup.prefs(ctx) }
+    var revision by remember { mutableStateOf(0) }
+    androidx.compose.runtime.DisposableEffect(prefs) {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> revision++ }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    val enabled = remember(revision) { prefs.getBoolean("enabled", false) }
+    val client = remember { com.google.android.gms.auth.api.identity.Identity.getAuthorizationClient(ctx) }
+    fun activate() {
+        prefs.edit().putBoolean("enabled", true).putString("status", "已授权，等待备份").apply()
+        DailyBackup.schedule(ctx)
+        if (enabled) DailyBackup.manual(ctx)
+    }
+    fun fail(e: Exception) {
+        val code = (e as? com.google.android.gms.common.api.ApiException)?.statusCode
+        prefs.edit().putString("status", "授权未完成 " + (code ?: "")).apply()
+    }
+    val launcher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        try {
+            requireNotNull(client.getAuthorizationResultFromIntent(result.data).accessToken)
+            activate()
+        } catch (e: Exception) { fail(e) }
+    }
+    SectionCard(title = "Google Drive · 每日加密备份") {
+        SettingsRow(
+            title = if (enabled) "已开启 · 点击重新授权" else "授权并开启每日备份",
+            subtitle = if (!hasPassword) "请先设置下方备份口令" else "每天新增独立文件，保留全部历史。断网后自动重试。",
+            onClick = if (!hasPassword) null else ({
+                client.authorize(DriveSnapshots.request()).addOnSuccessListener { auth ->
+                    if (auth.hasResolution()) {
+                        com.example.recordexpenses.RecordExpensesApp.suppressNextForegroundLock(ctx)
+                        launcher.launch(androidx.activity.result.IntentSenderRequest.Builder(requireNotNull(auth.pendingIntent)).build())
+                    } else if (auth.accessToken != null) activate()
+                }.addOnFailureListener { fail(it) }
+            })
+        )
+        Text(prefs.getString("status", "未开启").orEmpty(), style = MaterialTheme.typography.bodySmall)
+        if (enabled) {
+            SettingsRow(title = "立即新增备份", subtitle = "上次成功 " + prefs.getString("last", "暂无"),
+                onClick = { DailyBackup.manual(ctx) })
+            SettingsRow(title = "暂停自动备份", subtitle = "云端历史不会删除", onClick = { DailyBackup.disable(ctx) })
+        }
+    }
 }

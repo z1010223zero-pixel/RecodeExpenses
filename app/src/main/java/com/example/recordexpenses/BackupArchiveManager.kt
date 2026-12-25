@@ -39,11 +39,7 @@ class BackupArchiveManager(private val context: Context) {
         // 先完成加密再打开目标文件，避免源图缺失或本机空间不足时截断已有备份。
         val temp = File.createTempFile("export-", ".rebk", appContext.cacheDir)
         try {
-            val expected = mutableMapOf<String, ByteArray>()
-            val summary = temp.outputStream().buffered().use {
-                writeZip(BackupCipher.encryptingStream(it, password), ArchiveIO.MAX_LOCAL, expected)
-            }
-            verifyExport(temp, password, expected, summary)
+            val summary = writeVerified(temp, password)
             val output = appContext.contentResolver.openOutputStream(targetUri, "wt")
                 ?: error("无法打开备份输出流")
             output.use { out -> temp.inputStream().use { it.copyTo(out) } }
@@ -51,6 +47,15 @@ class BackupArchiveManager(private val context: Context) {
         } finally {
             temp.delete()
         }
+    }
+
+    internal fun writeVerified(temp: File, password: String): BackupRestoreSummary {
+        val expected = mutableMapOf<String, ByteArray>()
+        val summary = temp.outputStream().buffered().use {
+            writeZip(BackupCipher.encryptingStream(it, password), ArchiveIO.MAX_LOCAL, expected)
+        }
+        verifyExport(temp, password, expected, summary)
+        return summary
     }
 
     internal fun buildBackupZipBytes(): Pair<ByteArray, BackupRestoreSummary> {
