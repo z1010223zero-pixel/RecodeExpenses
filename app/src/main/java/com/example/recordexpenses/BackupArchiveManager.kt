@@ -39,9 +39,11 @@ class BackupArchiveManager(private val context: Context) {
         // 先完成加密再打开目标文件，避免源图缺失或本机空间不足时截断已有备份。
         val temp = File.createTempFile("export-", ".rebk", appContext.cacheDir)
         try {
+            val expected = mutableMapOf<String, ByteArray>()
             val summary = temp.outputStream().buffered().use {
-                writeZip(BackupCipher.encryptingStream(it, password), ArchiveIO.MAX_LOCAL)
+                writeZip(BackupCipher.encryptingStream(it, password), ArchiveIO.MAX_LOCAL, expected)
             }
+            verifyExport(temp, password, expected, summary)
             val output = appContext.contentResolver.openOutputStream(targetUri, "wt")
                 ?: error("无法打开备份输出流")
             output.use { out -> temp.inputStream().use { it.copyTo(out) } }
@@ -58,7 +60,36 @@ class BackupArchiveManager(private val context: Context) {
         return out.toByteArray() to summary
     }
 
-    private fun writeZip(output: OutputStream, maxTotal: Int): BackupRestoreSummary {
+    // Read the authenticated archive through the restore parser without merging into the live database.
+    private fun verifyExport(file: File, password: String, expected: Map<String, ByteArray>, summary: BackupRestoreSummary) {
+        var images = 0
+        val texts = file.inputStream().buffered().use { input ->
+            BackupCipher.decryptingStream(input, password).use { plain ->
+                ArchiveIO.unpackStream(plain) {
+                    images++
+                    object : OutputStream() {
+                        override fun write(b: Int) = Unit
+                        override fun write(b: ByteArray, off: Int, len: Int) = Unit
+                    }
+                }
+            }
+        }
+        check(images == summary.imageCount && texts.keys == expected.keys)
+        texts.forEach { (name, text) ->
+            val digest = java.security.MessageDigest.getInstance("SHA-256").digest(text.toByteArray())
+            check(digest.contentEquals(expected.getValue(name))) { "备份内容校验失败" }
+        }
+        val rows = CsvExpenseParser.splitCsvRecords(texts.getValue(ENTRY_EXPENSES_CSV).removePrefix("\uFEFF"))
+        check(rows.size == summary.expenseCount + 1 && rows.drop(1).all { CsvExpenseParser.parse(it).row != null }) {
+            "备份账单无法完整读取"
+        }
+        check(JSONArray(texts.getValue(ENTRY_DETAILS)).length() == summary.expenseCount)
+        check(JSONArray(texts.getValue(ENTRY_JOURNALS_JSON)).length() == summary.journalCount)
+        texts[AssetBooks.ENTRY]?.let { AssetBooks.decode(it) }
+    }
+
+    private fun writeZip(output: OutputStream, maxTotal: Int,
+                         expected: MutableMap<String, ByteArray>? = null): BackupRestoreSummary {
         val texts = linkedMapOf<String, ByteArray>()
         val names = linkedSetOf<String>()
         var expenseCount = 0
@@ -104,6 +135,7 @@ class BackupArchiveManager(private val context: Context) {
         var remaining = maxTotal - texts.values.sumOf { it.size }
         ZipOutputStream(output).use { zos ->
             for ((name, data) in texts) {
+                expected?.put(name, java.security.MessageDigest.getInstance("SHA-256").digest(data))
                 zos.putNextEntry(ZipEntry(name))
                 zos.write(data)
                 zos.closeEntry()

@@ -56,27 +56,26 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerEventPass
+import com.example.recordexpenses.domain.MonthDrag
+import java.util.Calendar
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -233,7 +232,6 @@ fun DetailsScreen(
         onItemLongClick: (Expense) -> Unit,
         onSwipePreviousMonth: () -> Unit,
         onSwipeNextMonth: () -> Unit,
-        onEdgeHint: (previous: Boolean) -> Unit,
         onEditorDismiss: () -> Unit,
         onEditorCategoryClick: (Category) -> Unit,
         onEditorPickTime: () -> Unit,
@@ -275,22 +273,51 @@ fun DetailsScreen(
                 onToggleSearch = onToggleSearch,
                 onSearchKeywordChange = onSearchKeywordChange
         )
-        Box(modifier = Modifier.weight(1f)) {
+        val listState = rememberLazyListState()
+        LaunchedEffect(year, month, rows) { listState.scrollToItem(0) }
+        var hint by androidx.compose.runtime.remember(year, month) { androidx.compose.runtime.mutableStateOf("") }
+        Box(Modifier.weight(1f).fillMaxWidth().pointerInput(year, month, rows, searchKeyword) {
+            val limit = 88.dp.toPx()
+            awaitEachGesture {
+                val down = awaitFirstDown(false, PointerEventPass.Initial)
+                val drag = MonthDrag(rows.isEmpty() || !listState.canScrollBackward,
+                    rows.isEmpty() || !listState.canScrollForward, limit)
+                val now = Calendar.getInstance()
+                val current = year * 12 + month >= now.get(Calendar.YEAR) * 12 + now.get(Calendar.MONTH)
+                try {
+                    while (true) {
+                        val change = awaitPointerEvent(PointerEventPass.Initial).changes.singleOrNull() ?: break
+                        if (change.id != down.id) break
+                        val distance = change.position - down.position
+                        val step = drag.update(distance.x, distance.y)
+                        if (!change.pressed) {
+                            if (step == -2) onSwipePreviousMonth()
+                            if (step == 2 && !current) onSwipeNextMonth()
+                            break
+                        }
+                        hint = when {
+                            step > 0 && current -> "已是本月"
+                            step == 1 -> "继续下滑查看下个月账单"
+                            step == 2 -> "松开查看下个月账单"
+                            step == -1 -> "继续上滑查看上个月账单"
+                            step == -2 -> "松开查看上个月账单"
+                            else -> ""
+                        }
+                    }
+                } finally {
+                    hint = ""
+                }
+            }
+        }) {
             if (rows.isEmpty()) {
-                EmptyListView(
-                    isSearching = searchKeyword.isNotBlank(),
-                    onOpenRecord = onOpenRecord
-                )
+                EmptyListView(isSearching = searchKeyword.isNotBlank(), onOpenRecord = onOpenRecord)
             } else {
-                DetailsList(
-                        rows = rows,
-                        amountsHidden = amountsHidden,
-                        onItemClick = onItemClick,
-                        onItemLongClick = onItemLongClick,
-                        onSwipePreviousMonth = onSwipePreviousMonth,
-                        onSwipeNextMonth = onSwipeNextMonth,
-                        onEdgeHint = onEdgeHint
-                )
+                DetailsList(rows, amountsHidden, onItemClick, onItemLongClick, listState)
+            }
+            if (hint.isNotEmpty()) {
+                Text(hint, Modifier.align(Alignment.Center).background(
+                    MaterialTheme.colorScheme.inverseSurface, RoundedCornerShape(16.dp)
+                ).padding(horizontal = 14.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.inverseOnSurface)
             }
         }
     }
@@ -1084,85 +1111,9 @@ private fun DetailsList(
         amountsHidden: Boolean,
         onItemClick: (Expense) -> Unit,
         onItemLongClick: (Expense) -> Unit,
-        onSwipePreviousMonth: () -> Unit,
-        onSwipeNextMonth: () -> Unit,
-        onEdgeHint: (previous: Boolean) -> Unit
+        listState: androidx.compose.foundation.lazy.LazyListState
 ) {
-    val listState = rememberLazyListState()
-    LaunchedEffect(rows) {
-        if (rows.isNotEmpty()) {
-            listState.scrollToItem(0)
-        }
-    }
-    val density = LocalDensity.current
-    val triggerPx = with(density) { 128.dp.toPx() }
-    var accum by remember { mutableStateOf(0f) }
-
-    LaunchedEffect(listState) {
-        snapshotFlow { listState.isScrollInProgress }
-                .collect { scrolling ->
-                    if (!scrolling) {
-                        accum = 0f
-                    }
-                }
-    }
-
-    val monthSwitchConnection = remember(triggerPx) {
-        object : NestedScrollConnection {
-            private var hintShown = false
-
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                val atBottom = !listState.canScrollForward
-                val atTop = !listState.canScrollBackward
-                if (atBottom && atTop) {
-                    accum = 0f
-                    hintShown = false
-                    return Offset.Zero
-                }
-                if (atBottom && available.y < 0) {
-                    if (!hintShown) {
-                        onEdgeHint(true)
-                        hintShown = true
-                    }
-                    accum += -available.y
-                    if (accum >= triggerPx) {
-                        accum = 0f
-                        hintShown = false
-                        onSwipePreviousMonth()
-                    }
-                    return available
-                }
-                if (atTop && available.y > 0) {
-                    if (!hintShown) {
-                        onEdgeHint(false)
-                        hintShown = true
-                    }
-                    accum += available.y
-                    if (accum >= triggerPx) {
-                        accum = 0f
-                        hintShown = false
-                        onSwipeNextMonth()
-                    }
-                    return available
-                }
-                accum = 0f
-                hintShown = false
-                return Offset.Zero
-            }
-
-            override suspend fun onPostFling(consumed: Velocity, velocityAvailable: Velocity): Velocity {
-                accum = 0f
-                hintShown = false
-                return Velocity.Zero
-            }
-        }
-    }
-
-    Box(
-            modifier = Modifier
-                    .fillMaxSize()
-                    .nestedScroll(monthSwitchConnection)
-    ) {
+    Box(Modifier.fillMaxSize()) {
         androidx.compose.runtime.CompositionLocalProvider(
                 androidx.compose.foundation.LocalOverscrollConfiguration provides null
         ) {
