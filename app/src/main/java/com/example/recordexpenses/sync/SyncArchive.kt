@@ -1,6 +1,8 @@
 package com.example.recordexpenses.sync
 
 import com.example.recordexpenses.ArchiveIO
+import com.example.recordexpenses.AssetBooks
+import com.example.recordexpenses.Opening
 import com.example.recordexpenses.BackupCipher
 import org.json.JSONArray
 import org.json.JSONObject
@@ -24,13 +26,23 @@ internal class SyncArchive(private val stage: File, private val images: File) {
         return names
     }
 
-    fun unpack(remote: ByteArray, password: String): Map<String, String> {
+    data class Payload(val rows: Map<String, String>, val openings: Map<String, Opening> = emptyMap())
+
+    fun unpack(remote: ByteArray, password: String): Map<String, String> = unpackPayload(remote, password).rows
+
+    fun unpackPayload(remote: ByteArray, password: String): Payload {
         val bytes = BackupCipher.decrypt(remote, password)
         val manifest = ArchiveIO.unpack(bytes, sync = true) { File(stage, it).outputStream() }
         val json = JSONObject(manifest.getValue("sync.json"))
         require(json.getInt("version") == 1) { "请升级后再同步" }
         val entries = json.getJSONObject("rows")
         val rows = entries.keys().asSequence().associateWith { entries.getString(it) }
+        val openingsObj = json.optJSONObject("openings")
+        val openings = if (openingsObj != null && openingsObj.length() > 0) {
+            AssetBooks.decode(openingsObj.toString())
+        } else {
+            emptyMap()
+        }
         for (name in files(rows)) {
             val source = File(stage, name)
             val destination = File(images, name)
@@ -39,11 +51,15 @@ internal class SyncArchive(private val stage: File, private val images: File) {
                 require(digest(source).contentEquals(digest(destination))) { "同名图片内容冲突" }
             }
         }
-        return rows
+        return Payload(rows, openings)
     }
 
-    fun pack(rows: Map<String, String>, password: String): ByteArray {
-        val json = JSONObject().put("version", 1).put("rows", JSONObject(rows)).toString().toByteArray()
+    fun pack(rows: Map<String, String>, password: String, openings: Map<String, Opening> = emptyMap()): ByteArray {
+        val root = JSONObject().put("version", 1).put("rows", JSONObject(rows))
+        if (openings.isNotEmpty()) {
+            root.put("openings", JSONObject(AssetBooks.encode(openings)))
+        }
+        val json = root.toString().toByteArray()
         val names = files(rows)
         require(json.size <= ArchiveIO.MAX_TEXT && names.size < 4096) { "同步内容过多" }
         var remaining = ArchiveIO.MAX_TOTAL - json.size

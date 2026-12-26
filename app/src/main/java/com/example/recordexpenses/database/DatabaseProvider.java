@@ -267,12 +267,22 @@ public class DatabaseProvider {
 
     public static Migration migration8To9() { return MIGRATION_8_9; }
 
+    private static final String[] MIGRATION_9_10_STATEMENTS = new String[] {
+            "CREATE TABLE IF NOT EXISTS `asset_openings` (`ledgerId` INTEGER NOT NULL, `name` TEXT NOT NULL, `cents` INTEGER NOT NULL, `fallback` INTEGER NOT NULL, PRIMARY KEY(`ledgerId`, `name`))"
+    };
+
     public static final Migration MIGRATION_9_10 = new Migration(9, 10) {
         @Override
         public void migrate(SupportSQLiteDatabase db) {
-            db.execSQL("CREATE TABLE asset_openings (ledgerId INTEGER NOT NULL, name TEXT NOT NULL, cents INTEGER NOT NULL, fallback INTEGER NOT NULL, PRIMARY KEY(ledgerId, name))");
+            for (String statement : MIGRATION_9_10_STATEMENTS) {
+                db.execSQL(statement);
+            }
         }
     };
+
+    public static String[] migration9To10Statements() {
+        return MIGRATION_9_10_STATEMENTS.clone();
+    }
     public static String[] migration8To9Statements() {
         return MIGRATION_8_9_STATEMENTS.clone();
     }

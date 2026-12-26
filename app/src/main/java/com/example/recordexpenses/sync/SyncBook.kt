@@ -3,6 +3,8 @@ package com.example.recordexpenses.sync
 import com.example.recordexpenses.ArchiveIO
 import com.example.recordexpenses.BackupArchiveManager
 import com.example.recordexpenses.database.AppDatabase
+import com.example.recordexpenses.Opening
+import com.example.recordexpenses.model.AssetOpening
 import com.example.recordexpenses.model.Expense
 import com.example.recordexpenses.model.ExpenseImage
 import com.example.recordexpenses.model.Journal
@@ -54,6 +56,8 @@ internal class SyncBook internal constructor(
         fun journalImagesByJournalIds(journalIds: List<Long>): List<JournalImage>
         fun deleteJournalImagesByJournalId(journalId: Long)
         fun insertJournalImage(image: JournalImage)
+        fun openings(): List<AssetOpening> = emptyList()
+        fun insertOpenings(rows: List<AssetOpening>) {}
     }
 
     private class RoomStore(private val db: AppDatabase) : Store {
@@ -66,6 +70,8 @@ internal class SyncBook internal constructor(
         override fun allLedgers(): List<Ledger> = db.ledgerDao().allLedgers
         override fun defaultLedger(): Ledger? = db.ledgerDao().defaultLedger
         override fun insertLedger(ledger: Ledger): Long = db.ledgerDao().insertLedger(ledger)
+        override fun openings(): List<AssetOpening> = db.ledgerDao().openings
+        override fun insertOpenings(rows: List<AssetOpening>) = db.ledgerDao().insertOpenings(rows)
         override fun allExpenses(): List<Expense> = db.expenseDao().allExpenses
         override fun insertExpense(expense: Expense): Long = db.expenseDao().insertExpense(expense)
         override fun updateExpense(expense: Expense) = db.expenseDao().updateExpense(expense)
@@ -262,6 +268,35 @@ internal class SyncBook internal constructor(
                 links[uuid] = Link(id, accepted[uuid]?.let(SyncMerge::hash) ?: old?.base)
             }
             save(links)
+        }
+    }
+
+    fun readOpenings(): Map<String, Opening> = store.runInTransaction {
+        val ledgers = store.allLedgers().associate { it.id to it.name }
+        store.openings().groupBy { it.ledgerId }
+            .filterKeys { it in ledgers }
+            .mapKeys { ledgers.getValue(it.key) }
+            .mapValues { (_, rows) ->
+                Opening(rows.single { it.fallback }.name, rows.associate { it.name to it.cents })
+            }
+    }
+
+    fun applyOpenings(incoming: Map<String, Opening>) {
+        if (incoming.isEmpty()) return
+        store.runInTransaction {
+            val ledgers = store.allLedgers().associate { it.name to it.id }.toMutableMap()
+            val existingByLedger = store.openings().groupBy { it.ledgerId }
+            val now = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
+            incoming.forEach { (ledgerName, opening) ->
+                val ledgerId = ledgers[ledgerName] ?: store.insertLedger(Ledger(ledgerName, 0, now, now)).also {
+                    ledgers[ledgerName] = it
+                }
+                if (ledgerId !in existingByLedger) {
+                    store.insertOpenings(opening.cents.map { (acct, cents) ->
+                        AssetOpening(ledgerId, acct, cents, acct == opening.fallback)
+                    })
+                }
+            }
         }
     }
 }

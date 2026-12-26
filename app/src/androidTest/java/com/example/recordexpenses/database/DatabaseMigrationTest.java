@@ -25,7 +25,7 @@ import org.junit.runner.RunWith;
 public class DatabaseMigrationTest {
 
     private static final String[] EXPECTED_TABLES = {
-            "ledgers", "journals", "journal_images", "reminders", "deleted_transactions"
+            "ledgers", "journals", "journal_images", "reminders", "deleted_transactions", "asset_openings"
     };
 
     private static final String[] EXPECTED_V6_INDICES = {
