@@ -1,6 +1,7 @@
 package com.example.recordexpenses
 
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
@@ -38,7 +39,12 @@ class LockActivity : ComponentActivity() {
                 LockScreen(
                     verifyPin = { pin, onResult -> verifyAsync(pin, onResult) },
                     initialFailCount = profileStore.getPinFailCount(),
-                    initialLockoutUntilMs = profileStore.getPinLockoutUntil(),
+                    initialLockoutUntilMs = PinLockPolicy.resolveEffectiveLockoutUntilElapsedMs(
+                        wallLockoutUntilMs = profileStore.getPinLockoutUntil(),
+                        elapsedLockoutUntilMs = profileStore.getPinLockoutElapsedUntil(),
+                        nowWallMs = System.currentTimeMillis(),
+                        nowElapsedMs = SystemClock.elapsedRealtime()
+                    ),
                     onUnlock = { completeUnlock() }
                 )
             }
@@ -67,14 +73,21 @@ class LockActivity : ComponentActivity() {
             var outcome: PinVerifyOutcome? = null
             try {
                 val stored = profileStore.getPinHash() ?: ""
+                val nowWall = System.currentTimeMillis()
+                val nowElapsed = SystemClock.elapsedRealtime()
                 val currentFailCount = profileStore.getPinFailCount()
-                val currentLockoutUntil = profileStore.getPinLockoutUntil()
+                val currentLockoutUntil = PinLockPolicy.resolveEffectiveLockoutUntilElapsedMs(
+                    wallLockoutUntilMs = profileStore.getPinLockoutUntil(),
+                    elapsedLockoutUntilMs = profileStore.getPinLockoutElapsedUntil(),
+                    nowWallMs = nowWall,
+                    nowElapsedMs = nowElapsed
+                )
                 val evaluation = PinLockPolicy.evaluateAttempt(
                     pin = pin,
                     storedHash = stored,
                     currentFailCount = currentFailCount,
                     currentLockoutUntilMs = currentLockoutUntil,
-                    nowMs = System.currentTimeMillis()
+                    nowMs = nowElapsed
                 )
                 if (!evaluation.blockedByLockout) {
                     if (evaluation.outcome.success) {
@@ -82,10 +95,15 @@ class LockActivity : ComponentActivity() {
                         evaluation.upgradedPinHash?.let { profileStore.setPinHash(it) }
                         profileStore.setPinFailCount(0)
                         profileStore.setPinLockoutUntil(0L)
+                        profileStore.setPinLockoutElapsedUntil(0L)
                     } else {
                         profileStore.setPinFailCount(evaluation.outcome.failCount)
                         if (evaluation.outcome.lockoutUntilMs != currentLockoutUntil) {
-                            profileStore.setPinLockoutUntil(evaluation.outcome.lockoutUntilMs)
+                            val nextElapsed = evaluation.outcome.lockoutUntilMs
+                            profileStore.setPinLockoutElapsedUntil(nextElapsed)
+                            profileStore.setPinLockoutUntil(
+                                if (nextElapsed > nowElapsed) nowWall + (nextElapsed - nowElapsed) else 0L
+                            )
                         }
                     }
                 }
@@ -94,7 +112,14 @@ class LockActivity : ComponentActivity() {
                 throw ce
             } catch (_: Throwable) {
                 val safeFailCount = runCatching { profileStore.getPinFailCount() }.getOrDefault(0)
-                val safeLockoutUntil = runCatching { profileStore.getPinLockoutUntil() }.getOrDefault(0L)
+                val safeLockoutUntil = runCatching {
+                    PinLockPolicy.resolveEffectiveLockoutUntilElapsedMs(
+                        wallLockoutUntilMs = profileStore.getPinLockoutUntil(),
+                        elapsedLockoutUntilMs = profileStore.getPinLockoutElapsedUntil(),
+                        nowWallMs = System.currentTimeMillis(),
+                        nowElapsedMs = SystemClock.elapsedRealtime()
+                    )
+                }.getOrDefault(0L)
                 outcome = PinVerifyOutcome(false, safeFailCount, safeLockoutUntil)
             } finally {
                 if (outcome == null) {

@@ -64,6 +64,7 @@ internal class SyncBook internal constructor(
         fun insertJournalImage(image: JournalImage)
         fun prepareLegacyOpenings() {}
         fun openings(): List<AssetOpening> = emptyList()
+        fun deleteOpeningsByLedgerId(ledgerId: Long) {}
         fun insertOpenings(rows: List<AssetOpening>) {}
     }
 
@@ -83,6 +84,7 @@ internal class SyncBook internal constructor(
             }
         }
         override fun openings(): List<AssetOpening> = db.ledgerDao().openings
+        override fun deleteOpeningsByLedgerId(ledgerId: Long) = db.ledgerDao().deleteOpeningsByLedgerId(ledgerId)
         override fun insertOpenings(rows: List<AssetOpening>) = db.ledgerDao().insertOpenings(rows)
         override fun allExpenses(): List<Expense> = db.expenseDao().allExpenses
         override fun insertExpense(expense: Expense): Long = db.expenseDao().insertExpense(expense)
@@ -288,10 +290,18 @@ internal class SyncBook internal constructor(
                 val existingByLedger = store.openings().groupBy { it.ledgerId }
                 openings.forEach { (ledgerName, opening) ->
                     val ledgerId = ledger(ledgerName)
-                    if (ledgerId !in existingByLedger) {
-                        store.insertOpenings(opening.cents.map { (acct, cents) ->
-                            AssetOpening(ledgerId, acct, cents, acct == opening.fallback)
-                        })
+                    val desired = opening.cents.map { (acct, cents) ->
+                        AssetOpening(ledgerId, acct, cents, acct == opening.fallback)
+                    }
+                    val current = existingByLedger[ledgerId].orEmpty()
+                    val unchanged = current.size == desired.size &&
+                        current.associate { it.name to (it.cents to it.fallback) } ==
+                        desired.associate { it.name to (it.cents to it.fallback) }
+                    if (!unchanged) {
+                        if (current.isNotEmpty()) {
+                            store.deleteOpeningsByLedgerId(ledgerId)
+                        }
+                        store.insertOpenings(desired)
                     }
                 }
             }

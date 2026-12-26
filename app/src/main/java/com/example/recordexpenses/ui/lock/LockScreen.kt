@@ -51,6 +51,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.recordexpenses.R
+import android.os.SystemClock
 import com.example.recordexpenses.domain.PinVerifyOutcome
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -71,16 +72,16 @@ fun LockScreen(
     var unlocked by remember { mutableStateOf(false) }
     var failCount by rememberSaveable { mutableIntStateOf(initialFailCount) }
     var lockoutUntilMs by rememberSaveable { mutableLongStateOf(initialLockoutUntilMs) }
-    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var nowMs by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(lockoutUntilMs) {
-        while (System.currentTimeMillis() < lockoutUntilMs) {
-            nowMs = System.currentTimeMillis()
+        while (SystemClock.elapsedRealtime() < lockoutUntilMs) {
+            nowMs = SystemClock.elapsedRealtime()
             delay(500)
         }
-        nowMs = System.currentTimeMillis()
+        nowMs = SystemClock.elapsedRealtime()
     }
     val lockedOut = nowMs < lockoutUntilMs
     val inputEnabled = !lockedOut && !verifying && !unlocked
@@ -106,7 +107,7 @@ fun LockScreen(
                 failCount = outcome.failCount
                 lockoutUntilMs = outcome.lockoutUntilMs
                 pin = ""
-                val locked = outcome.lockoutUntilMs > System.currentTimeMillis()
+                val locked = outcome.lockoutUntilMs > SystemClock.elapsedRealtime()
                 scope.launch {
                     snackbarHostState.showSnackbar(
                         if (locked) tooManyAttemptsMessage else wrongPinMessage

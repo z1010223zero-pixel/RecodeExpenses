@@ -49,6 +49,16 @@ internal object ConflictResolver {
 
     private fun label(key: String, row: String): String {
         if (row.isEmpty()) return "已删除"
+        if (key.startsWith("o:")) {
+            val ledger = key.removePrefix("o:")
+            val obj = org.json.JSONObject(row)
+            val cents = obj.getJSONObject("cents")
+            val accounts = cents.keys().asSequence().sorted().map { acct ->
+                val yuan = java.math.BigDecimal.valueOf(cents.getLong(acct), 2).toPlainString()
+                "$acct ¥$yuan"
+            }.joinToString(" / ")
+            return "期初余额 · $ledger · $accounts"
+        }
         val data = org.json.JSONArray(row)
         val photos = data.getJSONArray(0)
         val summary = if (key.startsWith("e:")) {

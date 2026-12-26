@@ -17,6 +17,9 @@ public interface LedgerDao {
     @Insert
     void insertOpenings(List<AssetOpening> rows);
 
+    @Query("DELETE FROM asset_openings WHERE ledgerId = :ledgerId")
+    void deleteOpeningsByLedgerId(long ledgerId);
+
     @Insert
     long insertLedger(Ledger ledger);
 

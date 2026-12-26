@@ -95,6 +95,32 @@ object PinLockPolicy {
     }
 
     /**
+     * 将持久化的墙上时钟 / 单调时钟退避截止时间统一折算为当前单调时钟（elapsedRealtime）截止时间：
+     * - 同次开机内优先使用单调时钟，彻底免疫系统时间前调/回拨；
+     * - 跨重启或旧版本数据回退到墙上时钟，并将剩余时长封顶在 [maxLockoutMs] 以防止恶意回拨拉长锁定。
+     */
+    @JvmStatic
+    fun resolveEffectiveLockoutUntilElapsedMs(
+        wallLockoutUntilMs: Long,
+        elapsedLockoutUntilMs: Long,
+        nowWallMs: Long,
+        nowElapsedMs: Long,
+        maxLockoutMs: Long = LOCKOUT_MAX_MILLIS
+    ): Long {
+        if (elapsedLockoutUntilMs > nowElapsedMs) {
+            val remaining = elapsedLockoutUntilMs - nowElapsedMs
+            if (remaining <= maxLockoutMs) {
+                return elapsedLockoutUntilMs
+            }
+        }
+        if (wallLockoutUntilMs > nowWallMs) {
+            val remaining = (wallLockoutUntilMs - nowWallMs).coerceAtMost(maxLockoutMs)
+            return nowElapsedMs + remaining
+        }
+        return 0L
+    }
+
+    /**
      * Evaluates one PIN unlock attempt against active lockout, legacy SHA-256 upgrade,
      * and failure backoff state without mutating caller storage directly.
      */
