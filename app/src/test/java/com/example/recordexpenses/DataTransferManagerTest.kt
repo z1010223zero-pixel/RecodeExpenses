@@ -2,6 +2,7 @@ package com.example.recordexpenses
 
 import com.example.recordexpenses.model.Expense
 import com.example.recordexpenses.model.Ledger
+import com.example.recordexpenses.ui.ImportReview
 import java.io.ByteArrayOutputStream
 import java.nio.charset.Charset
 import java.util.Calendar
@@ -18,6 +19,36 @@ import org.junit.Test
  * 覆盖转账行字段保真、批量/单行重试失败语义、时间与账本范围导出筛选、SHA-256 重复导入判定及导出/导入往返。
  */
 class DataTransferManagerTest {
+    @Test fun restoredDraftRetriesOnlySelectedRowInOriginalLedger() {
+        val store = FakeTransferStore()
+        val rows = listOf(CsvRetryEngine.FailedRow(3, "bad"), CsvRetryEngine.FailedRow(5, "other"))
+        val original = ImportReview("report", rows, listOf("a", "b"), 1L).select(rows.last())
+            .copy(editedLine = "2026-04-01 09:00:00,餐饮,支出,18.5,早饭")
+        val state = requireNotNull(ImportReview.restore(original.snapshot()))
+        assertEquals(listOf(3, 5), state.rows.map { it.lineNo })
+        assertEquals(original.errors, state.errors)
+        assertEquals(original.editedLine, state.editedLine)
+        val manager = DataTransferManager(null, store)
+        fun retry() = manager.retrySnapshot(state.rows, state.selectedLineNo, state.editedLine, state.ledgerId)
+        store.activeWriteLedgerId = 2L
+        org.junit.Assert.assertThrows(IllegalStateException::class.java) { retry() }
+        assertTrue(store.expenses.isEmpty())
+        store.activeWriteLedgerId = 1L
+        assertEquals(3, retry().remainingRows.single().lineNo)
+        assertEquals(1850L, store.expenses.single().amountCents)
+    }
+
+    @Test fun noPartialOrInterruptedRetryCanBeReplayed() {
+        val review = ImportReview("report", listOf(CsvRetryEngine.FailedRow(9, "a")), listOf("b"), 1L)
+        for (snapshot in listOf(review.copy(submitting = true).snapshot(),
+                review.copy(editedLine = "x".repeat(25000)).snapshot(), "bad-json")) {
+            val restored = requireNotNull(ImportReview.restore(snapshot))
+            assertTrue(restored.rows.isEmpty())
+            assertFalse(restored.submitting)
+            assertTrue(restored.message.isNotBlank())
+        }
+    }
+
 
     private class FakeTransferStore(
         initialLedgers: List<Pair<Long, String>> = listOf(1L to "个人账本", 2L to "家庭账本"),

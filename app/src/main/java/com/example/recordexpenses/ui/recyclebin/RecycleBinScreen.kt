@@ -66,13 +66,13 @@ private data class RecycleBinRow(
 private fun DeletedTransaction.toRow(): RecycleBinRow {
     var category = "账单"
     var note = ""
-    var amount = 0.0
+    var amount = java.math.BigDecimal.ZERO
     var type = 0
     try {
         val json = JSONObject(snapshotJson ?: "")
         category = json.optString("category", "账单").ifEmpty { "账单" }
         note = json.optString("note", "")
-        amount = json.optDouble("amount", 0.0)
+        amount = java.math.BigDecimal.valueOf(com.example.recordexpenses.ExpenseSnapshot.cents(json), 2)
         type = json.optInt("type", 0)
     } catch (_: Exception) {
         // 快照解析失败时退化为通用文案，不影响列表展示

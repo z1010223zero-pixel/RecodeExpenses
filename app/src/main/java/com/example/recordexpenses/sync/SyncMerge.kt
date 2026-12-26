@@ -18,7 +18,48 @@ internal object SyncMerge {
     }
 }
 
-class SyncConflict(val token: String, val count: Int, val preview: String) :
-    IllegalStateException("有 ${count} 条记录在两端均被更改，暂未应用")
+data class ConflictItem(val key: String, val local: String, val remote: String)
 
-data class ConflictDecision(val token: String, val keepLocal: Boolean)
+class SyncConflict(val token: String, val items: List<ConflictItem>) :
+    IllegalStateException("有 ${items.size} 条记录在两端均被更改，暂未应用")
+
+enum class VersionChoice { LOCAL, CLOUD }
+
+data class ConflictDecision(val token: String, val choices: Map<String, VersionChoice>)
+
+internal object ConflictResolver {
+    fun resolve(scope: String, keys: List<String>, local: Map<String, String>, remote: Map<String, String>,
+                decision: ConflictDecision?): Map<String, String> {
+        if (keys.isEmpty()) {
+            check(decision == null) { "冲突已变化，请重新同步" }
+            return emptyMap()
+        }
+        val token = SyncMerge.hash(scope + keys.sorted().joinToString("|") {
+            it + ":" + SyncMerge.hash(local.getValue(it)) + ":" + SyncMerge.hash(remote.getValue(it))
+        })
+        if (decision == null || token != decision.token || decision.choices.keys != keys.toSet()) {
+            throw SyncConflict(token, keys.map {
+                ConflictItem(it, label(it, local.getValue(it)), label(it, remote.getValue(it)))
+            })
+        }
+        return keys.associateWith {
+            if (decision.choices.getValue(it) == VersionChoice.LOCAL) local.getValue(it) else remote.getValue(it)
+        }
+    }
+
+    private fun label(key: String, row: String): String {
+        if (row.isEmpty()) return "已删除"
+        val data = org.json.JSONArray(row)
+        val photos = data.getJSONArray(0)
+        val summary = if (key.startsWith("e:")) {
+            val date = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US)
+                .format(java.util.Date(data.getLong(5)))
+            val amount = java.math.BigDecimal.valueOf(data.getLong(3), 2).toPlainString()
+            val type = when (data.getInt(4)) { 0 -> "支出"; 1 -> "收入"; else -> "转账" }
+            "$date · ${data.getString(1)} · ${data.getString(2)} · $type $amount"
+        } else "手帐 · ${data.getString(1)}"
+        val indices = if (key.startsWith("e:")) 6..13 else 2..6
+        val detail = indices.map { data.optString(it, "") }.filter { it.isNotBlank() }
+        return (listOf(summary) + detail + List(photos.length()) { photos.getString(it) }).joinToString(" · ")
+    }
+}

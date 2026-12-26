@@ -2,9 +2,19 @@ package com.example.recordexpenses.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.createSavedStateHandle
+import androidx.lifecycle.viewmodel.CreationExtras
 import com.example.recordexpenses.AppContainer
 
 class AppViewModelFactory(private val container: AppContainer) : ViewModelProvider.Factory {
+
+    override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T {
+        if (modelClass == SettingsViewModel::class.java) {
+            return modelClass.cast(SettingsViewModel(container.appContext, container.dataTransferManager,
+                container.expenseRepository, extras.createSavedStateHandle()))!!
+        }
+        return create(modelClass)
+    }
 
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
         val viewModel: ViewModel = when {
@@ -31,10 +41,10 @@ class AppViewModelFactory(private val container: AppContainer) : ViewModelProvid
                 MyViewModel(container.expenseRepository)
 
             modelClass.isAssignableFrom(LedgerManagementViewModel::class.java) ->
-                LedgerManagementViewModel(container.expenseRepository, container.profileStore)
+                LedgerManagementViewModel(container.expenseRepository.ledgerRepository)
 
             modelClass.isAssignableFrom(CategoryManagementViewModel::class.java) ->
-                CategoryManagementViewModel(container.expenseRepository)
+                CategoryManagementViewModel(container.expenseRepository.categoryRepository)
 
             modelClass.isAssignableFrom(CycleReminderViewModel::class.java) ->
                 CycleReminderViewModel(container.reminderRepository)
@@ -43,7 +53,7 @@ class AppViewModelFactory(private val container: AppContainer) : ViewModelProvid
                 AccountViewModel(container.appContext, container.profileStore)
 
             modelClass.isAssignableFrom(RecycleBinViewModel::class.java) ->
-                RecycleBinViewModel(container.expenseRepository)
+                RecycleBinViewModel(container.expenseRepository.recycleBinRepository)
 
             else -> throw IllegalArgumentException("Unknown ViewModel class: " + modelClass.name)
         }

@@ -7,7 +7,10 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
-import android.text.TextUtils
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.recordexpenses.ui.ImportReview
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -47,8 +50,8 @@ import com.example.recordexpenses.notify.DailyReminderWorker
 import com.example.recordexpenses.notify.PaymentNotificationAccess
 import com.example.recordexpenses.notify.ReminderNotifier
 import com.example.recordexpenses.sync.CloudSyncWorker
-import com.example.recordexpenses.sync.ConflictDecision
-import com.example.recordexpenses.sync.SyncConflict
+import androidx.compose.runtime.LaunchedEffect
+import com.example.recordexpenses.ui.settings.SyncConflictDialog
 import com.example.recordexpenses.ui.SettingsViewModel
 import com.example.recordexpenses.ui.settings.SettingsScreen
 import com.example.recordexpenses.ui.theme.RecordExpensesTheme
@@ -63,19 +66,16 @@ class SettingsActivity : ComponentActivity() {
 
     private lateinit var profileStore: ProfileStore
     private lateinit var viewModel: SettingsViewModel
-    private val pendingImportErrors = mutableListOf<String>()
     private val snackbarHostState = SnackbarHostState()
     private val csvMimeTypes = arrayOf("text/csv", "text/comma-separated-values", "*/*")
     private val zipMimeTypes = arrayOf("application/zip", "application/octet-stream", "*/*")
     private var messageDialog by mutableStateOf<com.example.recordexpenses.ui.common.MessageDialogState?>(null)
-    private var singleRowRetryDialog by mutableStateOf<SingleRowRetryDialogState?>(null)
 
     private var reminderEnabled by mutableStateOf(false)
     private var reminderTime by mutableStateOf(ReminderTimePolicy.DEFAULT_TIME_OF_DAY)
     private var securityEnabled by mutableStateOf(false)
     private var paymentNoticeEnabled by mutableStateOf(false)
     private var cloudConfig by mutableStateOf<ProfileStore.CloudSyncConfig?>(null)
-    private var cloudSyncing by mutableStateOf(false)
 
     private var pendingExportTimeScope = DataTransferManager.SCOPE_ALL_TIME
     private var pendingExportCurrentLedgerOnly = false
@@ -132,7 +132,7 @@ class SettingsActivity : ComponentActivity() {
                             .onFailure { showMessage("口令保存失败，请解锁设备并重试") }.isSuccess
                     },
                     cloudConfig = cloudConfig ?: profileStore.cloudSyncConfig,
-                    cloudSyncing = cloudSyncing,
+                    cloudSyncing = viewModel.syncing,
                     aboutMessage = aboutMessage,
                     snackbarHostState = snackbarHostState,
                     onShowMessage = { showMessage(it) },
@@ -212,8 +212,8 @@ class SettingsActivity : ComponentActivity() {
                             }
                         }
                     },
-                    onSyncCloudNow = { performBidirectionalCloudSync() },
-                    onPullCloudNow = ::performPullFromCloud,
+                    onSyncCloudNow = { viewModel.sync(true) },
+                    onPullCloudNow = { viewModel.sync(false) },
                     onExportScoped = { timeScope, currentLedgerOnly ->
                         pendingExportTimeScope = timeScope
                         pendingExportCurrentLedgerOnly = currentLedgerOnly
@@ -236,7 +236,6 @@ class SettingsActivity : ComponentActivity() {
                     onCycleRemindersClick = {
                         startActivity(Intent(this, CycleReminderActivity::class.java))
                     },
-                    onAiConfigClick = { },
                     onPaymentNoticeClick = { openNotificationListenerSettings() },
                     onCategoryManageClick = {
                         startActivity(Intent(this, CategoryManagementActivity::class.java))
@@ -244,7 +243,6 @@ class SettingsActivity : ComponentActivity() {
                     onLedgerManageClick = {
                         startActivity(Intent(this, LedgerManagementActivity::class.java))
                     },
-                    onAboutClick = { }
                 )
                 com.example.recordexpenses.ui.settings.IntegrityDialogs(viewModel, this@SettingsActivity)
                 viewModel.backupDialog?.let { state ->
@@ -256,22 +254,16 @@ class SettingsActivity : ComponentActivity() {
                             onDismiss = { messageDialog = null }
                     )
                 }
-                singleRowRetryDialog?.let { dialogState ->
-                    SingleRowRetryDialog(
-                            state = dialogState,
-                            onSelect = { row ->
-                                singleRowRetryDialog = dialogState.copy(
-                                        selectedLineNo = row.lineNo,
-                                        editedLine = row.rawLine,
-                                        feedback = null
-                                )
-                            },
-                            onEdit = { text ->
-                                singleRowRetryDialog = dialogState.copy(editedLine = text)
-                            },
-                            onRetry = { submitSingleRowRetry() },
-                            onDismiss = { singleRowRetryDialog = null }
-                    )
+                ImportDialog()
+                viewModel.conflict?.let { conflict ->
+                    SyncConflictDialog(conflict, viewModel.choices, viewModel::cancelConflict) { viewModel.sync(true) }
+                }
+                LaunchedEffect(viewModel.syncMessage) {
+                    viewModel.syncMessage?.let {
+                        cloudConfig = profileStore.cloudSyncConfig
+                        showMessage(it)
+                        viewModel.syncMessage = null
+                    }
                 }
             }
         }
@@ -281,55 +273,6 @@ class SettingsActivity : ComponentActivity() {
         super.onResume()
         paymentNoticeEnabled = PaymentNotificationAccess.isEnabled(this)
         cloudConfig = profileStore.cloudSyncConfig
-    }
-
-    private fun performBidirectionalCloudSync(decision: ConflictDecision? = null) {
-        if (cloudSyncing) return
-        val cfg = profileStore.cloudSyncConfig
-        if (!cfg.isConfigured) {
-            showMessage("请先配置坚果云 / WebDAV / S3 连接信息")
-            return
-        }
-        cloudSyncing = true
-        showMessage("正在与云端双向同步…")
-        viewModel.syncCloudBidirectional(decision, { outcome ->
-            cloudSyncing = false
-            cloudConfig = profileStore.cloudSyncConfig
-            showMessage(outcome.message)
-        }, { error ->
-            cloudSyncing = false
-            if (error is SyncConflict) {
-                messageDialog = com.example.recordexpenses.ui.common.MessageDialogState(
-                    title = "有 ${error.count} 条同步冲突",
-                    message = error.preview + "\n\n最多展示 8 条。所选版本将覆盖全部冲突记录（含删除）。建议取消并先备份。",
-                    positive = "取消",
-                    negative = "全部保留本机版本",
-                    onNegative = { performBidirectionalCloudSync(ConflictDecision(error.token, true)) },
-                    neutral = "全部采用云端版本",
-                    onNeutral = { performBidirectionalCloudSync(ConflictDecision(error.token, false)) }
-                )
-            } else showMessage("云同步失败：" + (error.message ?: "请检查网络或配置"))
-        })
-    }
-
-    private fun performPullFromCloud() {
-        if (cloudSyncing) return
-        val cfg = profileStore.cloudSyncConfig
-        if (!cfg.isConfigured) {
-            showMessage("请先配置坚果云 / WebDAV / S3 连接信息")
-            return
-        }
-        cloudSyncing = true
-        showMessage("正在从云端拉取并合并…")
-        viewModel.pullFromCloud({ outcome ->
-            cloudSyncing = false
-            cloudConfig = profileStore.cloudSyncConfig
-            showMessage(outcome.message)
-        }, { error ->
-            cloudSyncing = false
-            if (error is SyncConflict) showMessage("有并发修改，请执行双向同步并选择保留版本")
-            else showMessage("拉取失败：" + (error.message ?: "请检查网络或配置"))
-        })
     }
 
     private fun showMessage(message: String) {
@@ -389,7 +332,7 @@ class SettingsActivity : ComponentActivity() {
     /** 单行修正重试弹窗：失败行列表 + 选中行原文编辑 + 单行重试。 */
     @Composable
     private fun SingleRowRetryDialog(
-            state: SingleRowRetryDialogState,
+            state: ImportReview,
             onSelect: (CsvRetryEngine.FailedRow) -> Unit,
             onEdit: (String) -> Unit,
             onRetry: () -> Unit,
@@ -524,162 +467,69 @@ class SettingsActivity : ComponentActivity() {
                 message = message.toString(),
                 negative = getString(R.string.cancel),
                 positive = getString(R.string.import_preview_confirm),
-                onPositive = { doImport(uri) }
+                onPositive = { viewModel.importFromExcel(uri) }
         )
     }
 
-    private fun doImport(uri: Uri) {
-        viewModel.importFromExcel(uri, { outcome ->
-            pendingImportErrors.clear()
-            pendingImportErrors.addAll(outcome.errors)
-            QuickRecordWidgetProvider.updateAllWidgets(applicationContext)
-
-            val message = getString(R.string.import_success_with_ledger,
-                    outcome.successCount, outcome.ledgerName)
-            if (outcome.errors.isEmpty()) {
-                showMessage(message)
-                return@importFromExcel
-            }
-            val preview = TextUtils.join("\n", outcome.errors.take(5))
-            messageDialog = com.example.recordexpenses.ui.common.MessageDialogState(
-                    title = getString(R.string.import_error_report_title),
-                    message = message + "\n\n" + getString(
-                            R.string.import_partial_error, outcome.errors.size, preview),
-                    positive = getString(R.string.confirm),
-                    negative = getString(R.string.retry_failed_rows),
-                    onNegative = { retryFailedRows() },
-                    neutral = getString(R.string.import_export_error_report),
-                    onNeutral = { RecordExpensesApp.suppressNextForegroundLock(this); errorReportLauncher.launch(errorReportFilename("import-errors")) },
-                    extra = getString(R.string.retry_single_row),
-                    onExtra = { openSingleRowRetry() }
+    @Composable
+    private fun ImportDialog() {
+        val current by viewModel.importReview.collectAsStateWithLifecycle()
+        val state = current ?: return
+        when {
+            state.submitting -> AlertDialog(
+                onDismissRequest = {}, text = { Text("正在处理，请稍候…") }, confirmButton = {}
             )
-        }, { error ->
-            showMessage(getString(R.string.import_failed) + ": " + error.message)
-        })
-    }
-
-    private fun retryFailedRows() {
-        viewModel.retryFailedRows({ result ->
-            pendingImportErrors.clear()
-            pendingImportErrors.addAll(result.failedErrors)
-
-            if (result.failedErrors.isEmpty()) {
-                showMessage(getString(R.string.retry_failed_result, result.successCount))
-                return@retryFailedRows
-            }
-            val preview = TextUtils.join("\n", result.failedErrors.take(5))
-            messageDialog = com.example.recordexpenses.ui.common.MessageDialogState(
-                    title = getString(R.string.import_error_report_title),
-                    message = getString(R.string.retry_failed_result, result.successCount)
-                            + "\n\n"
-                            + getString(R.string.import_partial_error, result.failedErrors.size, preview),
-                    positive = getString(R.string.confirm),
-                    negative = getString(R.string.retry_with_fixed_file),
-                    onNegative = {
-                        RecordExpensesApp.suppressNextForegroundLock(this)
-                        retryFileLauncher.launch(csvMimeTypes)
-                    },
-                    neutral = getString(R.string.import_export_error_report),
-                    onNeutral = { RecordExpensesApp.suppressNextForegroundLock(this); errorReportLauncher.launch(errorReportFilename("import-errors-retry")) },
-                    extra = getString(R.string.retry_single_row),
-                    onExtra = { openSingleRowRetry() }
+            state.selectedLineNo != 0 -> SingleRowRetryDialog(
+                state = state,
+                onSelect = { viewModel.updateReview(state.select(it)) },
+                onEdit = { viewModel.updateReview(state.copy(editedLine = it)) },
+                onRetry = viewModel::retryImport,
+                onDismiss = { viewModel.updateReview(state.copy(selectedLineNo = 0, editedLine = "", feedback = null)) }
             )
-        }, { error ->
-            showMessage(getString(R.string.import_failed) + ": " + error.message)
-        })
-    }
-
-    /** 打开单行修正重试弹窗：默认选中第一行失败行，编辑框预填该行原文。 */
-    private fun openSingleRowRetry() {
-        val rows = viewModel.getFailedRows()
-        if (rows.isEmpty()) {
-            showMessage(getString(R.string.retry_single_row_empty))
-            return
-        }
-        val first = rows.first()
-        singleRowRetryDialog = SingleRowRetryDialogState(rows, first.lineNo, first.rawLine)
-    }
-
-    /** 提交单行修正重试：成功后该行从失败列表移除，弹窗刷新后可继续改下一行，全部改完自动关闭。 */
-    private fun submitSingleRowRetry() {
-        val state = singleRowRetryDialog ?: return
-        if (state.submitting) return
-        singleRowRetryDialog = state.copy(submitting = true)
-        val lineNo = state.selectedLineNo
-        val corrected = state.editedLine
-        viewModel.retryCorrectedRow(lineNo, corrected, { result ->
-            // 失败行错误文案只保留仍失败的行：先按行号清掉本行的旧错误，再补本次的新错误。
-            // 引擎的重试错误以“原第 N 行”开头，首次导入的错误以“第 N 行”开头，两者都要清。
-            pendingImportErrors.removeAll {
-                it.startsWith("第${lineNo}行") || it.startsWith("原第${lineNo}行")
-            }
-            pendingImportErrors.addAll(result.failedErrors)
-            val remaining = viewModel.getFailedRows()
-            if (remaining.isEmpty()) {
-                singleRowRetryDialog = null
-                showMessage(getString(R.string.retry_failed_result, result.successCount))
-                return@retryCorrectedRow
-            }
-            // 修正后仍失败时引擎会把修正后的内容留在失败列表里，这里直接用刷新后的
-            // 原文回填编辑框，修正内容不会丢；成功时该行已移除，默认选中下一行。
-            val next = remaining.firstOrNull { it.lineNo == lineNo } ?: remaining.first()
-            singleRowRetryDialog = SingleRowRetryDialogState(
-                    rows = remaining,
-                    selectedLineNo = next.lineNo,
-                    editedLine = next.rawLine,
-                    feedback = if (result.failedErrors.isEmpty()) {
-                        getString(R.string.retry_single_row_done)
-                    } else {
-                        result.failedErrors.first() + "\n" + getString(R.string.retry_single_row_still_failed)
+            else -> AlertDialog(
+                onDismissRequest = { viewModel.updateReview(null) },
+                title = { Text(if (state.errors.isEmpty()) "导入结果" else getString(R.string.import_error_report_title)) },
+                text = {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        Text(state.message)
+                        state.feedback?.let { Text(it) }
+                        if (state.rows.isNotEmpty()) {
+                            Text(getString(R.string.import_partial_error, state.errors.size,
+                                state.errors.take(5).joinToString("\n")))
+                            TextButton(onClick = {
+                                if (state.retried) {
+                                    RecordExpensesApp.suppressNextForegroundLock(this@SettingsActivity)
+                                    retryFileLauncher.launch(csvMimeTypes)
+                                } else viewModel.retryImport()
+                            }) { Text(stringResource(if (state.retried) R.string.retry_with_fixed_file else R.string.retry_failed_rows)) }
+                            TextButton(onClick = {
+                                RecordExpensesApp.suppressNextForegroundLock(this@SettingsActivity)
+                                errorReportLauncher.launch(errorReportFilename("import-errors"))
+                            }) { Text(stringResource(R.string.import_export_error_report)) }
+                            TextButton(onClick = { viewModel.updateReview(state.select(state.rows.first())) }) {
+                                Text(stringResource(R.string.retry_single_row))
+                            }
+                        }
                     }
+                },
+                confirmButton = {
+                    TextButton(onClick = { viewModel.updateReview(null) }) { Text(stringResource(R.string.confirm)) }
+                }
             )
-        }, { error ->
-            singleRowRetryDialog = state.copy(feedback = getString(R.string.import_failed))
-        })
+        }
     }
 
     private fun handleRetryFileImport(uri: Uri?) {
-        if (uri == null) return
-        contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        viewModel.retryFromCorrectedFile(uri, { result ->
-            pendingImportErrors.clear()
-            pendingImportErrors.addAll(result.failedErrors)
-            if (result.failedErrors.isEmpty()) {
-                showMessage(getString(R.string.retry_fixed_file_success, result.successCount))
-                return@retryFromCorrectedFile
-            }
-            val preview = TextUtils.join("\n", result.failedErrors.take(5))
-            messageDialog = com.example.recordexpenses.ui.common.MessageDialogState(
-                    title = getString(R.string.import_error_report_title),
-                    message = getString(R.string.retry_fixed_file_partial, result.successCount)
-                            + "\n\n"
-                            + getString(R.string.import_partial_error, result.failedErrors.size, preview),
-                    positive = getString(R.string.confirm),
-                    neutral = getString(R.string.import_export_error_report),
-                    onNeutral = { RecordExpensesApp.suppressNextForegroundLock(this); errorReportLauncher.launch(errorReportFilename("import-errors-fixed-file")) },
-                    extra = getString(R.string.retry_single_row),
-                    onExtra = { openSingleRowRetry() }
-            )
-        }, { error ->
-            showMessage(getString(R.string.import_failed) + ": " + error.message)
-        })
+        if (uri != null) viewModel.importFromExcel(uri, corrected = true)
     }
 
     private fun handleExportErrorReport(uri: Uri?) {
-        if (uri == null || pendingImportErrors.isEmpty()) return
-        viewModel.saveErrorReport(uri, TextUtils.join("\n", pendingImportErrors), {
+        val errors = viewModel.importReview.value?.errors.orEmpty()
+        if (uri == null || errors.isEmpty()) return
+        viewModel.saveErrorReport(uri, errors.joinToString("\n"), {
             showMessage(getString(R.string.import_error_report_saved))
         }, { error ->
             showMessage(getString(R.string.export_failed) + ": " + error.message)
         })
     }
 }
-
-/** 单行修正重试弹窗的状态：失败行列表 + 选中行号 + 编辑框内容 + 操作反馈。 */
-private data class SingleRowRetryDialogState(
-        val rows: List<CsvRetryEngine.FailedRow>,
-        val selectedLineNo: Int,
-        val editedLine: String,
-        val submitting: Boolean = false,
-        val feedback: String? = null
-)

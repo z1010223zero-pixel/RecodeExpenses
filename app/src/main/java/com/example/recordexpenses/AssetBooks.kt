@@ -1,5 +1,6 @@
 package com.example.recordexpenses
 
+import com.example.recordexpenses.dao.AccountBalanceSummary
 import com.example.recordexpenses.database.AppDatabase
 import com.example.recordexpenses.model.AssetOpening
 import com.example.recordexpenses.model.Expense
@@ -22,6 +23,24 @@ internal data class Opening(val fallback: String, val cents: Map<String, Long>) 
                 add(account, if (e.type == 1) e.amountCents else Math.negateExact(e.amountCents))
             }
             if (e.type == 2 && e.toLedgerId == id) add(fallback, e.amountCents)
+        }
+        return result
+    }
+
+    fun balancesFromSummaries(
+        summaries: List<AccountBalanceSummary>,
+        incomingTransferCents: Long
+    ): Map<String, Long> {
+        val result = cents.toMutableMap()
+        fun add(name: String, delta: Long) {
+            result[name] = Math.addExact(result[name] ?: 0L, delta)
+        }
+        for (s in summaries) {
+            val account = s.accountName.orEmpty().ifBlank { fallback }
+            add(account, s.deltaCents)
+        }
+        if (incomingTransferCents != 0L) {
+            add(fallback, incomingTransferCents)
         }
         return result
     }
@@ -60,24 +79,28 @@ internal object AssetBooks {
     }
 
     // Caller owns the Room transaction. Never replay legacy transactions or remove the original.
-    fun load(db: AppDatabase, dir: File): Map<String, Opening> {
+    fun load(db: AppDatabase, dir: File?): Map<String, Opening> {
         val dao = db.ledgerDao()
         val ledgers = dao.allLedgers.associate { it.id to it.name }
-        val books = dao.openings.groupBy { it.ledgerId }.mapKeys { ledgers.getValue(it.key) }
+        val books = dao.openings.groupBy { it.ledgerId }
+            .filterKeys { it in ledgers }
+            .mapKeys { ledgers.getValue(it.key) }
             .mapValues { (_, rows) ->
                 Opening(rows.single { it.fallback }.name, rows.associate { it.name to it.cents })
             }.toMutableMap()
-        val file = File(dir, "bee-data.json")
-        if (books.isEmpty() && file.isFile) {
-            val id = ledgers.entries.single { it.value == LEGACY }.key
-            val opening = legacy(file.readText())
-            insert(db, id, opening)
-            books[LEGACY] = opening
+        val file = dir?.let { File(it, "bee-data.json") }
+        if (books.isEmpty() && file != null && file.isFile) {
+            val id = ledgers.entries.singleOrNull { it.value == LEGACY }?.key
+            if (id != null) {
+                val opening = legacy(file.readText())
+                insert(db, id, opening)
+                books[LEGACY] = opening
+            }
         }
         return books
     }
 
-    fun restore(db: AppDatabase, dir: File, incoming: Map<String, Opening>, create: (String) -> Long) {
+    fun restore(db: AppDatabase, dir: File?, incoming: Map<String, Opening>, create: (String) -> Long) {
         val local = load(db, dir)
         val ids = db.ledgerDao().allLedgers.associate { it.name to it.id }
         incoming.forEach { (name, opening) ->

@@ -12,6 +12,7 @@ import com.example.recordexpenses.sync.CloudSyncManager
 import com.example.recordexpenses.sync.SyncBook
 import com.example.recordexpenses.sync.SyncConflict
 import com.example.recordexpenses.sync.ConflictDecision
+import com.example.recordexpenses.sync.VersionChoice
 import java.io.File
 import java.util.Date
 import java.util.UUID
@@ -46,6 +47,25 @@ class SyncIntegrationTest {
         val e = Expense("午饭", 1.005, 0, Date(), "原始")
         e.ledgerId = origin
         a.expenseDao().insertExpense(e)
+    }
+
+    @Test fun recycleRoundTripKeepsLedgerAndReceipts() {
+        seed()
+        val repo = ExpenseRepository(TransactionRunner { action -> a.runInTransaction(action) },
+            a.categoryDao(), a.expenseDao(), a.ledgerDao(), a.deletedTransactionDao(),
+            a.expenseImageDao(), ProfileStore(context), null)
+        val expense = a.expenseDao().allExpenses.single()
+        val uris = listOf("file:///images/one.jpg", "file:///images/two.jpg")
+        repo.saveExpenseImages(expense.id, uris)
+        repo.deleteExpense(expense)
+        assertTrue(a.expenseDao().allExpenses.isEmpty())
+        assertTrue(a.expenseImageDao().allImages.isEmpty())
+        repo.restoreExpense(repo.listRecycleBin().single().id)
+        val restored = a.expenseDao().allExpenses.single()
+        assertEquals(expense.ledgerId, restored.ledgerId)
+        assertEquals(expense.amountCents, restored.amountCents)
+        assertEquals(uris, repo.listExpenseImages(restored.id).map { it.uri })
+        assertTrue(repo.listRecycleBin().isEmpty())
     }
 
     @Test fun staleRepairCannotRemoveReplacementOrSibling() {
@@ -89,7 +109,7 @@ class SyncIntegrationTest {
         val conflict = runCatching { sync(first) }.exceptionOrNull() as SyncConflict
         assertSame(previous, remote)
         assertEquals(525L, a.expenseDao().allExpenses.single().amountCents)
-        sync(first, decision = ConflictDecision(conflict.token, false))
+        sync(first, decision = ConflictDecision(conflict.token, conflict.items.associate { it.key to VersionChoice.CLOUD }))
         assertTrue(a.expenseDao().allExpenses.isEmpty())
         assertTrue(a.journalDao().allJournals.isEmpty())
         sync(first)
@@ -118,7 +138,7 @@ class SyncIntegrationTest {
         assertTrue(race is IllegalStateException)
         assertEquals(825L, a.expenseDao().allExpenses.single().amountCents)
         val conflict = runCatching { sync(first) }.exceptionOrNull() as SyncConflict
-        sync(first, decision = ConflictDecision(conflict.token, true))
+        sync(first, decision = ConflictDecision(conflict.token, conflict.items.associate { it.key to VersionChoice.LOCAL }))
         sync(second)
         assertEquals(825L, b.expenseDao().allExpenses.single().amountCents)
     }

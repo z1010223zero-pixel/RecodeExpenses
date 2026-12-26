@@ -1,7 +1,7 @@
 package com.example.recordexpenses.ui.discover
 
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
+import com.example.recordexpenses.PhotoDecoder
 import android.net.Uri
 import android.widget.ImageView
 import androidx.compose.animation.animateColorAsState
@@ -193,6 +193,7 @@ fun DiscoverScreen(
     var calendarExpanded by remember { mutableStateOf(false) }
     var calendarWeekMode by remember { mutableStateOf(false) }
     var editingJournal by remember { mutableStateOf<Journal?>(null) }
+    var confirmingDelete by remember(detail?.journal?.id) { mutableStateOf(false) }
 
     Box(
             modifier = Modifier
@@ -299,12 +300,23 @@ fun DiscoverScreen(
                     onDismissDetail()
                     editingJournal = target
                 },
-                onDelete = {
-                    val targetId = detail.journal.id
-                    onDeleteJournal(targetId)
-                },
+                onDelete = { confirmingDelete = true },
                 onOpenFullscreen = onOpenFullscreen
         )
+        if (confirmingDelete) {
+            AlertDialog(
+                onDismissRequest = { confirmingDelete = false },
+                title = { Text("确认永久删除？") },
+                text = { Text("将删除 ${detail.journal.journalDate} 的这条记录和不再使用的图片。记录不会进入回收站，无法撤销。") },
+                dismissButton = { TextButton(onClick = { confirmingDelete = false }) { Text("取消") } },
+                confirmButton = {
+                    TextButton(onClick = {
+                        confirmingDelete = false
+                        onDeleteJournal(detail.journal.id)
+                    }) { Text("永久删除", color = MaterialTheme.colorScheme.error) }
+                }
+            )
+        }
     }
 
     editingJournal?.let { target ->
@@ -1584,7 +1596,11 @@ internal fun UriImage(
     LaunchedEffect(uri, size, retryNonce) {
         if (uri.isNullOrBlank() || size.width <= 0 || size.height <= 0) return@LaunchedEffect
         bitmap = withContext(Dispatchers.IO) {
-            decodeDownsampledBitmap(context, Uri.parse(uri), size.width, size.height)
+            try {
+                PhotoDecoder.decode(context, Uri.parse(uri), size.width, size.height)
+            } catch (_: Exception) {
+                null
+            }
         }
         loadFailed = bitmap == null
     }
@@ -1626,42 +1642,4 @@ internal fun UriImage(
             }
         }
     }
-}
-
-private fun decodeDownsampledBitmap(context: android.content.Context, uri: Uri,
-                                    targetWidth: Int, targetHeight: Int): Bitmap? {
-    return try {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        context.contentResolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream, null, bounds)
-        }
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-        val options = BitmapFactory.Options().apply {
-            inSampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, targetWidth, targetHeight)
-        }
-        context.contentResolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream, null, options)
-        }
-    } catch (_: Exception) {
-        null
-    }
-}
-
-private fun calculateInSampleSize(width: Int, height: Int, reqWidth: Int, reqHeight: Int): Int {
-    if (width <= 0 || height <= 0 || reqWidth <= 0 || reqHeight <= 0) {
-        return 1
-    }
-    var sampleSize = 1
-    if (width > reqWidth || height > reqHeight) {
-        val halfWidth = width / 2
-        val halfHeight = height / 2
-        while (halfWidth / sampleSize >= reqWidth && halfHeight / sampleSize >= reqHeight) {
-            sampleSize *= 2
-        }
-    }
-    // 极长的票据照片也要限制解码像素，不能只按短边采样。
-    while ((width / sampleSize).toLong() * (height / sampleSize) > 4_000_000L) {
-        sampleSize *= 2
-    }
-    return sampleSize
 }

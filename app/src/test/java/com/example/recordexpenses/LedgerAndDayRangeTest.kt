@@ -423,7 +423,7 @@ class LedgerAndDayRangeTest {
 
         val bin = mutableListOf<DeletedTransaction>()
         val repository = ExpenseRepository(
-            ExpenseRepository.TransactionRunner { action ->
+            TransactionRunner { action ->
                 transactionCount++
                 action.run()
             },
@@ -441,17 +441,18 @@ class LedgerAndDayRangeTest {
                 }
             },
             unusedDao<ExpenseImageDao>(),
-            object : ExpenseRepository.ActiveLedgerPrefs {
+            object : LedgerPreferences {
                 override fun getActiveLedgerId(): Long = currentActiveLedgerId
 
                 override fun setActiveLedgerId(ledgerId: Long) {
                     currentActiveLedgerId = ledgerId
                 }
 
-                override fun clearMonthlyBudget(ledgerId: Long) {
-                    budgets.remove(ledgerId)
+                override fun getMonthlyBudget(ledgerId: Long) = budgets[ledgerId] ?: 0.0
+                override fun setMonthlyBudget(ledgerId: Long, amount: Double) {
+                    if (amount == 0.0) budgets.remove(ledgerId) else budgets[ledgerId] = amount
                 }
-            }
+            }, null
         )
     }
 }

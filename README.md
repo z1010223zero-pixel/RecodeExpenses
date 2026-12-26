@@ -108,7 +108,7 @@ Requires **JDK 17+** and **Android SDK Platform `36.1`** (`ANDROID_HOME` set, or
 git clone https://github.com/z1010223zero-pixel/RecodeExpenses.git
 cd RecodeExpenses
 
-# Run lint & all 27 JVM unit test suites (187 tests)
+# Run lint & all 31 JVM unit test suites (200 tests)
 ./gradlew --no-daemon :app:lintDebug :app:testDebugUnitTest
 
 # Build Debug APK, signed/unsigned Release APK & Release AAB
@@ -144,7 +144,7 @@ Place `keystore.properties` and your `.jks` in the repo root (both gitignored) o
 
 ## Verification & Quality
 
-- **JVM Unit Tests (`:app:testDebugUnitTest` — 27 suites / 187 tests passing)**: Covers pure `domain/*Policy` rules, `Pbkdf2Sha256` RFC 8018 compatibility, `MoneyMath` cents arithmetic, `CsvExpenseParser` / `CsvRetryEngine` / `DataTransferManager` import/export & retry, `Migration5To6Test`–`Migration8To9Test` schema & migration integrity, `ArchiveIO` / `BackupCipher` / `StreamingBackupTest` / `BackupSyncResilienceTest` encryption & resilience, and `LedgerAndDayRangeTest`.
+- **Development branch JVM tests (`:app:testDebugUnitTest` — 31 suites / 200 tests passing)**: Covers pure `domain/*Policy` rules, `Pbkdf2Sha256` RFC 8018 compatibility, `MoneyMath` cents arithmetic, `CsvExpenseParser` / `CsvRetryEngine` / `DataTransferManager` import/export & retry, `Migration5To6Test`–`Migration8To9Test` schema & migration integrity, `ArchiveIO` / `BackupCipher` / `StreamingBackupTest` / `BackupSyncResilienceTest` encryption & resilience, and `LedgerAndDayRangeTest`.
 - **Instrumentation Tests (`:app:connectedDebugAndroidTest` — 4 suites)**: `DatabaseMigrationTest` (`1→9` Room migration chain), `CommercialReadinessTest`, `ReceiptRecognitionTest`, and `SyncIntegrationTest`.
 - **GitHub Actions Workflows**:
   - [`android-ci.yml`](.github/workflows/android-ci.yml) runs `:app:testDebugUnitTest :app:assembleDebug` on every `push` (`main`, `ai-team/**`) and `pull_request`, uploading test reports and Debug APKs.
@@ -184,7 +184,7 @@ Place `keystore.properties` and your `.jks` in the repo root (both gitignored) o
         │   ├── notify/                        # DailyReminderWorker, CycleReminderWorker, PaymentNotificationListener
         │   ├── widget/                        # 4×1 QuickRecordWidgetProvider
         │   └── ui/                            # 100% Jetpack Compose M3 screens & ViewModels
-        ├── test/                              # 27 JVM unit test suites (187 tests)
+        ├── test/                              # 31 JVM unit test suites (200 tests)
         └── androidTest/                       # 4 Android instrumentation suites
 ```
 

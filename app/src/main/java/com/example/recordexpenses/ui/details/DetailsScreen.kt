@@ -274,7 +274,7 @@ fun DetailsScreen(
                 onSearchKeywordChange = onSearchKeywordChange
         )
         val listState = rememberLazyListState()
-        LaunchedEffect(year, month, rows) { listState.scrollToItem(0) }
+        LaunchedEffect(year, month) { listState.scrollToItem(0) }
         var hint by androidx.compose.runtime.remember(year, month) { androidx.compose.runtime.mutableStateOf("") }
         Box(Modifier.weight(1f).fillMaxWidth().pointerInput(year, month, rows, searchKeyword) {
             val limit = 88.dp.toPx()
@@ -1114,30 +1114,26 @@ private fun DetailsList(
         listState: androidx.compose.foundation.lazy.LazyListState
 ) {
     Box(Modifier.fillMaxSize()) {
-        androidx.compose.runtime.CompositionLocalProvider(
-                androidx.compose.foundation.LocalOverscrollConfiguration provides null
+        LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(rows, key = { row ->
-                    when (row) {
-                        is DetailsRow.GroupHeader -> "group_${row.date.time}"
-                        is DetailsRow.Entry -> "expense_${row.expense.id}"
-                    }
-                }) { row ->
-                    when (row) {
-                        is DetailsRow.GroupHeader -> GroupHeaderRow(row, amountsHidden)
-                        is DetailsRow.Entry -> ExpenseRow(
-                                expense = row.expense,
-                                amountsHidden = amountsHidden,
-                                onClick = { onItemClick(row.expense) },
-                                onLongClick = { onItemLongClick(row.expense) }
-                        )
-                    }
+            items(rows, key = { row ->
+                when (row) {
+                    is DetailsRow.GroupHeader -> "group_${row.date.time}"
+                    is DetailsRow.Entry -> "expense_${row.expense.id}"
+                }
+            }) { row ->
+                when (row) {
+                    is DetailsRow.GroupHeader -> GroupHeaderRow(row, amountsHidden)
+                    is DetailsRow.Entry -> ExpenseRow(
+                            expense = row.expense,
+                            amountsHidden = amountsHidden,
+                            onClick = { onItemClick(row.expense) },
+                            onLongClick = { onItemLongClick(row.expense) }
+                    )
                 }
             }
         }

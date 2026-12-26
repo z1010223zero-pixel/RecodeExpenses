@@ -108,7 +108,7 @@ flowchart LR
 git clone https://github.com/z1010223zero-pixel/RecodeExpenses.git
 cd RecodeExpenses
 
-# 执行 Lint 检查与全量 27 套 JVM 单元测试（187 项用例）
+# 执行 Lint 检查与全量 31 套 JVM 单元测试（200 项用例）
 ./gradlew --no-daemon :app:lintDebug :app:testDebugUnitTest
 
 # 构建 Debug APK、Release APK 与 Release AAB
@@ -144,7 +144,7 @@ cd RecodeExpenses
 
 ## 自动化测试与质量门禁
 
-- **纯 JVM 单元测试（`:app:testDebugUnitTest` — 27 套 / 187 项全绿）**：覆盖 `domain/*Policy` 纯函数策略、`Pbkdf2Sha256` RFC 8018 兼容派生、`MoneyMath` 定点运算、`CsvExpenseParser` / `CsvRetryEngine` / `DataTransferManager` 导入导出与重试、`Migration5To6Test`–`Migration8To9Test` Schema 一致性与迁移回填、`ArchiveIO` / `BackupCipher` / `StreamingBackupTest` / `BackupSyncResilienceTest` 加密容错，以及 `LedgerAndDayRangeTest`。
+- **开发分支 JVM 单元测试（`:app:testDebugUnitTest` — 31 套 / 200 项全绿）**：覆盖 `domain/*Policy` 纯函数策略、`Pbkdf2Sha256` RFC 8018 兼容派生、`MoneyMath` 定点运算、`CsvExpenseParser` / `CsvRetryEngine` / `DataTransferManager` 导入导出与重试、`Migration5To6Test`–`Migration8To9Test` Schema 一致性与迁移回填、`ArchiveIO` / `BackupCipher` / `StreamingBackupTest` / `BackupSyncResilienceTest` 加密容错，以及 `LedgerAndDayRangeTest`。
 - **Android 仪器化测试（`:app:connectedDebugAndroidTest` — 4 套）**：`DatabaseMigrationTest`（`1→9` 全链迁移）、`CommercialReadinessTest`、`ReceiptRecognitionTest` 与 `SyncIntegrationTest`。
 - **GitHub Actions CI/CD**：
   - [`android-ci.yml`](.github/workflows/android-ci.yml)：在 `push`（`main`、`ai-team/**`）与 `pull_request` 自动执行 `:app:testDebugUnitTest :app:assembleDebug` 并归档报告与 APK。
@@ -184,7 +184,7 @@ cd RecodeExpenses
         │   ├── notify/                        # 每日/周期提醒 Worker 与支付通知监听服务
         │   ├── widget/                        # 4×1 桌面快捷记账小组件
         │   └── ui/                            # 100% Jetpack Compose M3 界面与 ViewModel
-        ├── test/                              # 27 套 JVM 单元测试（187 项用例）
+        ├── test/                              # 31 套 JVM 单元测试（200 项用例）
         └── androidTest/                       # 4 套 Android 仪器化测试
 ```
 

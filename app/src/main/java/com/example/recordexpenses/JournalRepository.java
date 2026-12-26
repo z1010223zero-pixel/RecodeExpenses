@@ -22,11 +22,13 @@ public class JournalRepository {
     private final AppDatabase database;
     private final JournalDao journalDao;
     private final JournalImageDao journalImageDao;
+    private final ImageReclaimer reclaimer;
 
     public JournalRepository(Context context) {
         this.database = DatabaseProvider.getDatabase(context);
         this.journalDao = database.journalDao();
         this.journalImageDao = database.journalImageDao();
+        this.reclaimer = new ImageReclaimer(database, context.getFilesDir());
     }
 
     // 日期是存储与比较用的机器格式，固定 Locale.US 并按调用创建，
@@ -109,10 +111,15 @@ public class JournalRepository {
 
     /** 删除手帐或灵感条目及其关联图片记录。 */
     public void deleteJournalEntry(long journalId) {
+        List<String> candidates = new ArrayList<>();
         database.runInTransaction(() -> {
+            for (JournalImage image : journalImageDao.getByJournalId(journalId)) {
+                candidates.add(image.getUri());
+            }
             journalImageDao.deleteByJournalId(journalId);
             journalDao.deleteById(journalId);
         });
+        reclaimer.afterCommit(candidates);
     }
 
     private static List<String> cleanImageUris(List<String> imageUris) {
@@ -193,12 +200,20 @@ public class JournalRepository {
 
     /** 批量取多条手帐的图片，避免列表场景的逐条 N+1 查询。 */
     public Map<Long, List<JournalImage>> listImagesByJournalIds(List<Long> journalIds) {
+        return loadImages(journalIds, journalImageDao::getByJournalIds);
+    }
+
+    static Map<Long, List<JournalImage>> loadImages(List<Long> journalIds,
+            java.util.function.Function<List<Long>, List<JournalImage>> query) {
         Map<Long, List<JournalImage>> grouped = new LinkedHashMap<>();
         if (journalIds == null || journalIds.isEmpty()) {
             return grouped;
         }
-        for (JournalImage image : journalImageDao.getByJournalIds(journalIds)) {
-            grouped.computeIfAbsent(image.getJournalId(), key -> new ArrayList<>()).add(image);
+        List<Long> ids = new ArrayList<>(new java.util.LinkedHashSet<>(journalIds));
+        for (int offset = 0; offset < ids.size(); offset += 900) {
+            for (JournalImage image : query.apply(ids.subList(offset, Math.min(offset + 900, ids.size())))) {
+                grouped.computeIfAbsent(image.getJournalId(), key -> new ArrayList<>()).add(image);
+            }
         }
         return grouped;
     }

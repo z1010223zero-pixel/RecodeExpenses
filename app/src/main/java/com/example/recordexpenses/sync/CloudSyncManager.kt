@@ -5,6 +5,7 @@ import com.example.recordexpenses.BackupCipher
 import com.example.recordexpenses.database.DatabaseProvider
 import java.io.File
 import java.util.UUID
+import com.example.recordexpenses.Opening
 import com.example.recordexpenses.ProfileStore
 import com.example.recordexpenses.widget.QuickRecordWidgetProvider
 import java.text.SimpleDateFormat
@@ -23,6 +24,22 @@ internal fun syncScope(config: ProfileStore.CloudSyncConfig, legacy: Boolean = f
 class CloudSyncManager(context: Context) {
 
     companion object {
+        internal fun mergeAssetOpenings(
+            local: Map<String, Opening>,
+            remote: Map<String, Opening>
+        ): Map<String, Opening> {
+            val result = linkedMapOf<String, Opening>()
+            result.putAll(local)
+            remote.forEach { (ledger, remoteOpening) ->
+                val localOpening = result[ledger]
+                if (localOpening == null) {
+                    result[ledger] = remoteOpening
+                } else {
+                    require(localOpening == remoteOpening) { "账本「$ledger」的账户期初余额存在冲突，已取消同步" }
+                }
+            }
+            return result
+        }
         internal val syncLock = Any()
     }
 
@@ -66,7 +83,10 @@ class CloudSyncManager(context: Context) {
         check(stage.mkdir())
         try {
             val archive = SyncArchive(stage, book.directory)
-            val remote = if (bytes == null) emptyMap() else archive.unpack(bytes, password)
+            val remotePayload = if (bytes == null) SyncArchive.Payload(emptyMap()) else archive.unpackPayload(bytes, password)
+            val remote = remotePayload.rows
+            val localOpenings = book.readOpenings()
+            val mergedOpenings = mergeAssetOpenings(localOpenings, remotePayload.openings)
             val before = book.prepare(remote)
             val merged = mutableMapOf<String, String>()
             val conflicts = mutableListOf<String>()
@@ -74,30 +94,15 @@ class CloudSyncManager(context: Context) {
                 val row = SyncMerge.choose(before.links[key]?.base, before.rows[key], remote[key])
                 if (row == null) conflicts.add(key) else merged[key] = row
             }
-            if (conflicts.isNotEmpty()) {
-                val token = SyncMerge.hash(scope + conflicts.sorted().joinToString("|") {
-                    it + ":" + SyncMerge.hash(before.rows.getValue(it)) + ":" + SyncMerge.hash(remote.getValue(it))
-                })
-                if (!push || decision == null || decision.token != token) {
-                    val preview = conflicts.take(8).joinToString("\n") { key ->
-                        fun label(row: String): String {
-                            if (row.isEmpty()) return "已删除"
-                            val data = org.json.JSONArray(row)
-                            return if (key.startsWith("e:")) {
-                                data.getString(1) + " " + data.getString(2) + " " +
-                                    java.math.BigDecimal.valueOf(data.getLong(3), 2).toPlainString()
-                            } else data.getString(1) + " " + data.getString(4).take(16)
-                        }
-                        "本机：" + label(before.rows.getValue(key)) + " / 云端：" + label(remote.getValue(key))
-                    }
-                    throw SyncConflict(token, conflicts.size, preview)
-                }
-                for (key in conflicts) {
-                    merged[key] = if (decision.keepLocal) before.rows.getValue(key) else remote.getValue(key)
-                }
+            merged.putAll(ConflictResolver.resolve(scope, conflicts, before.rows, remote,
+                if (push) decision else null))
+            if (push && (bytes == null || merged != remote || mergedOpenings != remotePayload.openings)) {
+                upload(archive.pack(merged, password, mergedOpenings))
             }
-            if (push && (bytes == null || merged != remote)) upload(archive.pack(merged, password))
-            archive.install(merged) { book.commit(before, merged, if (push) merged else remote) }
+            archive.install(merged) {
+                book.commit(before, merged, if (push) merged else remote)
+                book.applyOpenings(mergedOpenings)
+            }
             val changed = merged.keys.filter { before.rows[it] != merged[it] }
             val expenses = changed.count { it.startsWith("e:") }
             val journals = changed.size - expenses
@@ -111,4 +116,5 @@ class CloudSyncManager(context: Context) {
             stage.deleteRecursively()
         }
     }
+
 }

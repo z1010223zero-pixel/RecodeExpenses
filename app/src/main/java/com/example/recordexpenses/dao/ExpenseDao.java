@@ -39,14 +39,14 @@ public interface ExpenseDao {
     @Query("SELECT * FROM expenses WHERE ledgerId = :ledgerId AND type = :type AND date BETWEEN :startDate AND :endDate ORDER BY date DESC")
     List<Expense> getExpensesByLedgerTypeAndDateRange(long ledgerId, int type, Date startDate, Date endDate);
 
-    @Query("SELECT SUM(amountCents) / 100.0 FROM expenses WHERE type = :type AND date BETWEEN :startDate AND :endDate")
-    Double getTotalAmountByType(int type, Date startDate, Date endDate);
+    @Query("SELECT COALESCE(SUM(amountCents), 0) FROM expenses WHERE type = :type AND date BETWEEN :startDate AND :endDate")
+    long getTotalCentsByType(int type, Date startDate, Date endDate);
 
-    @Query("SELECT SUM(amountCents) / 100.0 FROM expenses WHERE ledgerId = :ledgerId AND type = :type AND date BETWEEN :startDate AND :endDate")
-    Double getTotalAmountByLedgerAndType(long ledgerId, int type, Date startDate, Date endDate);
+    @Query("SELECT COALESCE(SUM(amountCents), 0) FROM expenses WHERE ledgerId = :ledgerId AND type = :type AND date BETWEEN :startDate AND :endDate")
+    long getTotalCentsByLedgerAndType(long ledgerId, int type, Date startDate, Date endDate);
 
-    @Query("SELECT COALESCE(SUM(amountCents) / 100.0, 0) FROM expenses WHERE ledgerId = :ledgerId AND type = :type AND category = :category AND date BETWEEN :startDate AND :endDate")
-    double sumAmountByLedgerTypeAndCategory(long ledgerId, int type, String category, Date startDate, Date endDate);
+    @Query("SELECT COALESCE(SUM(amountCents), 0) FROM expenses WHERE ledgerId = :ledgerId AND type = :type AND category = :category AND date BETWEEN :startDate AND :endDate")
+    long sumCentsByLedgerTypeAndCategory(long ledgerId, int type, String category, Date startDate, Date endDate);
 
     @Query("SELECT category, MAX(date) AS lastUsedAt FROM expenses WHERE ledgerId = :ledgerId AND type = :type GROUP BY category ORDER BY lastUsedAt DESC LIMIT :limit")
     List<RecentCategoryUse> recentCategoryNames(long ledgerId, int type, int limit);
@@ -54,10 +54,10 @@ public interface ExpenseDao {
     @Query("SELECT note, category FROM expenses WHERE ledgerId = :ledgerId AND type = :type AND note IS NOT NULL AND note != '' ORDER BY date DESC LIMIT :limit")
     List<NoteCategoryPair> recentNoteCategoryPairs(long ledgerId, int type, int limit);
 
-    @Query("SELECT category, SUM(amountCents) / 100.0 as total FROM expenses WHERE type = :type AND date BETWEEN :startDate AND :endDate GROUP BY category ORDER BY total DESC")
+    @Query("SELECT category, SUM(amountCents) AS totalCents FROM expenses WHERE type = :type AND date BETWEEN :startDate AND :endDate GROUP BY category ORDER BY totalCents DESC")
     List<CategoryStat> getCategoryStatsByType(int type, Date startDate, Date endDate);
 
-    @Query("SELECT category, SUM(amountCents) / 100.0 as total FROM expenses WHERE ledgerId = :ledgerId AND type = :type AND date BETWEEN :startDate AND :endDate GROUP BY category ORDER BY total DESC")
+    @Query("SELECT category, SUM(amountCents) AS totalCents FROM expenses WHERE ledgerId = :ledgerId AND type = :type AND date BETWEEN :startDate AND :endDate GROUP BY category ORDER BY totalCents DESC")
     List<CategoryStat> getCategoryStatsByLedgerAndType(long ledgerId, int type, Date startDate, Date endDate);
 
     @Query("UPDATE expenses SET category = :newName WHERE type = :type AND category = :oldName")
@@ -68,4 +68,13 @@ public interface ExpenseDao {
 
     @Query("DELETE FROM expenses WHERE id = :id")
     void deleteExpense(long id);
+
+    @Query("SELECT COALESCE(accountName, '') AS accountName, "
+            + "COALESCE(SUM(CASE WHEN type = 1 THEN amountCents ELSE -amountCents END), 0) AS deltaCents, "
+            + "COUNT(*) AS recordCount "
+            + "FROM expenses WHERE ledgerId = :ledgerId GROUP BY COALESCE(accountName, '')")
+    List<AccountBalanceSummary> getAccountBalanceSummaries(long ledgerId);
+
+    @Query("SELECT COALESCE(SUM(amountCents), 0) FROM expenses WHERE type = 2 AND toLedgerId = :ledgerId")
+    long getIncomingTransferCents(long ledgerId);
 }
