@@ -1075,9 +1075,10 @@ private fun DriveBackupCard(hasPassword: Boolean) {
     val enabled = remember(revision) { prefs.getBoolean("enabled", false) }
     val client = remember { com.google.android.gms.auth.api.identity.Identity.getAuthorizationClient(ctx) }
     fun activate() {
+        val wasEnabled = prefs.getBoolean("enabled", false)
         prefs.edit().putBoolean("enabled", true).putString("status", "已授权，等待备份").apply()
         DailyBackup.schedule(ctx)
-        if (enabled) DailyBackup.manual(ctx)
+        if (!wasEnabled) DailyBackup.manual(ctx)
     }
     fun fail(e: Exception) {
         val code = (e as? com.google.android.gms.common.api.ApiException)?.statusCode

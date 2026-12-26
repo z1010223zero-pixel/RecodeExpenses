@@ -31,16 +31,19 @@ internal fun AssetCards() {
                         val books = AssetBooks.load(db, context.noBackupFilesDir)
                         if (books.isEmpty()) return@Callable emptyList<String>()
                         val ids = db.ledgerDao().allLedgers.associate { it.name to it.id }
-                        val rows = db.expenseDao().allExpenses
+                        val expenseDao = db.expenseDao()
                         books.map { (name, book) ->
                             val id = ids.getValue(name)
-                            val accounts = book.balances(id, rows)
+                            val summaries = expenseDao.getAccountBalanceSummaries(id)
+                            val incoming = expenseDao.getIncomingTransferCents(id)
+                            val accounts = book.balancesFromSummaries(summaries, incoming)
                             val total = accounts.values.fold(0L) { a, b -> Math.addExact(a, b) }
+                            val count = summaries.sumOf { it.recordCount }
                             buildString {
                                 appendLine(name)
                                 appendLine("净资产   " + yuan(total))
                                 accounts.forEach { (account, cents) -> appendLine(account + "   " + yuan(cents)) }
-                                append(rows.count { it.ledgerId == id }.toString() + " 笔 · 人民币")
+                                append("$count 笔 · 人民币")
                             }
                         }
                     })

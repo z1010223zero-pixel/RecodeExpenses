@@ -12,19 +12,33 @@ import java.util.concurrent.TimeUnit
 internal object DailyBackup {
     const val PERIOD = "private_drive_daily"
     const val MANUAL = "private_drive_manual"
+    private fun networkConstraints() = Constraints.Builder()
+        .setRequiredNetworkType(NetworkType.CONNECTED)
+        .build()
     fun prefs(c: Context) = c.getSharedPreferences(PERIOD, Context.MODE_PRIVATE)
     fun schedule(c: Context) {
         if (!prefs(c).getBoolean("enabled", false)) return
         WorkManager.getInstance(c).enqueueUniquePeriodicWork(PERIOD, ExistingPeriodicWorkPolicy.KEEP,
-            PeriodicWorkRequestBuilder<DailyWorker>(6, TimeUnit.HOURS).build())
+            PeriodicWorkRequestBuilder<DailyWorker>(6, TimeUnit.HOURS)
+                .setConstraints(networkConstraints())
+                .build())
     }
     fun manual(c: Context) {
         WorkManager.getInstance(c).enqueueUniqueWork(MANUAL, ExistingWorkPolicy.KEEP,
-            OneTimeWorkRequestBuilder<DailyWorker>().setInputData(workDataOf("manual" to true)).build())
+            OneTimeWorkRequestBuilder<DailyWorker>()
+                .setConstraints(networkConstraints())
+                .setInputData(workDataOf("manual" to true))
+                .build())
     }
     fun disable(c: Context) {
         prefs(c).edit().putBoolean("enabled", false).apply()
         listOf(PERIOD, MANUAL).forEach { WorkManager.getInstance(c).cancelUniqueWork(it) }
+        val dir = File(c.noBackupFilesDir, "drive-outbox")
+        dir.listFiles()?.forEach { file ->
+            if (file.isFile && (file.extension == "rebk" || file.name == "writing.tmp")) {
+                file.delete()
+            }
+        }
     }
     fun stamp(pattern: String) = SimpleDateFormat(pattern, Locale.US).format(Date())
     fun name(day: String, id: UUID) = "RecordExpenses-" + day + "-" + id + ".rebk"
@@ -67,6 +81,9 @@ class DailyWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) 
             }
             status("已验证 · " + prefs.getInt("count", 0) + " 笔")
             Result.success()
+        } catch (e: DriveAuthRequiredException) {
+            status(e.message ?: "Drive 授权已失效，请在设置中重新授权")
+            Result.failure()
         } catch (e: Exception) {
             status(stage + (e.message?.takeIf { it.matches(Regex("Drive HTTP [0-9]{3}")) } ?: ""))
             if (runAttemptCount < 4) Result.retry() else Result.failure()

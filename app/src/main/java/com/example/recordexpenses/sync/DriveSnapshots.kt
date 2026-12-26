@@ -14,6 +14,9 @@ import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.HttpsURLConnection
 
+internal class DriveAuthRequiredException(message: String) : IOException(message)
+internal class DriveHttpException(val statusCode: Int) : IOException("Drive HTTP $statusCode")
+
 internal object DriveSnapshots {
     fun request() = AuthorizationRequest.builder().setRequestedScopes(
         listOf(Scope("https://www.googleapis.com/auth/drive.file"))).build()
@@ -50,7 +53,8 @@ internal object DriveSnapshots {
                 }
             }
             val status = conn.responseCode
-            if (status !in 200..299) throw IOException("Drive HTTP " + status)
+            if (status == 401) throw DriveAuthRequiredException("Drive 授权已失效，请在设置中重新授权")
+            if (status !in 200..299) throw DriveHttpException(status)
             return JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
         } finally { conn.disconnect() }
     }
@@ -60,17 +64,38 @@ internal object DriveSnapshots {
         return item.getString("id")
     }
 
+    private fun createFolder(token: String, prefs: android.content.SharedPreferences): String {
+        val body = JSONObject().put("name", FOLDER).put("mimeType", "application/vnd.google-apps.folder")
+        val id = privateItem(send(token, API + "?fields=" + FIELDS, body))
+        check(prefs.edit().putString("folder", id).commit())
+        return id
+    }
+
+    private fun resolveFolder(token: String, prefs: android.content.SharedPreferences): String {
+        val cached = prefs.getString("folder", null)
+        if (!cached.isNullOrBlank()) {
+            try {
+                if (privateItem(send(token, API + "/" + cached + "?fields=" + FIELDS)) == cached) {
+                    return cached
+                }
+            } catch (e: DriveHttpException) {
+                if (e.statusCode != 404 && e.statusCode != 403) throw e
+            } catch (_: IllegalArgumentException) {
+                // Cached folder was trashed or shared; recreate a fresh private folder.
+            }
+            prefs.edit().remove("folder").commit()
+        }
+        return createFolder(token, prefs)
+    }
+
     fun upload(ctx: Context, file: File) {
         val auth = Tasks.await(Identity.getAuthorizationClient(ctx).authorize(request()), 40, TimeUnit.SECONDS)
+        if (auth.hasResolution() || auth.accessToken.isNullOrBlank()) {
+            throw DriveAuthRequiredException("Drive 授权已失效，请在设置中重新授权")
+        }
         val token = requireNotNull(auth.accessToken)
         val prefs = DailyBackup.prefs(ctx)
-        val folder = prefs.getString("folder", null) ?: run {
-            val body = JSONObject().put("name", FOLDER).put("mimeType", "application/vnd.google-apps.folder")
-            val id = privateItem(send(token, API + "?fields=" + FIELDS, body))
-            check(prefs.edit().putString("folder", id).commit())
-            id
-        }
-        check(privateItem(send(token, API + "/" + folder + "?fields=" + FIELDS)) == folder)
+        val folder = resolveFolder(token, prefs)
         val hash = MessageDigest.getInstance("SHA-256")
         file.inputStream().use { stream ->
             val buf = ByteArray(65536)

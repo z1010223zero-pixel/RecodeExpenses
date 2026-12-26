@@ -68,4 +68,13 @@ public interface ExpenseDao {
 
     @Query("DELETE FROM expenses WHERE id = :id")
     void deleteExpense(long id);
+
+    @Query("SELECT COALESCE(accountName, '') AS accountName, "
+            + "COALESCE(SUM(CASE WHEN type = 1 THEN amountCents ELSE -amountCents END), 0) AS deltaCents, "
+            + "COUNT(*) AS recordCount "
+            + "FROM expenses WHERE ledgerId = :ledgerId GROUP BY COALESCE(accountName, '')")
+    List<AccountBalanceSummary> getAccountBalanceSummaries(long ledgerId);
+
+    @Query("SELECT COALESCE(SUM(amountCents), 0) FROM expenses WHERE type = 2 AND toLedgerId = :ledgerId")
+    long getIncomingTransferCents(long ledgerId);
 }
