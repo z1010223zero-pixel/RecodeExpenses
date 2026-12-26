@@ -275,7 +275,7 @@ public class DatabaseMigrationTest {
                         DatabaseProvider.migration5To6(),
                         DatabaseProvider.migration6To7(),
                         DatabaseProvider.migration7To8(),
-                        DatabaseProvider.migration8To9())
+                        DatabaseProvider.migration8To9(), DatabaseProvider.MIGRATION_9_10)
                 .allowMainThreadQueries()
                 .build();
         // 触发迁移，并由 Room 在打开时校验最终表结构与实体一致

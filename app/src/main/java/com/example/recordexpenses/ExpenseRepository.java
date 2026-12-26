@@ -54,17 +54,24 @@ public class ExpenseRepository {
     private ExpenseRepository(AppDatabase db, Context context) {
         this(db::runInTransaction, db.categoryDao(), db.expenseDao(), db.ledgerDao(),
                 db.deletedTransactionDao(), db.expenseImageDao(), new ProfileStore(context),
-                new ImageReclaimer(db, context.getFilesDir()));
+                new ImageReclaimer(db, context.getFilesDir()),
+                () -> AssetBooks.INSTANCE.load(db, context.getNoBackupFilesDir()));
     }
 
     ExpenseRepository(TransactionRunner runner, CategoryDao categoryDao, ExpenseDao expenseDao,
                       LedgerDao ledgerDao, DeletedTransactionDao deletedDao, ExpenseImageDao images,
                       LedgerPreferences prefs, ImageReclaimer reclaimer) {
+        this(runner, categoryDao, expenseDao, ledgerDao, deletedDao, images, prefs, reclaimer, null);
+    }
+
+    ExpenseRepository(TransactionRunner runner, CategoryDao categoryDao, ExpenseDao expenseDao,
+                      LedgerDao ledgerDao, DeletedTransactionDao deletedDao, ExpenseImageDao images,
+                      LedgerPreferences prefs, ImageReclaimer reclaimer, Runnable prepareOpenings) {
         this.expenseDao = expenseDao;
         categories = new CategoryRepository(runner, categoryDao, expenseDao);
         records = new TransactionRepository(runner, expenseDao, images);
         bin = new RecycleBinRepository(runner, deletedDao, ledgerDao, records, reclaimer);
-        ledgers = new LedgerRepository(runner, ledgerDao, prefs, bin, reclaimer);
+        ledgers = new LedgerRepository(runner, ledgerDao, prefs, bin, reclaimer, prepareOpenings);
     }
 
     public LedgerRepository getLedgerRepository() { return ledgers; }

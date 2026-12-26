@@ -79,6 +79,7 @@ fun MyScreen(
             fontSize = 22.sp,
             fontWeight = FontWeight.ExtraBold
         )
+        AssetCards()
         ProfileHeader(profile = profile, stats = stats, onClick = onOpenAccount)
         MenuCard(
             onOpenAccount = onOpenAccount,

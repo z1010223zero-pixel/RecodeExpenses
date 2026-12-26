@@ -157,10 +157,6 @@ class DetailsFragment : Fragment() {
                             onItemLongClick = { actionsExpense = it },
                             onSwipePreviousMonth = ::showPreviousMonth,
                             onSwipeNextMonth = ::showNextMonth,
-                            onEdgeHint = { previous ->
-                                val message = if (previous) "继续上滑查看上个月账单" else "继续下滑查看下个月账单"
-                                Toast.makeText(requireContext(), message, Toast.LENGTH_SHORT).show()
-                            },
                             onEditorDismiss = { editorState = null },
                             onEditorCategoryClick = { category ->
                                 editorState?.categoryName = category.name

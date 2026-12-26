@@ -25,6 +25,7 @@ import com.example.recordexpenses.model.Reminder;
 
 @Database(entities = {
         SyncCheckpoint.class,
+        com.example.recordexpenses.model.AssetOpening.class,
         Expense.class,
         Category.class,
         Ledger.class,
@@ -33,7 +34,7 @@ import com.example.recordexpenses.model.Reminder;
         Reminder.class,
         DeletedTransaction.class,
         ExpenseImage.class
-}, version = 9, exportSchema = true)
+}, version = 10, exportSchema = true)
 @TypeConverters(Converters.class)
 public abstract class AppDatabase extends RoomDatabase {
     public abstract SyncCheckpointDao syncCheckpointDao();

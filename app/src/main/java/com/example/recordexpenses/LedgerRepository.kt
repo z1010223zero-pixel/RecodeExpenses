@@ -23,7 +23,8 @@ class LedgerRepository internal constructor(
     private val dao: LedgerDao,
     private val prefs: LedgerPreferences,
     private val bin: RecycleBinRepository,
-    private val reclaimer: ImageReclaimer?
+    private val reclaimer: ImageReclaimer?,
+    private val prepareOpenings: Runnable? = null
 ) {
     companion object {
         @JvmStatic fun normalizeLedgerName(name: String?) = name.orEmpty().trim()
@@ -70,7 +71,10 @@ class LedgerRepository internal constructor(
         runner.runInTransaction {
             val row = requireNotNull(dao.getLedgerById(id)) { "账本不存在" }
             ensureUnique(clean, id)
-            if (clean != row.name) dao.renameLedger(id, clean, databaseTime())
+            if (clean != row.name) {
+                prepareOpenings?.run()
+                dao.renameLedger(id, clean, databaseTime())
+            }
         }
     }
 
@@ -80,6 +84,8 @@ class LedgerRepository internal constructor(
         runner.runInTransaction {
             val source = requireNotNull(dao.getLedgerById(id)) { "账本不存在" }
             requireNotNull(dao.getLedgerById(target)) { "账本不存在" }
+            prepareOpenings?.run()
+            require(dao.openings.none { it.ledgerId == id }) { "该账本含账户期初余额，暂不支持删除合并" }
             require(source.isDefault == 0) { "默认账本不能删除" }
             require(dao.countLedgers() > 1) { "至少保留一个账本" }
             dao.deleteSelfTransferImagesOnMerge(id, target)

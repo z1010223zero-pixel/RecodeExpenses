@@ -4,7 +4,7 @@
 
 # RecordExpenses (`v1.3.0-rc6`)
 
-**Privacy-First Android Personal Finance & Light Journal — Jetpack Compose M3, Room v9 Integer Cents, On-Device Chinese Receipt OCR, Tink Streaming AEAD Backup & BYOC WebDAV/S3 Cloud Sync**
+**Privacy-First Android Personal Finance & Light Journal — Jetpack Compose M3, Room v10 Integer Cents, On-Device Chinese Receipt OCR, Tink Streaming AEAD Backup & BYOC WebDAV/S3 Cloud Sync**
 
 [![Android CI](https://github.com/z1010223zero-pixel/RecodeExpenses/actions/workflows/android-ci.yml/badge.svg)](https://github.com/z1010223zero-pixel/RecodeExpenses/actions/workflows/android-ci.yml)
 [![Release](https://img.shields.io/github/v/release/z1010223zero-pixel/RecodeExpenses?include_prereleases&color=blueviolet)](https://github.com/z1010223zero-pixel/RecodeExpenses/releases)
@@ -20,7 +20,7 @@
 ---
 
 > **Fast daily expense tracking paired with a calm timeline journal — no mandatory account, no proprietary backend, integer-cents Room persistence, Tink streaming encryption, and BYOC cloud sync you own.**
-> Current build **`1.3.0-rc6`** (`versionCode = 8`, Room Schema **v9**) is an open release candidate for internal and early-adopter testing; see [Release Readiness](doc/release-readiness.md) for verified scope and remaining GA checks.
+> Current build **`1.3.0-rc6`** (`versionCode = 8`, Room Schema **v10**) is an open release candidate for internal and early-adopter testing; see [Release Readiness](doc/release-readiness.md) for verified scope and remaining GA checks.
 
 **RC6 data integrity check:** In Settings, locate invalid receipt and journal references by date, category and ID. Restore a missing file from the same cloud record, choose a replacement or confirm removing one reference. Edits propagate at the next sync. Keep originals after a partial backup and export again after repair.
 
@@ -51,9 +51,9 @@ Most personal finance apps either lock your ledger behind a proprietary cloud su
 
 <div align="center">
 
-![RecordExpenses v1.3.0-rc6 System Architecture — Jetpack Compose M3 UI, ViewModel & Pure Domain Policies, Room v9 & Android Keystore, ML Kit / Tink / BYOC Sync](docs/assets/architecture-overview.png)
+![RecordExpenses v1.3.0-rc6 System Architecture — Jetpack Compose M3 UI, ViewModel & Pure Domain Policies, Room v10 & Android Keystore, ML Kit / Tink / BYOC Sync](docs/assets/architecture-overview.png)
 
-*Layered single-module architecture (`Java 17 + Kotlin 2.2.21`): `Activity/Fragment` lifecycle hosts, Compose M3 screens, `ViewModel (launchIo)` + testable pure `domain/*Policy` rules, Room v9 integer-cents storage, and `CredentialStore` Keystore AES-GCM.*
+*Layered single-module architecture (`Java 17 + Kotlin 2.2.21`): `Activity/Fragment` lifecycle hosts, Compose M3 screens, `ViewModel (launchIo)` + testable pure `domain/*Policy` rules, Room v10 integer-cents storage, and `CredentialStore` Keystore AES-GCM.*
 
 </div>
 
@@ -63,7 +63,7 @@ flowchart LR
     VM --> DOM["Pure Domain Policies\n(MoneyMath · BudgetPolicy · ReceiptOcrPolicy · PinLockPolicy · CloudSyncPolicy)"]
     VM --> REPO["Repositories & Sync/Transfer\n(Expense · Journal · Reminder · DataTransferManager · BackupArchiveManager)"]
 
-    REPO --> DB[("Room v9 SQLite\namountCents · sync_checkpoint")]
+    REPO --> DB[("Room v10 SQLite\namountCents · sync_checkpoint")]
     REPO --> KS["Android Keystore AES-GCM\n(CredentialStore · secure_prefs)"]
 
     REPO -.->|On-Device| OCR["ML Kit Chinese OCR\n(ReceiptRecognizer)"]
@@ -171,14 +171,14 @@ Place `keystore.properties` and your `.jks` in the repo root (both gitignored) o
 └── app/
     ├── build.gradle                           # AGP 8.13.2, Compose M3, Tink, ML Kit, R8 & signing config
     ├── proguard-rules.pro                     # R8 keep rules (Room, MPAndroidChart, WorkManager, Widget)
-    ├── schemas/                               # Exported Room schema JSONs (v6–v9)
+    ├── schemas/                               # Exported Room schema JSONs (v6–v10)
     └── src/
         ├── main/java/com/example/recordexpenses/
         │   ├── RecordExpensesApp.kt           # Application entry & ProcessLifecycleOwner PIN lock gate
         │   ├── AppContainer.kt                # Dependency wiring
         │   ├── domain/                        # Pure testable policies (MoneyMath, Budget, OCR, Sync, PIN, Voice, AI)
         │   ├── data/                          # RoomTransactionStore
-        │   ├── database/                      # AppDatabase (v9) & DatabaseProvider (1→9 migrations)
+        │   ├── database/                      # AppDatabase (v10) & DatabaseProvider (1→10 migrations)
         │   ├── dao/ & model/                  # Room DAOs & Entities
         │   ├── sync/                          # CloudStorageClient (WebDAV/S3), CloudSyncManager, SyncMerge, Worker
         │   ├── notify/                        # DailyReminderWorker, CycleReminderWorker, PaymentNotificationListener
@@ -196,7 +196,7 @@ Place `keystore.properties` and your `.jks` in the repo root (both gitignored) o
 
 - [x] **v1.0.0 – v1.1.0**: PRD V1/V1.5/V2 closure, `ViewModel + launchIo` async consolidation, full Jetpack Compose M3 migration, salted PBKDF2 PIN lock & `FLAG_SECURE`
 - [x] **v1.2.0**: Per-ledger monthly budgets, All-Ledgers view, historical chart navigator & donut chart, 7-column mood calendar, 7-column CSV scoped export, 4×1 AppWidget, R8 + Android 15/16 Edge-to-Edge, initial WebDAV/S3 sync
-- [x] **v1.3.0-rc1 – rc6**: Keystore AES-GCM `CredentialStore`, Room v9 `amountCents` + `sync_checkpoint`, conflict-aware `.sync-v1` 3-way merge + S3 Virtual-Hosted-Style, on-device ML Kit Chinese receipt OCR, Tink `REBK0002` streaming encryption (512 MiB), Android 7 PBKDF2 fallback, backup/sync edge-case resilience, ledger rename/delete, day-range boundary fix, CI & open-source standardization
+- [x] **v1.3.0-rc1 – rc6**: Keystore AES-GCM `CredentialStore`, Room v10 `amountCents` + `sync_checkpoint`, conflict-aware `.sync-v1` 3-way merge + S3 Virtual-Hosted-Style, on-device ML Kit Chinese receipt OCR, Tink `REBK0002` streaming encryption (512 MiB), Android 7 PBKDF2 fallback, backup/sync edge-case resilience, ledger rename/delete, day-range boundary fix, CI & open-source standardization
 - [ ] **v1.3.0 GA**: Multi-version physical device regression (Android 7–16), real-world glare/tilted receipt OCR & low-storage 512 MiB recovery drills, live WebDAV/S3 strong-ETag & conditional-write matrix, per-item conflict picker & tombstone GC, and store privacy policy publication
 
 ## Star & Support
@@ -208,3 +208,17 @@ Questions, bug reports, or ideas? Open an [Issue](https://github.com/z1010223zer
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+### 资产与升级
+
+使用同包名、同签名的新版 APK 覆盖安装，保留应用数据。Room 9 → 10 新增 asset_openings 表，不重写历史账单。首次打开「我的」或导出完整备份时，应用从旧版私有文件 bee-data.json 中读取蜜蜂账本的期初余额。已有期初余额时跳过导入，原始文件保留。净资产按人民币分计算，未指定账户的收支及转入款归入默认账户。
+
+换机或清除数据前，请先用新版导出加密完整备份并妥善保存口令。新版完整备份包含 assets-v1.json，恢复遇到同名账本期初余额冲突时会取消本次恢复。旧版备份、CSV 和多设备云同步不含期初余额。请勿降级或卸载后再安装。
+
+### Google Drive 每日快照
+
+在设置中先保存备份口令，再开启 Google Drive 每日加密备份。正式签名和包名必须与 Google Cloud 的 Android OAuth 客户端匹配，需 Google Play 服务与 Drive API。授权范围仅为 drive.file。应用会在「我的云端硬盘」创建「记账助手 · 每日加密备份」私有目录。
+
+WorkManager 每 6 小时检查一次本地日期，首次运行即备份，每个自然日生成一份。系统休眠、后台限制可能推迟执行。手动「立即新增备份」另存新版本。导出后先解密校验，上传采用新建文件，逐份核对所有权、共享状态、目录和 SHA-256 后才移除本机队列副本。失败保留密文，后续任务补传。暂停不会清空队列或删除历史。请关注上次成功时间和云盘空间，不要共享或删除目标目录。
+
+恢复前先保存现状。下载所需日期的 .rebk，使用当时的口令在空白环境验证。现有「合并恢复」会与本机数据合并，不能把已有账本直接回滚到某天。请分开保存历次口令。

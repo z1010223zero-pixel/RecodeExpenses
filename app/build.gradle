@@ -115,6 +115,7 @@ dependencies {
 
     // 提醒调度
     implementation 'androidx.work:work-runtime:2.9.0'
+    implementation 'com.google.android.gms:play-services-auth:21.4.0'
     
     // Room Database
     implementation 'androidx.room:room-runtime:2.6.1'
