@@ -12,15 +12,26 @@ import androidx.compose.runtime.setValue
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
+import com.example.recordexpenses.domain.AppUpdatePolicy
+import com.example.recordexpenses.ui.common.AppUpdateDialog
+import com.example.recordexpenses.ui.common.AppUpdateDialogState
 import com.example.recordexpenses.ui.nav.NavBottomBar
 import com.example.recordexpenses.ui.nav.NavTab
 import com.example.recordexpenses.ui.theme.RecordExpensesTheme
+import com.example.recordexpenses.update.AppUpdater
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import java.io.File
 
 /** 主界面（Compose 迁移版）：Fragment 容器 + Compose 底部导航栏 + 系统状态栏/导航栏安全区自动避让。 */
 class NavigationActivity : AppCompatActivity() {
 
     private var recordLauncher: ActivityResultLauncher<Intent>? = null
     private var currentTab by mutableStateOf(NavTab.DETAILS)
+    private var updateDialogState by mutableStateOf<AppUpdateDialogState>(AppUpdateDialogState.Hidden)
+    private var updateDownloadJob: Job? = null
+    private var installedVersionName: String = "0.0.0"
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -37,6 +48,7 @@ class NavigationActivity : AppCompatActivity() {
             WindowInsetsCompat.CONSUMED
         }
 
+        installedVersionName = AppUpdater.getInstalledVersionName(this)
         val navBar = findViewById<androidx.compose.ui.platform.ComposeView>(R.id.compose_nav_bar)
         navBar.setContent {
             RecordExpensesTheme {
@@ -46,6 +58,25 @@ class NavigationActivity : AppCompatActivity() {
                         onRecordClick = {
                             recordLauncher?.launch(Intent(this, RecordActivity::class.java))
                         }
+                )
+                AppUpdateDialog(
+                        state = updateDialogState,
+                        currentVersionName = installedVersionName,
+                        onDismiss = { updateDialogState = AppUpdateDialogState.Hidden },
+                        onIgnoreVersion = { tag ->
+                            AppUpdater.ignoreVersion(this, tag)
+                            updateDialogState = AppUpdateDialogState.Hidden
+                        },
+                        onStartDownload = ::startUpdateDownload,
+                        onCancelDownload = {
+                            updateDownloadJob?.cancel()
+                            updateDownloadJob = null
+                            updateDialogState = AppUpdateDialogState.Hidden
+                        },
+                        onRequestInstallPermission = {
+                            AppUpdater.openUnknownAppSourcesSettings(this)
+                        },
+                        onInstallApk = ::installDownloadedApk
                 )
             }
         }
@@ -70,6 +101,82 @@ class NavigationActivity : AppCompatActivity() {
         } else if (!handleOpenTabIntent(intent)) {
             selectTab(NavTab.DETAILS)
         }
+
+        if (savedInstanceState == null) {
+            lifecycleScope.launch {
+                val result = AppUpdater.checkForUpdate(this@NavigationActivity, isManual = false)
+                if (result is AppUpdater.CheckResult.UpdateAvailable &&
+                    updateDialogState == AppUpdateDialogState.Hidden
+                ) {
+                    updateDialogState = AppUpdateDialogState.Available(result.release, isManual = false)
+                }
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val state = updateDialogState
+        if (state is AppUpdateDialogState.ReadyToInstall && state.needsInstallPermission) {
+            val canInstall = AppUpdater.canInstallPackages(this)
+            if (canInstall) {
+                updateDialogState = state.copy(needsInstallPermission = false)
+            }
+        }
+    }
+
+    private fun startUpdateDownload(release: AppUpdatePolicy.ReleaseInfo) {
+        updateDownloadJob?.cancel()
+        updateDialogState = AppUpdateDialogState.Downloading(release, 0L, release.apkSizeBytes)
+        updateDownloadJob = lifecycleScope.launch {
+            val result = AppUpdater.downloadAndVerifyApk(
+                context = this@NavigationActivity,
+                release = release,
+                onProgress = { downloaded, total ->
+                    runOnUiThread {
+                        if (updateDialogState is AppUpdateDialogState.Downloading) {
+                            updateDialogState = AppUpdateDialogState.Downloading(release, downloaded, total)
+                        }
+                    }
+                }
+            )
+            updateDialogState = when (result) {
+                is AppUpdater.DownloadResult.Ready -> {
+                    val needsPerm = !AppUpdater.canInstallPackages(this@NavigationActivity)
+                    AppUpdateDialogState.ReadyToInstall(
+                        release = release,
+                        apkFile = result.apkFile,
+                        verifiedSha256 = result.verifiedSha256,
+                        needsInstallPermission = needsPerm
+                    )
+                }
+                is AppUpdater.DownloadResult.Failed -> {
+                    AppUpdateDialogState.Error(release, result.message)
+                }
+            }
+        }
+    }
+
+    private fun installDownloadedApk(apkFile: File) {
+        if (!AppUpdater.canInstallPackages(this)) {
+            val current = updateDialogState
+            if (current is AppUpdateDialogState.ReadyToInstall) {
+                updateDialogState = current.copy(needsInstallPermission = true)
+            }
+            AppUpdater.openUnknownAppSourcesSettings(this)
+            return
+        }
+        AppUpdater.launchApkInstaller(this, apkFile)
+            .onSuccess { updateDialogState = AppUpdateDialogState.Hidden }
+            .onFailure { err ->
+                val current = updateDialogState
+                if (current is AppUpdateDialogState.ReadyToInstall) {
+                    updateDialogState = AppUpdateDialogState.Error(
+                        current.release,
+                        err.message ?: "无法唤起系统安装器"
+                    )
+                }
+            }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
