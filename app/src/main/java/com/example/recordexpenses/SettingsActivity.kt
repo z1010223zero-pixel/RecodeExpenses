@@ -51,12 +51,18 @@ import com.example.recordexpenses.notify.PaymentNotificationAccess
 import com.example.recordexpenses.notify.ReminderNotifier
 import com.example.recordexpenses.sync.CloudSyncWorker
 import androidx.compose.runtime.LaunchedEffect
+import com.example.recordexpenses.domain.AppUpdatePolicy
+import com.example.recordexpenses.ui.common.AppUpdateDialog
+import com.example.recordexpenses.ui.common.AppUpdateDialogState
 import com.example.recordexpenses.ui.settings.SyncConflictDialog
 import com.example.recordexpenses.ui.SettingsViewModel
 import com.example.recordexpenses.ui.settings.SettingsScreen
 import com.example.recordexpenses.ui.theme.RecordExpensesTheme
+import com.example.recordexpenses.update.AppUpdater
 import com.example.recordexpenses.widget.QuickRecordWidgetProvider
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -76,6 +82,10 @@ class SettingsActivity : ComponentActivity() {
     private var securityEnabled by mutableStateOf(false)
     private var paymentNoticeEnabled by mutableStateOf(false)
     private var cloudConfig by mutableStateOf<ProfileStore.CloudSyncConfig?>(null)
+    private var checkingUpdate by mutableStateOf(false)
+    private var updateDialogState by mutableStateOf<AppUpdateDialogState>(AppUpdateDialogState.Hidden)
+    private var updateDownloadJob: Job? = null
+    private var installedVersionName: String = "0.0.0"
 
     private var pendingExportTimeScope = DataTransferManager.SCOPE_ALL_TIME
     private var pendingExportCurrentLedgerOnly = false
@@ -112,6 +122,7 @@ class SettingsActivity : ComponentActivity() {
         securityEnabled = profileStore.isSecurityEnabled()
         paymentNoticeEnabled = PaymentNotificationAccess.isEnabled(this)
         cloudConfig = profileStore.cloudSyncConfig
+        installedVersionName = AppUpdater.getInstalledVersionName(this)
         val aboutMessage = buildAboutMessage()
 
         setContent {
@@ -133,6 +144,9 @@ class SettingsActivity : ComponentActivity() {
                     },
                     cloudConfig = cloudConfig ?: profileStore.cloudSyncConfig,
                     cloudSyncing = viewModel.syncing,
+                    currentVersionName = installedVersionName,
+                    checkingUpdate = checkingUpdate,
+                    onCheckUpdateClick = ::checkUpdateManually,
                     aboutMessage = aboutMessage,
                     snackbarHostState = snackbarHostState,
                     onShowMessage = { showMessage(it) },
@@ -269,6 +283,25 @@ class SettingsActivity : ComponentActivity() {
                         viewModel.syncMessage = null
                     }
                 }
+                AppUpdateDialog(
+                    state = updateDialogState,
+                    currentVersionName = installedVersionName,
+                    onDismiss = { updateDialogState = AppUpdateDialogState.Hidden },
+                    onIgnoreVersion = { tag ->
+                        AppUpdater.ignoreVersion(this@SettingsActivity, tag)
+                        updateDialogState = AppUpdateDialogState.Hidden
+                    },
+                    onStartDownload = ::startUpdateDownload,
+                    onCancelDownload = {
+                        updateDownloadJob?.cancel()
+                        updateDownloadJob = null
+                        updateDialogState = AppUpdateDialogState.Hidden
+                    },
+                    onRequestInstallPermission = {
+                        AppUpdater.openUnknownAppSourcesSettings(this@SettingsActivity)
+                    },
+                    onInstallApk = ::installDownloadedApk
+                )
             }
         }
     }
@@ -277,6 +310,88 @@ class SettingsActivity : ComponentActivity() {
         super.onResume()
         paymentNoticeEnabled = PaymentNotificationAccess.isEnabled(this)
         cloudConfig = profileStore.cloudSyncConfig
+        val state = updateDialogState
+        if (state is AppUpdateDialogState.ReadyToInstall && state.needsInstallPermission) {
+            if (AppUpdater.canInstallPackages(this)) {
+                updateDialogState = state.copy(needsInstallPermission = false)
+            }
+        }
+    }
+
+    private fun checkUpdateManually() {
+        if (checkingUpdate) return
+        checkingUpdate = true
+        lifecycleScope.launch {
+            try {
+                when (val result = AppUpdater.checkForUpdate(this@SettingsActivity, isManual = true)) {
+                    is AppUpdater.CheckResult.UpdateAvailable -> {
+                        updateDialogState = AppUpdateDialogState.Available(result.release, isManual = true)
+                    }
+                    is AppUpdater.CheckResult.UpToDate -> {
+                        showMessage("当前已是最新版本（V${result.currentVersion}）")
+                    }
+                    is AppUpdater.CheckResult.Failed -> {
+                        showMessage("检查更新失败：${result.message}")
+                    }
+                }
+            } finally {
+                checkingUpdate = false
+            }
+        }
+    }
+
+    private fun startUpdateDownload(release: AppUpdatePolicy.ReleaseInfo) {
+        updateDownloadJob?.cancel()
+        updateDialogState = AppUpdateDialogState.Downloading(release, 0L, release.apkSizeBytes)
+        updateDownloadJob = lifecycleScope.launch {
+            val result = AppUpdater.downloadAndVerifyApk(
+                context = this@SettingsActivity,
+                release = release,
+                onProgress = { downloaded, total ->
+                    runOnUiThread {
+                        if (updateDialogState is AppUpdateDialogState.Downloading) {
+                            updateDialogState = AppUpdateDialogState.Downloading(release, downloaded, total)
+                        }
+                    }
+                }
+            )
+            updateDialogState = when (result) {
+                is AppUpdater.DownloadResult.Ready -> {
+                    val needsPerm = !AppUpdater.canInstallPackages(this@SettingsActivity)
+                    AppUpdateDialogState.ReadyToInstall(
+                        release = release,
+                        apkFile = result.apkFile,
+                        verifiedSha256 = result.verifiedSha256,
+                        needsInstallPermission = needsPerm
+                    )
+                }
+                is AppUpdater.DownloadResult.Failed -> {
+                    AppUpdateDialogState.Error(release, result.message)
+                }
+            }
+        }
+    }
+
+    private fun installDownloadedApk(apkFile: File) {
+        if (!AppUpdater.canInstallPackages(this)) {
+            val current = updateDialogState
+            if (current is AppUpdateDialogState.ReadyToInstall) {
+                updateDialogState = current.copy(needsInstallPermission = true)
+            }
+            AppUpdater.openUnknownAppSourcesSettings(this)
+            return
+        }
+        AppUpdater.launchApkInstaller(this, apkFile)
+            .onSuccess { updateDialogState = AppUpdateDialogState.Hidden }
+            .onFailure { err ->
+                val current = updateDialogState
+                if (current is AppUpdateDialogState.ReadyToInstall) {
+                    updateDialogState = AppUpdateDialogState.Error(
+                        current.release,
+                        err.message ?: "无法唤起系统安装器"
+                    )
+                }
+            }
     }
 
     private fun showMessage(message: String) {

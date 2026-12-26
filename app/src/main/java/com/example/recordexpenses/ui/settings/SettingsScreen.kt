@@ -75,6 +75,9 @@ fun SettingsScreen(
     onSavePassword: (String) -> Boolean,
     cloudConfig: ProfileStore.CloudSyncConfig? = null,
     cloudSyncing: Boolean = false,
+    currentVersionName: String = "",
+    checkingUpdate: Boolean = false,
+    onCheckUpdateClick: () -> Unit = {},
     aboutMessage: String,
     snackbarHostState: SnackbarHostState,
     onShowMessage: (String) -> Unit,
@@ -387,6 +390,16 @@ fun SettingsScreen(
                     title = "隐私与数据管理",
                     subtitle = "数据存放、联网说明与清除方式",
                     onClick = { showPrivacy = true }
+                )
+                RowDivider()
+                SettingsRow(
+                    title = "检查更新",
+                    subtitle = when {
+                        checkingUpdate -> "正在检查 GitHub 最新版本..."
+                        currentVersionName.isNotBlank() -> "当前版本 V$currentVersionName · 从 GitHub Releases 检查"
+                        else -> "从 GitHub Releases 检查并覆盖升级"
+                    },
+                    onClick = if (checkingUpdate) null else onCheckUpdateClick
                 )
                 RowDivider()
                 SettingsRow(
