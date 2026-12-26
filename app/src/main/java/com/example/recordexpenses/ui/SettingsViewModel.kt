@@ -16,6 +16,10 @@ import com.example.recordexpenses.DataTransferManager
 import com.example.recordexpenses.ExpenseRepository
 import com.example.recordexpenses.sync.CloudSyncManager
 import java.util.function.Consumer
+import com.example.recordexpenses.sync.ConflictDecision
+import com.example.recordexpenses.sync.SyncConflict
+import com.example.recordexpenses.sync.VersionChoice
+import androidx.compose.runtime.mutableStateMapOf
 
 import androidx.lifecycle.SavedStateHandle
 import com.example.recordexpenses.R
@@ -98,25 +102,40 @@ class SettingsViewModel(
         }) { onResult.accept(it) }
     }
 
-    /** 立即执行双向云同步（坚果云 / 自定义 WebDAV / S3）。 */
-    fun syncCloudBidirectional(
-        decision: com.example.recordexpenses.sync.ConflictDecision?,
-        onResult: Consumer<CloudSyncManager.SyncOutcome>,
-        onError: Consumer<Throwable>
-    ) {
-        launchIo(onError, {
-            cloudSyncManager.syncBidirectional(decision)
-        }) { onResult.accept(it) }
+    var syncing by mutableStateOf(false)
+        private set
+    var syncMessage by mutableStateOf<String?>(null)
+    var conflict by mutableStateOf<SyncConflict?>(null)
+        private set
+    val choices = mutableStateMapOf<String, VersionChoice>()
+
+    fun cancelConflict() {
+        conflict = null
+        choices.clear()
     }
 
-    /** 仅从云端拉取并合并到本地。 */
-    fun pullFromCloud(
-        onResult: Consumer<CloudSyncManager.SyncOutcome>,
-        onError: Consumer<Throwable>
-    ) {
-        launchIo(onError, {
-            cloudSyncManager.pullAndMergeFromCloud()
-        }) { onResult.accept(it) }
+    fun sync(push: Boolean) {
+        if (syncing) return
+        val pending = conflict
+        val decision = pending?.let {
+            if (!push || choices.size != it.items.size) return
+            ConflictDecision(it.token, choices.toMap())
+        }
+        syncing = true
+        cancelConflict()
+        launchIo(Consumer { error ->
+            syncing = false
+            when {
+                error is SyncConflict && push -> conflict = error
+                error is SyncConflict -> syncMessage = "有并发修改，请执行双向同步并逐条选择保留版本"
+                else -> syncMessage = "同步失败：" + (error.message ?: "请检查网络或配置")
+            }
+        }, {
+            if (push) cloudSyncManager.syncBidirectional(decision) else cloudSyncManager.pullAndMergeFromCloud()
+        }) {
+            syncing = false
+            syncMessage = it.message
+        }
     }
 
     fun analyzeImport(

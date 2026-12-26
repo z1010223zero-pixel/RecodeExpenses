@@ -50,8 +50,8 @@ import com.example.recordexpenses.notify.DailyReminderWorker
 import com.example.recordexpenses.notify.PaymentNotificationAccess
 import com.example.recordexpenses.notify.ReminderNotifier
 import com.example.recordexpenses.sync.CloudSyncWorker
-import com.example.recordexpenses.sync.ConflictDecision
-import com.example.recordexpenses.sync.SyncConflict
+import androidx.compose.runtime.LaunchedEffect
+import com.example.recordexpenses.ui.settings.SyncConflictDialog
 import com.example.recordexpenses.ui.SettingsViewModel
 import com.example.recordexpenses.ui.settings.SettingsScreen
 import com.example.recordexpenses.ui.theme.RecordExpensesTheme
@@ -76,7 +76,6 @@ class SettingsActivity : ComponentActivity() {
     private var securityEnabled by mutableStateOf(false)
     private var paymentNoticeEnabled by mutableStateOf(false)
     private var cloudConfig by mutableStateOf<ProfileStore.CloudSyncConfig?>(null)
-    private var cloudSyncing by mutableStateOf(false)
 
     private var pendingExportTimeScope = DataTransferManager.SCOPE_ALL_TIME
     private var pendingExportCurrentLedgerOnly = false
@@ -133,7 +132,7 @@ class SettingsActivity : ComponentActivity() {
                             .onFailure { showMessage("口令保存失败，请解锁设备并重试") }.isSuccess
                     },
                     cloudConfig = cloudConfig ?: profileStore.cloudSyncConfig,
-                    cloudSyncing = cloudSyncing,
+                    cloudSyncing = viewModel.syncing,
                     aboutMessage = aboutMessage,
                     snackbarHostState = snackbarHostState,
                     onShowMessage = { showMessage(it) },
@@ -213,8 +212,8 @@ class SettingsActivity : ComponentActivity() {
                             }
                         }
                     },
-                    onSyncCloudNow = { performBidirectionalCloudSync() },
-                    onPullCloudNow = ::performPullFromCloud,
+                    onSyncCloudNow = { viewModel.sync(true) },
+                    onPullCloudNow = { viewModel.sync(false) },
                     onExportScoped = { timeScope, currentLedgerOnly ->
                         pendingExportTimeScope = timeScope
                         pendingExportCurrentLedgerOnly = currentLedgerOnly
@@ -256,6 +255,16 @@ class SettingsActivity : ComponentActivity() {
                     )
                 }
                 ImportDialog()
+                viewModel.conflict?.let { conflict ->
+                    SyncConflictDialog(conflict, viewModel.choices, viewModel::cancelConflict) { viewModel.sync(true) }
+                }
+                LaunchedEffect(viewModel.syncMessage) {
+                    viewModel.syncMessage?.let {
+                        cloudConfig = profileStore.cloudSyncConfig
+                        showMessage(it)
+                        viewModel.syncMessage = null
+                    }
+                }
             }
         }
     }
@@ -264,55 +273,6 @@ class SettingsActivity : ComponentActivity() {
         super.onResume()
         paymentNoticeEnabled = PaymentNotificationAccess.isEnabled(this)
         cloudConfig = profileStore.cloudSyncConfig
-    }
-
-    private fun performBidirectionalCloudSync(decision: ConflictDecision? = null) {
-        if (cloudSyncing) return
-        val cfg = profileStore.cloudSyncConfig
-        if (!cfg.isConfigured) {
-            showMessage("请先配置坚果云 / WebDAV / S3 连接信息")
-            return
-        }
-        cloudSyncing = true
-        showMessage("正在与云端双向同步…")
-        viewModel.syncCloudBidirectional(decision, { outcome ->
-            cloudSyncing = false
-            cloudConfig = profileStore.cloudSyncConfig
-            showMessage(outcome.message)
-        }, { error ->
-            cloudSyncing = false
-            if (error is SyncConflict) {
-                messageDialog = com.example.recordexpenses.ui.common.MessageDialogState(
-                    title = "有 ${error.count} 条同步冲突",
-                    message = error.preview + "\n\n最多展示 8 条。所选版本将覆盖全部冲突记录（含删除）。建议取消并先备份。",
-                    positive = "取消",
-                    negative = "全部保留本机版本",
-                    onNegative = { performBidirectionalCloudSync(ConflictDecision(error.token, true)) },
-                    neutral = "全部采用云端版本",
-                    onNeutral = { performBidirectionalCloudSync(ConflictDecision(error.token, false)) }
-                )
-            } else showMessage("云同步失败：" + (error.message ?: "请检查网络或配置"))
-        })
-    }
-
-    private fun performPullFromCloud() {
-        if (cloudSyncing) return
-        val cfg = profileStore.cloudSyncConfig
-        if (!cfg.isConfigured) {
-            showMessage("请先配置坚果云 / WebDAV / S3 连接信息")
-            return
-        }
-        cloudSyncing = true
-        showMessage("正在从云端拉取并合并…")
-        viewModel.pullFromCloud({ outcome ->
-            cloudSyncing = false
-            cloudConfig = profileStore.cloudSyncConfig
-            showMessage(outcome.message)
-        }, { error ->
-            cloudSyncing = false
-            if (error is SyncConflict) showMessage("有并发修改，请执行双向同步并选择保留版本")
-            else showMessage("拉取失败：" + (error.message ?: "请检查网络或配置"))
-        })
     }
 
     private fun showMessage(message: String) {

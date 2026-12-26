@@ -12,6 +12,7 @@ import com.example.recordexpenses.sync.CloudSyncManager
 import com.example.recordexpenses.sync.SyncBook
 import com.example.recordexpenses.sync.SyncConflict
 import com.example.recordexpenses.sync.ConflictDecision
+import com.example.recordexpenses.sync.VersionChoice
 import java.io.File
 import java.util.Date
 import java.util.UUID
@@ -108,7 +109,7 @@ class SyncIntegrationTest {
         val conflict = runCatching { sync(first) }.exceptionOrNull() as SyncConflict
         assertSame(previous, remote)
         assertEquals(525L, a.expenseDao().allExpenses.single().amountCents)
-        sync(first, decision = ConflictDecision(conflict.token, false))
+        sync(first, decision = ConflictDecision(conflict.token, conflict.items.associate { it.key to VersionChoice.CLOUD }))
         assertTrue(a.expenseDao().allExpenses.isEmpty())
         assertTrue(a.journalDao().allJournals.isEmpty())
         sync(first)
@@ -137,7 +138,7 @@ class SyncIntegrationTest {
         assertTrue(race is IllegalStateException)
         assertEquals(825L, a.expenseDao().allExpenses.single().amountCents)
         val conflict = runCatching { sync(first) }.exceptionOrNull() as SyncConflict
-        sync(first, decision = ConflictDecision(conflict.token, true))
+        sync(first, decision = ConflictDecision(conflict.token, conflict.items.associate { it.key to VersionChoice.LOCAL }))
         sync(second)
         assertEquals(825L, b.expenseDao().allExpenses.single().amountCents)
     }

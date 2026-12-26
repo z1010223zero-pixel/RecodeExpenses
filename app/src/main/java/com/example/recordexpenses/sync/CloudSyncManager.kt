@@ -74,28 +74,8 @@ class CloudSyncManager(context: Context) {
                 val row = SyncMerge.choose(before.links[key]?.base, before.rows[key], remote[key])
                 if (row == null) conflicts.add(key) else merged[key] = row
             }
-            if (conflicts.isNotEmpty()) {
-                val token = SyncMerge.hash(scope + conflicts.sorted().joinToString("|") {
-                    it + ":" + SyncMerge.hash(before.rows.getValue(it)) + ":" + SyncMerge.hash(remote.getValue(it))
-                })
-                if (!push || decision == null || decision.token != token) {
-                    val preview = conflicts.take(8).joinToString("\n") { key ->
-                        fun label(row: String): String {
-                            if (row.isEmpty()) return "已删除"
-                            val data = org.json.JSONArray(row)
-                            return if (key.startsWith("e:")) {
-                                data.getString(1) + " " + data.getString(2) + " " +
-                                    java.math.BigDecimal.valueOf(data.getLong(3), 2).toPlainString()
-                            } else data.getString(1) + " " + data.getString(4).take(16)
-                        }
-                        "本机：" + label(before.rows.getValue(key)) + " / 云端：" + label(remote.getValue(key))
-                    }
-                    throw SyncConflict(token, conflicts.size, preview)
-                }
-                for (key in conflicts) {
-                    merged[key] = if (decision.keepLocal) before.rows.getValue(key) else remote.getValue(key)
-                }
-            }
+            merged.putAll(ConflictResolver.resolve(scope, conflicts, before.rows, remote,
+                if (push) decision else null))
             if (push && (bytes == null || merged != remote)) upload(archive.pack(merged, password))
             archive.install(merged) { book.commit(before, merged, if (push) merged else remote) }
             val changed = merged.keys.filter { before.rows[it] != merged[it] }
