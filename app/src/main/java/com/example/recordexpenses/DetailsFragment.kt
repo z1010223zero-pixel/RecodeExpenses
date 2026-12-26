@@ -263,6 +263,7 @@ class DetailsFragment : Fragment() {
     private fun toggleAmountsHidden() {
         amountsHidden = !amountsHidden
         profileStore?.setDetailsAmountHidden(amountsHidden)
+        context?.let { com.example.recordexpenses.widget.QuickRecordWidgetProvider.updateAllWidgets(it) }
     }
 
     private fun showMonthPicker() {

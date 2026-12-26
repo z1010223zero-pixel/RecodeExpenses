@@ -568,7 +568,7 @@ public class DataTransferManager {
         String normalized = value.replace("\r\n", "\n").replace("\r", "\n").trim();
         if (guardFormulas && !normalized.isEmpty()) {
             char first = normalized.charAt(0);
-            if (first == '=' || first == '+' || first == '-' || first == '@' || first == '\t') {
+            if (first == '=' || first == '+' || first == '-' || first == '@') {
                 normalized = "'" + normalized;
             }
         }

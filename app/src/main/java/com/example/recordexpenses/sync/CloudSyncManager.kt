@@ -24,22 +24,6 @@ internal fun syncScope(config: ProfileStore.CloudSyncConfig, legacy: Boolean = f
 class CloudSyncManager(context: Context) {
 
     companion object {
-        internal fun mergeAssetOpenings(
-            local: Map<String, Opening>,
-            remote: Map<String, Opening>
-        ): Map<String, Opening> {
-            val result = linkedMapOf<String, Opening>()
-            result.putAll(local)
-            remote.forEach { (ledger, remoteOpening) ->
-                val localOpening = result[ledger]
-                if (localOpening == null) {
-                    result[ledger] = remoteOpening
-                } else {
-                    require(localOpening == remoteOpening) { "账本「$ledger」的账户期初余额存在冲突，已取消同步" }
-                }
-            }
-            return result
-        }
         internal val syncLock = Any()
 
         internal fun encodeOpening(opening: Opening): String {

@@ -153,6 +153,7 @@ class SettingsActivity : ComponentActivity() {
                         profileStore.setPinHash(PinLockPolicy.hash(pin))
                         profileStore.setSecurityEnabled(true)
                         securityEnabled = true
+                        QuickRecordWidgetProvider.updateAllWidgets(this)
                         showMessage(getString(R.string.lock_pin_set_done))
                     },
                     onDisablePin = { pin ->
@@ -162,6 +163,7 @@ class SettingsActivity : ComponentActivity() {
                         } else {
                             profileStore.setSecurityEnabled(false)
                             securityEnabled = false
+                            QuickRecordWidgetProvider.updateAllWidgets(this)
                             showMessage(getString(R.string.lock_disabled))
                         }
                     },

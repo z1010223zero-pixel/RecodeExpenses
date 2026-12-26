@@ -82,21 +82,6 @@ class SyncOpeningsTest {
     }
 
     @Test
-    fun mergeAssetOpeningsCombinesDisjointAndRejectsConflict() {
-        val local = mapOf("账本A" to Opening("现金", mapOf("现金" to 500L)))
-        val remote = mapOf("账本B" to Opening("微信", mapOf("微信" to 800L)))
-        val merged = CloudSyncManager.mergeAssetOpenings(local, remote)
-        assertEquals(2, merged.size)
-        assertEquals(500L, merged.getValue("账本A").cents["现金"])
-        assertEquals(800L, merged.getValue("账本B").cents["微信"])
-
-        val conflicting = mapOf("账本A" to Opening("现金", mapOf("现金" to 999L)))
-        assertThrows(IllegalArgumentException::class.java) {
-            CloudSyncManager.mergeAssetOpenings(local, conflicting)
-        }
-    }
-
-    @Test
     fun commitWritesOpeningsAtomicallyAndMarksFirstLedgerDefault() {
         val dir = Files.createTempDirectory("sync-book-atomic").toFile()
         try {
