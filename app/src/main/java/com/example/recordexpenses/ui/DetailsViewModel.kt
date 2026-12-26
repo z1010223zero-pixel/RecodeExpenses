@@ -46,4 +46,16 @@ class DetailsViewModel(private val repository: ExpenseRepository) : ViewModel() 
                      onError: Consumer<Throwable>) {
         launchIo(onError, { repository.listExpenseImages(expenseId) }) { onLoaded.accept(it) }
     }
+
+    /** 首页全局跨月搜索：按当前账本加载全部账单（按时间倒序）。 */
+    fun loadAllExpenses(
+        ledgerId: Long,
+        onLoaded: Consumer<List<Expense>>,
+        onError: Consumer<Throwable>
+    ) {
+        launchIo(onError, {
+            repository.getExpensesForLedger(ledgerId)
+                .sortedByDescending { e -> e.date?.time ?: 0L }
+        }) { onLoaded.accept(it) }
+    }
 }

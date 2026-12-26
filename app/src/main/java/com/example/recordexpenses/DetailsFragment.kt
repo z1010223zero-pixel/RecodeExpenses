@@ -54,6 +54,8 @@ class DetailsFragment : Fragment() {
     // 搜索与弹窗状态
     private var searchVisible by mutableStateOf(false)
     private var searchKeyword by mutableStateOf("")
+    private var allLedgerExpenses by mutableStateOf<List<Expense>?>(null)
+    private var loadingAllForSearch = false
     private var ledgerPickerVisible by mutableStateOf(false)
     private var budgetDialogVisible by mutableStateOf(false)
     private var editorState by mutableStateOf<ExpenseEditorState?>(null)
@@ -88,16 +90,36 @@ class DetailsFragment : Fragment() {
         return ComposeView(requireContext()).apply {
             setContent {
                 RecordExpensesTheme {
-                    val filteredExpenses = androidx.compose.runtime.remember(expenses, searchKeyword) {
+                    androidx.compose.runtime.LaunchedEffect(searchKeyword, activeLedgerId, expenses) {
+                        if (searchKeyword.isNotBlank() && allLedgerExpenses == null && !loadingAllForSearch) {
+                            loadingAllForSearch = true
+                            val ledgerSnapshot = activeLedgerId
+                            viewModel?.loadAllExpenses(ledgerSnapshot, { list ->
+                                loadingAllForSearch = false
+                                if (activeLedgerId == ledgerSnapshot) {
+                                    allLedgerExpenses = list
+                                }
+                            }, {
+                                loadingAllForSearch = false
+                            })
+                        }
+                    }
+                    val filteredExpenses = androidx.compose.runtime.remember(expenses, allLedgerExpenses, searchKeyword) {
                         val kw = searchKeyword.trim().lowercase(Locale.getDefault())
                         if (kw.isEmpty()) {
                             expenses
                         } else {
-                            expenses.filter { item ->
+                            val source = allLedgerExpenses ?: expenses
+                            source.filter { item ->
+                                val group = com.example.recordexpenses.domain.CategoryHierarchy.groupOf(
+                                    item.category, item.type
+                                )
                                 item.category?.lowercase(Locale.getDefault())?.contains(kw) == true ||
+                                    group.lowercase(Locale.getDefault()).contains(kw) ||
                                     item.note?.lowercase(Locale.getDefault())?.contains(kw) == true ||
                                     item.tags?.lowercase(Locale.getDefault())?.contains(kw) == true ||
-                                    item.accountName?.lowercase(Locale.getDefault())?.contains(kw) == true
+                                    item.accountName?.lowercase(Locale.getDefault())?.contains(kw) == true ||
+                                    String.format(Locale.US, "%.2f", item.amount).contains(kw)
                             }
                         }
                     }
@@ -220,6 +242,7 @@ class DetailsFragment : Fragment() {
             expense = overview.expense
             monthlyBudget = overview.monthlyBudget
             expenses = overview.expenses
+            allLedgerExpenses = null
             activeLedgerId = overview.activeLedgerId
             activeLedgerName = overview.activeLedgerName
             ledgers = overview.ledgers

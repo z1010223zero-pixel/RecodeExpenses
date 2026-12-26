@@ -77,7 +77,6 @@ class RecordActivity : ComponentActivity() {
     private var selectedTargetLedger: Ledger? = null
 
     // 弹窗状态
-    private var noteDialogVisible by mutableStateOf(false)
     private var tagsDialogVisible by mutableStateOf(false)
     private var receiptOcrDialogVisible by mutableStateOf(false)
     private var aiDialogVisible by mutableStateOf(false)
@@ -123,7 +122,6 @@ class RecordActivity : ComponentActivity() {
                             receiptUris = receiptUris,
                             panelVisible = panelVisible,
                             snackbarHostState = snackbarHostState,
-                            noteDialogVisible = noteDialogVisible,
                             tagsDialogVisible = tagsDialogVisible,
                             receiptOcrDialogVisible = receiptOcrDialogVisible,
                             aiDialogVisible = aiDialogVisible,
@@ -140,13 +138,12 @@ class RecordActivity : ComponentActivity() {
                             },
                             onPickDateTime = ::pickRecordDateTime,
                             onSaveAndContinue = { saveCurrentExpense(finishAfterSave = false) },
-                            onNoteClick = { noteDialogVisible = true },
-                            onNoteConfirm = { text ->
-                                noteDialogVisible = false
+                            onNoteChange = { text ->
                                 noteText = text
-                                applyCategoryRecommendation(text)
                             },
-                            onNoteDismiss = { noteDialogVisible = false },
+                            onNoteDone = {
+                                applyCategoryRecommendation(noteText)
+                            },
                             onTagsClick = { tagsDialogVisible = true },
                             onTagsConfirm = { text ->
                                 tagsDialogVisible = false

@@ -36,15 +36,30 @@ import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.FitnessCenter
 import androidx.compose.material.icons.outlined.Flight
 import androidx.compose.material.icons.outlined.Group
-import androidx.compose.material.icons.outlined.HelpOutline
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
+import androidx.compose.material.icons.automirrored.outlined.TrendingUp
+import androidx.compose.material.icons.outlined.Checkroom
+import androidx.compose.material.icons.outlined.CleaningServices
+import androidx.compose.material.icons.outlined.Cookie
+import androidx.compose.material.icons.outlined.CurrencyExchange
+import androidx.compose.material.icons.outlined.Elderly
+import androidx.compose.material.icons.outlined.EmojiEvents
+import androidx.compose.material.icons.outlined.FaceRetouchingNatural
+import androidx.compose.material.icons.outlined.Handyman
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Liquor
+import androidx.compose.material.icons.outlined.LocalGroceryStore
+import androidx.compose.material.icons.outlined.MedicalServices
+import androidx.compose.material.icons.outlined.Payments
+import androidx.compose.material.icons.outlined.VolunteerActivism
+import androidx.compose.material.icons.outlined.WorkHistory
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.LocalBar
 import androidx.compose.material.icons.outlined.LocalCafe
 import androidx.compose.material.icons.outlined.LocalFlorist
 import androidx.compose.material.icons.outlined.LocalHospital
 import androidx.compose.material.icons.outlined.LocalMall
-import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Paid
@@ -64,7 +79,6 @@ import androidx.compose.material.icons.outlined.ShoppingCart
 import androidx.compose.material.icons.outlined.SportsEsports
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.outlined.SwapHoriz
-import androidx.compose.material.icons.outlined.TrendingUp
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.Weekend
@@ -139,38 +153,38 @@ fun resolveVectorForCategoryOrRes(name: String?, resId: Int): ImageVector {
         "餐饮" -> return Icons.Outlined.Restaurant
         "购物" -> return Icons.Outlined.ShoppingCart
         "交通" -> return Icons.Outlined.DirectionsBus
-        "日用" -> return Icons.Outlined.ShoppingBag
+        "日用" -> return Icons.Outlined.CleaningServices
         "蔬菜" -> return Icons.Outlined.Eco
-        "水果" -> return Icons.Outlined.LocalFlorist
-        "零食" -> return Icons.Outlined.LocalCafe
+        "水果" -> return Icons.Outlined.LocalGroceryStore
+        "零食" -> return Icons.Outlined.Cookie
         "娱乐" -> return Icons.Outlined.SportsEsports
         "通讯" -> return Icons.Outlined.PhoneAndroid
-        "服饰" -> return Icons.Outlined.LocalMall
-        "美容" -> return Icons.Outlined.Face
+        "服饰" -> return Icons.Outlined.Checkroom
+        "美容" -> return Icons.Outlined.FaceRetouchingNatural
         "住房" -> return Icons.Outlined.Home
         "居家" -> return Icons.Outlined.Weekend
         "孩子" -> return Icons.Outlined.ChildCare
-        "长辈" -> return Icons.Outlined.FavoriteBorder
+        "长辈" -> return Icons.Outlined.Elderly
         "社交" -> return Icons.Outlined.Group
         "旅行" -> return Icons.Outlined.Flight
-        "烟酒" -> return Icons.Outlined.LocalBar
+        "烟酒" -> return Icons.Outlined.Liquor
         "数码" -> return Icons.Outlined.Devices
         "汽车" -> return Icons.Outlined.DirectionsCar
-        "医疗" -> return Icons.Outlined.LocalHospital
-        "书籍" -> return Icons.Outlined.MenuBook
+        "医疗" -> return Icons.Outlined.MedicalServices
+        "书籍" -> return Icons.AutoMirrored.Outlined.MenuBook
         "学习" -> return Icons.Outlined.School
         "宠物" -> return Icons.Outlined.Pets
-        "礼金" -> return Icons.Outlined.Redeem
+        "礼金" -> return Icons.Outlined.VolunteerActivism
         "礼物" -> return Icons.Outlined.CardGiftcard
         "办公" -> return Icons.Outlined.WorkOutline
-        "维修" -> return Icons.Outlined.Build
+        "维修" -> return Icons.Outlined.Handyman
         "运动" -> return Icons.Outlined.FitnessCenter
-        "工资" -> return Icons.Outlined.AccountBalanceWallet
-        "奖金" -> return Icons.Outlined.StarBorder
-        "兼职" -> return Icons.Outlined.Schedule
-        "理财" -> return Icons.Outlined.TrendingUp
+        "工资" -> return Icons.Outlined.Payments
+        "奖金" -> return Icons.Outlined.EmojiEvents
+        "兼职" -> return Icons.Outlined.WorkHistory
+        "理财" -> return Icons.AutoMirrored.Outlined.TrendingUp
         "报销" -> return Icons.Outlined.Receipt
-        "退款" -> return Icons.Outlined.Replay
+        "退款" -> return Icons.Outlined.CurrencyExchange
         "转账" -> return Icons.Outlined.SwapHoriz
         "其他" -> return Icons.Outlined.Category
     }
@@ -191,7 +205,7 @@ fun resolveVectorForCategoryOrRes(name: String?, resId: Int): ImageVector {
         android.R.drawable.ic_menu_camera -> Icons.Outlined.CameraAlt
         android.R.drawable.ic_menu_myplaces -> Icons.Outlined.Home
         android.R.drawable.ic_menu_manage -> Icons.Outlined.Build
-        android.R.drawable.ic_menu_help -> Icons.Outlined.HelpOutline
+        android.R.drawable.ic_menu_help -> Icons.AutoMirrored.Outlined.HelpOutline
         android.R.drawable.ic_menu_share -> Icons.Outlined.Share
         android.R.drawable.ic_menu_info_details -> Icons.Outlined.Paid
         android.R.drawable.ic_menu_view -> Icons.Outlined.Devices
