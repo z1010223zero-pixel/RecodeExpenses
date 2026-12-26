@@ -40,6 +40,7 @@ class RecordExpensesApp : Application() {
         container = AppContainer(this)
         ReminderNotifier.ensureChannel(this)
         CycleReminderWorker.ensureScheduled(this)
+        com.example.recordexpenses.sync.DailyBackup.schedule(this)
         registerActivityLifecycleCallbacks(LockGateLifecycleCallbacks())
 
         // 启动密码闸门（P4）：交给 ProcessLifecycleOwner 判定「回到前台」。

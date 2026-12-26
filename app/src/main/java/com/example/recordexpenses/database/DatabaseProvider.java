@@ -267,6 +267,12 @@ public class DatabaseProvider {
 
     public static Migration migration8To9() { return MIGRATION_8_9; }
 
+    public static final Migration MIGRATION_9_10 = new Migration(9, 10) {
+        @Override
+        public void migrate(SupportSQLiteDatabase db) {
+            db.execSQL("CREATE TABLE asset_openings (ledgerId INTEGER NOT NULL, name TEXT NOT NULL, cents INTEGER NOT NULL, fallback INTEGER NOT NULL, PRIMARY KEY(ledgerId, name))");
+        }
+    };
     public static String[] migration8To9Statements() {
         return MIGRATION_8_9_STATEMENTS.clone();
     }
@@ -276,7 +282,7 @@ public class DatabaseProvider {
             Context appContext = context.getApplicationContext();
             database = Room.databaseBuilder(appContext,
                             AppDatabase.class, "expenses_database")
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
                     .build();
             seedDefaultsIfNeeded(database, appContext);
             purgeExpiredRecycleBin(database);

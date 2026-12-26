@@ -43,6 +43,8 @@ class BackupArchiveManager private constructor(
 
     internal interface Store {
         fun <T> runInTransaction(block: () -> T): T
+        fun openings(): Map<String, Opening> = emptyMap()
+        fun restoreOpenings(books: Map<String, Opening>) { error("此存储不支持资产恢复") }
         fun allExpenses(): List<Expense>
         fun allLedgers(): List<Ledger>
         fun createLedger(name: String): Long
@@ -64,6 +66,10 @@ class BackupArchiveManager private constructor(
         override fun <T> runInTransaction(block: () -> T): T =
             database.runInTransaction(Callable { block() })
 
+        private val dir = appContext.noBackupFilesDir
+        override fun openings() = AssetBooks.load(database, dir)
+        override fun restoreOpenings(books: Map<String, Opening>) =
+            AssetBooks.restore(database, dir, books, ::createLedger)
         override fun allExpenses(): List<Expense> = database.expenseDao().allExpenses
         override fun allLedgers(): List<Ledger> = expenseRepository.allLedgers
         override fun createLedger(name: String): Long = expenseRepository.createLedger(name)
@@ -101,9 +107,7 @@ class BackupArchiveManager private constructor(
         // 先完成加密再打开目标文件，避免源图缺失或本机空间不足时截断已有备份。
         val temp = File.createTempFile("export-", ".rebk", cacheDir)
         try {
-            val summary = temp.outputStream().buffered().use {
-                writeZip(BackupCipher.encryptingStream(it, password), ArchiveIO.MAX_LOCAL)
-            }
+            val summary = writeVerified(temp, password)
             val output = context.contentResolver.openOutputStream(targetUri, "wt")
                 ?: error("无法打开备份输出流")
             output.use { out -> temp.inputStream().use { it.copyTo(out) } }
@@ -113,6 +117,15 @@ class BackupArchiveManager private constructor(
         }
     }
 
+    internal fun writeVerified(temp: File, password: String): BackupRestoreSummary {
+        val expected = mutableMapOf<String, ByteArray>()
+        val summary = temp.outputStream().buffered().use {
+            writeZip(BackupCipher.encryptingStream(it, password), ArchiveIO.MAX_LOCAL, expected)
+        }
+        verifyExport(temp, password, expected, summary)
+        return summary
+    }
+
     internal fun buildBackupZipBytes(): Pair<ByteArray, BackupRestoreSummary> {
         val out = ByteArrayOutputStream()
         val summary = writeZip(out, ArchiveIO.MAX_TOTAL)
@@ -120,7 +133,36 @@ class BackupArchiveManager private constructor(
         return out.toByteArray() to summary
     }
 
-    private fun writeZip(output: OutputStream, maxTotal: Int): BackupRestoreSummary {
+    // Read the authenticated archive through the restore parser without merging into the live database.
+    private fun verifyExport(file: File, password: String, expected: Map<String, ByteArray>, summary: BackupRestoreSummary) {
+        var images = 0
+        val texts = file.inputStream().buffered().use { input ->
+            BackupCipher.decryptingStream(input, password).use { plain ->
+                ArchiveIO.unpackStream(plain) {
+                    images++
+                    object : OutputStream() {
+                        override fun write(b: Int) = Unit
+                        override fun write(b: ByteArray, off: Int, len: Int) = Unit
+                    }
+                }
+            }
+        }
+        check(images == summary.imageCount && texts.keys == expected.keys)
+        texts.forEach { (name, text) ->
+            val digest = java.security.MessageDigest.getInstance("SHA-256").digest(text.toByteArray())
+            check(digest.contentEquals(expected.getValue(name))) { "备份内容校验失败" }
+        }
+        val rows = CsvExpenseParser.splitCsvRecords(texts.getValue(ENTRY_EXPENSES_CSV).removePrefix("\uFEFF"))
+        check(rows.size == summary.expenseCount + 1 && rows.drop(1).all { CsvExpenseParser.parse(it).row != null }) {
+            "备份账单无法完整读取"
+        }
+        check(JSONArray(texts.getValue(ENTRY_DETAILS)).length() == summary.expenseCount)
+        check(JSONArray(texts.getValue(ENTRY_JOURNALS_JSON)).length() == summary.journalCount)
+        texts[AssetBooks.ENTRY]?.let { AssetBooks.decode(it) }
+    }
+
+    private fun writeZip(output: OutputStream, maxTotal: Int,
+                         expected: MutableMap<String, ByteArray>? = null): BackupRestoreSummary {
         val texts = linkedMapOf<String, ByteArray>()
         val names = linkedSetOf<String>()
         var expenseCount = 0
@@ -165,6 +207,8 @@ class BackupArchiveManager private constructor(
             }
             texts[ENTRY_EXPENSES_CSV] = store.buildFullCsvString(sanitizedExpenses).toByteArray()
             texts[ENTRY_JOURNALS_JSON] = buildJournalsJson(journals, validJournalImages).toByteArray()
+            val openings = store.openings()
+            if (openings.isNotEmpty()) texts[AssetBooks.ENTRY] = AssetBooks.encode(openings).toByteArray()
             texts[ENTRY_DETAILS] = details.toString().toByteArray()
         }
         val imageFiles = names.map { File(imagesDir, it) }
@@ -176,6 +220,7 @@ class BackupArchiveManager private constructor(
         var remaining = maxTotal - texts.values.sumOf { it.size }
         ZipOutputStream(output).use { zos ->
             for ((name, data) in texts) {
+                expected?.put(name, java.security.MessageDigest.getInstance("SHA-256").digest(data))
                 zos.putNextEntry(ZipEntry(name))
                 zos.write(data)
                 zos.closeEntry()
@@ -286,6 +331,7 @@ class BackupArchiveManager private constructor(
             var journalCount = 0
             store.runInTransaction {
                 expenses = mergeExpenses(records.drop(1), details, available.keys, ::imageUri)
+                texts[AssetBooks.ENTRY]?.let { store.restoreOpenings(AssetBooks.decode(it)) }
                 journalCount = mergeJournals(journals, available.keys, ::imageUri)
             }
             return BackupRestoreSummary(expenses, journalCount, added.size)
@@ -531,7 +577,7 @@ class BackupArchiveManager private constructor(
             Uri.fromFile(file).toString()
         } catch (_: RuntimeException) {
             // 纯 JVM 单元测试环境中 android.net.Uri 为未实现桩，回退为等价的 file:/// URI。
-            URI("file", "", file.absolutePath, null).toASCIIString()
+            URI("file", "", file.toURI().path, null).toASCIIString()
         }
     }
 }

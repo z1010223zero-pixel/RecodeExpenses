@@ -55,6 +55,7 @@ public class ExpenseRepository {
     }
 
     private final AppDatabase database;
+    private java.io.File legacyDir;
     private final TransactionRunner transactionRunner;
     private final CategoryDao categoryDao;
     private final ExpenseDao expenseDao;
@@ -66,6 +67,7 @@ public class ExpenseRepository {
 
     public ExpenseRepository(Context context) {
         database = DatabaseProvider.getDatabase(context);
+        legacyDir = context.getNoBackupFilesDir();
         transactionRunner = database::runInTransaction;
         categoryDao = database.categoryDao();
         expenseDao = database.expenseDao();
@@ -495,6 +497,7 @@ public class ExpenseRepository {
                 return;
             }
             String now = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date());
+            if (database != null) AssetBooks.INSTANCE.load(database, legacyDir);
             ledgerDao.renameLedger(id, normalized, now);
         });
     }
@@ -511,6 +514,10 @@ public class ExpenseRepository {
             Ledger target = ledgerDao.getLedgerById(targetLedgerId);
             if (source == null || target == null) {
                 throw new IllegalArgumentException("账本不存在");
+            }
+            if (database != null) AssetBooks.INSTANCE.load(database, legacyDir);
+            if (ledgerDao.getOpenings().stream().anyMatch(row -> row.ledgerId == id)) {
+                throw new IllegalArgumentException("该账本含账户期初余额，暂不支持删除合并");
             }
             if (source.getIsDefault() != 0) {
                 throw new IllegalArgumentException("默认账本不能删除");

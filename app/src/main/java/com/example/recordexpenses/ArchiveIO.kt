@@ -57,7 +57,7 @@ internal object ArchiveIO {
                 val name = entry.name
                 require(seen.add(name) && seen.size <= MAX_ENTRIES) { "备份条目重复或过多" }
                 when {
-                    (if (sync) name == "sync.json" else name in setOf("expenses.csv", "journals.json", "expenses-v2.json")) -> {
+                    (if (sync) name == "sync.json" else name in setOf("expenses.csv", "journals.json", "expenses-v2.json", AssetBooks.ENTRY)) -> {
                         val data = read(zip, minOf(MAX_TEXT, remaining))
                         remaining -= data.size
                         texts[name] = data.decodeToString(throwOnInvalidSequence = true)
