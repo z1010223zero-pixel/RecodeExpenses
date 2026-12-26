@@ -54,8 +54,8 @@ jobs:
             exit 1
           fi
 
-      - name: Run unit tests gate
-        run: ./gradlew --no-daemon -Dorg.gradle.jvmargs="-Xmx2400m" :app:testDebugUnitTest
+      - name: Run unit tests and lint gate
+        run: ./gradlew --no-daemon -Dorg.gradle.jvmargs="-Xmx2400m" :app:testDebugUnitTest :app:lintDebug
 
       - name: Decode signing keystore if secrets are configured
         id: signing

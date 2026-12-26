@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.WindowManager
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -23,7 +24,7 @@ class RecordExpensesApp : Application() {
     private val profileStore by lazy { ProfileStore(this) }
     private var lockActivityCount = 0
     private var lockPending = false
-    private var suppressLockOnNextStart = false
+    private var suppressLockExpiresAtMs = 0L
 
     private val screenOnReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -48,10 +49,13 @@ class RecordExpensesApp : Application() {
         // （旧实例先 onStop、新实例再 onStart）不会被误判为回到前台。
         ProcessLifecycleOwner.get().lifecycle.addObserver(LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_START) {
-                if (suppressLockOnNextStart) {
-                    // 应用内主动拉起系统选图/SAF/语音识别等外部 Activity 返回时免锁一次
-                    suppressLockOnNextStart = false
-                    return@LifecycleEventObserver
+                val expiresAt = suppressLockExpiresAtMs
+                if (expiresAt > 0L) {
+                    // 应用内主动拉起系统选图/SAF/语音识别等外部 Activity 返回时免锁一次（带 30 秒单调时钟 TTL 兜底）
+                    suppressLockExpiresAtMs = 0L
+                    if (SystemClock.elapsedRealtime() <= expiresAt) {
+                        return@LifecycleEventObserver
+                    }
                 }
                 if (shouldLock()) {
                     showLock()
@@ -124,9 +128,12 @@ class RecordExpensesApp : Application() {
          * 在主动拉起系统相册、文件选择器（SAF）、语音识别或系统设置页面前调用，
          * 避免用户选完返回应用时被 ProcessLifecycleOwner.ON_START 误判为后台切回而弹出 PIN 锁。
          */
+        private const val SUPPRESS_LOCK_TTL_MS = 30_000L
+
         @JvmStatic
         fun suppressNextForegroundLock(context: Context) {
-            (context.applicationContext as? RecordExpensesApp)?.suppressLockOnNextStart = true
+            (context.applicationContext as? RecordExpensesApp)?.suppressLockExpiresAtMs =
+                SystemClock.elapsedRealtime() + SUPPRESS_LOCK_TTL_MS
         }
     }
 }

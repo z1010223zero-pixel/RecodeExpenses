@@ -6,9 +6,11 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.util.Log
 import android.widget.RemoteViews
 import com.example.recordexpenses.ExpenseRepository
 import com.example.recordexpenses.NavigationActivity
+import com.example.recordexpenses.ProfileStore
 import com.example.recordexpenses.R
 import com.example.recordexpenses.RecordActivity
 import com.example.recordexpenses.domain.BudgetPolicy
@@ -19,9 +21,9 @@ import java.util.Calendar
 import java.util.Locale
 
 /**
- * 桌面快捷记账小组件（阶段八）：
- * 展示「今日支出 / 本月支出与预算状态」，提供「＋ 记一笔」与「🎤 语音记账」一键直达入口，
- * 满足上班族在手机桌面 1 秒启动记账的核心场景（PRD §1）。
+ * 桌面快捷记账小组件：
+ * 展示「今日支出 / 本月支出与预算状态」，提供「＋ 记一笔」与「语音记账」一键直达入口；
+ * 当用户开启金额隐藏或应用 PIN 锁时，桌面自动脱敏显示以防隐私泄露。
  */
 class QuickRecordWidgetProvider : AppWidgetProvider() {
 
@@ -30,10 +32,17 @@ class QuickRecordWidgetProvider : AppWidgetProvider() {
         appWidgetManager: AppWidgetManager,
         appWidgetIds: IntArray
     ) {
-        refreshWidgetsAsync(context.applicationContext, appWidgetManager, appWidgetIds)
+        val pendingResult = goAsync()
+        refreshWidgetsAsync(
+            context.applicationContext,
+            appWidgetManager,
+            appWidgetIds
+        ) { pendingResult.finish() }
     }
 
     companion object {
+        private const val TAG = "QuickRecordWidget"
+
         @JvmStatic
         fun updateAllWidgets(context: Context) {
             val appContext = context.applicationContext
@@ -49,57 +58,74 @@ class QuickRecordWidgetProvider : AppWidgetProvider() {
         private fun refreshWidgetsAsync(
             appContext: Context,
             appWidgetManager: AppWidgetManager,
-            appWidgetIds: IntArray
+            appWidgetIds: IntArray,
+            onComplete: (() -> Unit)? = null
         ) {
             CoroutineScope(Dispatchers.IO).launch {
                 try {
-                    val repo = ExpenseRepository(appContext)
-                    val now = Calendar.getInstance()
-                    val year = now.get(Calendar.YEAR)
-                    val month = now.get(Calendar.MONTH)
-                    val overview = repo.getMonthOverview(year, month)
+                    val profileStore = ProfileStore(appContext)
+                    val hideAmounts = profileStore.isDetailsAmountHidden() || profileStore.isSecurityEnabled()
+                    val todayText: String
+                    val subtitle: String
+                    if (hideAmounts) {
+                        todayText = "****"
+                        subtitle = if (profileStore.isSecurityEnabled()) {
+                            "已开启应用锁 · 点击记一笔"
+                        } else {
+                            "金额已隐藏 · 点击记一笔"
+                        }
+                    } else {
+                        val repo = ExpenseRepository(appContext)
+                        val now = Calendar.getInstance()
+                        val year = now.get(Calendar.YEAR)
+                        val month = now.get(Calendar.MONTH)
+                        val overview = repo.getMonthOverview(year, month)
 
-                    val dayRange = ExpenseRepository.createDayRange(now.time)
-                    val todayTotals = repo.getDailyIncomeExpense(
-                        overview.activeLedgerId,
-                        dayRange.start,
-                        dayRange.end
-                    )
-                    val todayExpense = todayTotals[1]
-                    val remainDays = BudgetPolicy.remainingDaysInMonth(year, month)
-                    val budgetStatus = BudgetPolicy.evaluate(
-                        overview.monthlyBudget,
-                        overview.expense,
-                        remainDays
-                    )
-
-                    val subtitle = when (budgetStatus.level) {
-                        BudgetPolicy.BudgetLevel.UNSET -> String.format(
-                            Locale.getDefault(),
-                            "%s · 本月支出 ¥%,.2f",
-                            overview.activeLedgerName,
-                            overview.expense
+                        val dayRange = ExpenseRepository.createDayRange(now.time)
+                        val todayTotals = repo.getDailyIncomeExpense(
+                            overview.activeLedgerId,
+                            dayRange.start,
+                            dayRange.end
                         )
-                        BudgetPolicy.BudgetLevel.OVER_BUDGET -> String.format(
-                            Locale.getDefault(),
-                            "本月支出 ¥%,.2f · 已超预算 ¥%,.0f",
+                        val todayExpense = todayTotals[1]
+                        val remainDays = BudgetPolicy.remainingDaysInMonth(year, month)
+                        val budgetStatus = BudgetPolicy.evaluate(
+                            overview.monthlyBudget,
                             overview.expense,
-                            Math.abs(budgetStatus.remaining)
+                            remainDays
                         )
-                        else -> String.format(
-                            Locale.getDefault(),
-                            "本月已用 %.0f%% · 预算剩余 ¥%,.0f",
-                            budgetStatus.usedPercent,
-                            budgetStatus.remaining
-                        )
+
+                        subtitle = when (budgetStatus.level) {
+                            BudgetPolicy.BudgetLevel.UNSET -> String.format(
+                                Locale.getDefault(),
+                                "%s · 本月支出 ¥%,.2f",
+                                overview.activeLedgerName,
+                                overview.expense
+                            )
+                            BudgetPolicy.BudgetLevel.OVER_BUDGET -> String.format(
+                                Locale.getDefault(),
+                                "本月支出 ¥%,.2f · 已超预算 ¥%,.0f",
+                                overview.expense,
+                                Math.abs(budgetStatus.remaining)
+                            )
+                            else -> String.format(
+                                Locale.getDefault(),
+                                "本月已用 %.0f%% · 预算剩余 ¥%,.0f",
+                                budgetStatus.usedPercent,
+                                budgetStatus.remaining
+                            )
+                        }
+                        todayText = String.format(Locale.getDefault(), "¥%,.2f", todayExpense)
                     }
-                    val todayText = String.format(Locale.getDefault(), "¥%,.2f", todayExpense)
 
                     for (widgetId in appWidgetIds) {
                         val views = buildRemoteViews(appContext, todayText, subtitle)
                         appWidgetManager.updateAppWidget(widgetId, views)
                     }
-                } catch (_: Exception) {
+                } catch (error: Exception) {
+                    Log.w(TAG, "Failed to refresh quick record widget", error)
+                } finally {
+                    onComplete?.invoke()
                 }
             }
         }
