@@ -549,6 +549,12 @@ public class ExpenseRepository {
         records.saveExpenseImages(expenseId, uris);
     }
 
+    public List<Expense> getExpensesForLedger(long ledgerId) {
+        return ledgerId == ALL_LEDGERS_ID
+                ? expenseDao.getAllExpenses()
+                : expenseDao.getAllExpensesByLedger(ledgerId);
+    }
+
     public List<ExpenseImage> listExpenseImages(long expenseId) {
         return records.listExpenseImages(expenseId);
     }

@@ -19,16 +19,23 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items as lazyRowItems
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
@@ -39,6 +46,7 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.LocalOffer
 import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -49,25 +57,32 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.recordexpenses.CategoryCatalog
 import com.example.recordexpenses.R
 import com.example.recordexpenses.domain.AiEntryPolicy
+import com.example.recordexpenses.domain.CategoryHierarchy
 import com.example.recordexpenses.model.Category
 import com.example.recordexpenses.model.Ledger
 import com.example.recordexpenses.ui.common.CategoryBadge
@@ -92,7 +107,6 @@ fun RecordScreen(
         receiptUris: List<String>,
         panelVisible: Boolean,
         snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
-        noteDialogVisible: Boolean,
         tagsDialogVisible: Boolean,
         receiptOcrDialogVisible: Boolean = false,
         aiDialogVisible: Boolean,
@@ -107,9 +121,8 @@ fun RecordScreen(
         onCycleAccount: () -> Unit = {},
         onPickDateTime: () -> Unit = {},
         onSaveAndContinue: () -> Unit = {},
-        onNoteClick: () -> Unit,
-        onNoteConfirm: (String) -> Unit,
-        onNoteDismiss: () -> Unit,
+        onNoteChange: (String) -> Unit,
+        onNoteDone: () -> Unit = {},
         onTagsClick: () -> Unit,
         onTagsConfirm: (String) -> Unit,
         onTagsDismiss: () -> Unit,
@@ -130,7 +143,27 @@ fun RecordScreen(
         onDone: () -> Unit
 ) {
     val density = LocalDensity.current
+    val focusManager = LocalFocusManager.current
     var panelHeightPx by remember { mutableIntStateOf(0) }
+    var categoryQuery by remember { mutableStateOf("") }
+    var selectedGroup by remember { mutableStateOf(CategoryHierarchy.GROUP_ALL) }
+
+    LaunchedEffect(currentType) {
+        categoryQuery = ""
+        selectedGroup = CategoryHierarchy.GROUP_ALL
+    }
+
+    val groupTabs = remember(currentType) {
+        listOf(CategoryHierarchy.GROUP_ALL) + CategoryHierarchy.groupNames(currentType)
+    }
+    val sections = remember(categories, currentType, categoryQuery, selectedGroup) {
+        CategoryHierarchy.organize(
+            categories = categories,
+            type = currentType,
+            query = categoryQuery,
+            selectedGroup = selectedGroup
+        )
+    }
 
     Box(
             modifier = Modifier
@@ -144,30 +177,156 @@ fun RecordScreen(
                     onCancel = onCancel
             )
             if (currentType != 2) {
-                LazyVerticalGrid(
-                        columns = GridCells.Fixed(4),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                        contentPadding = PaddingValues(
-                                start = 16.dp,
-                                end = 16.dp,
-                                top = 12.dp,
-                                bottom = with(density) {
-                                    if (panelVisible && panelHeightPx > 0) {
-                                        panelHeightPx.toDp() + 16.dp
-                                    } else {
-                                        24.dp
-                                    }
-                                }
-                        ),
-                        modifier = Modifier.weight(1f)
+                // 分类搜索框
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
                 ) {
-                    items(categories, key = { it.name }) { category ->
-                        CategoryGridCell(
-                                category = category,
-                                selected = category.name == selectedCategoryName,
-                                onClick = { onCategoryClick(category) }
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Search,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
                         )
+                        Spacer(Modifier.width(8.dp))
+                        Box(modifier = Modifier.weight(1f)) {
+                            if (categoryQuery.isEmpty()) {
+                                Text(
+                                    "搜索分类或大类，如 餐饮、交通、数码...",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            BasicTextField(
+                                value = categoryQuery,
+                                onValueChange = { categoryQuery = it },
+                                singleLine = true,
+                                textStyle = TextStyle(
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontSize = 13.sp
+                                ),
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        if (categoryQuery.isNotEmpty()) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = "清空搜索",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .clip(CircleShape)
+                                    .clickable { categoryQuery = "" }
+                            )
+                        }
+                    }
+                }
+
+                // 一级分类筛选栏
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    lazyRowItems(groupTabs, key = { it }) { group ->
+                        val active = selectedGroup == group
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (active) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                            },
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable { selectedGroup = group }
+                        ) {
+                            Text(
+                                text = group,
+                                color = if (active) {
+                                    MaterialTheme.colorScheme.onPrimary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                fontSize = 12.sp,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (sections.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "未找到匹配「$categoryQuery」的分类",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 13.sp
+                        )
+                    }
+                } else {
+                    val showSectionHeaders = selectedGroup == CategoryHierarchy.GROUP_ALL || categoryQuery.isNotBlank()
+                    LazyVerticalGrid(
+                            columns = GridCells.Fixed(4),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            contentPadding = PaddingValues(
+                                    start = 16.dp,
+                                    end = 16.dp,
+                                    top = 8.dp,
+                                    bottom = with(density) {
+                                        if (panelVisible && panelHeightPx > 0) {
+                                            panelHeightPx.toDp() + 16.dp
+                                        } else {
+                                            24.dp
+                                        }
+                                    }
+                            ),
+                            modifier = Modifier.weight(1f)
+                    ) {
+                        for (section in sections) {
+                            if (showSectionHeaders) {
+                                item(
+                                    key = "hdr_${section.groupName}",
+                                    span = { GridItemSpan(maxLineSpan) }
+                                ) {
+                                    Text(
+                                        text = section.groupName,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(top = 6.dp, bottom = 2.dp, start = 2.dp)
+                                    )
+                                }
+                            }
+                            items(section.items, key = { "${section.groupName}_${it.name}" }) { category ->
+                                CategoryGridCell(
+                                        category = category,
+                                        selected = category.name == selectedCategoryName,
+                                        onClick = {
+                                            focusManager.clearFocus()
+                                            onCategoryClick(category)
+                                        }
+                                )
+                            }
+                        }
                     }
                 }
             } else {
@@ -204,7 +363,8 @@ fun RecordScreen(
                     onCycleAccount = onCycleAccount,
                     onPickDateTime = onPickDateTime,
                     onSaveAndContinue = onSaveAndContinue,
-                    onNoteClick = onNoteClick,
+                    onNoteChange = onNoteChange,
+                    onNoteDone = onNoteDone,
                     onReceiptClick = onReceiptClick,
                     onTagsClick = onTagsClick,
                     onVoiceClick = onVoiceClick,
@@ -224,16 +384,6 @@ fun RecordScreen(
                 .align(Alignment.TopCenter)
                 .statusBarsPadding()
                 .padding(top = 64.dp, start = 16.dp, end = 16.dp)
-        )
-    }
-
-    if (noteDialogVisible) {
-        TextInputDialog(
-                title = stringResource(R.string.note_title),
-                initialValue = noteText,
-                placeholder = stringResource(R.string.note_hint),
-                onDismiss = onNoteDismiss,
-                onConfirm = onNoteConfirm
         )
     }
 
@@ -555,7 +705,8 @@ private fun AmountPanel(
         onCycleAccount: () -> Unit,
         onPickDateTime: () -> Unit,
         onSaveAndContinue: () -> Unit,
-        onNoteClick: () -> Unit,
+        onNoteChange: (String) -> Unit,
+        onNoteDone: () -> Unit,
         onReceiptClick: () -> Unit,
         onTagsClick: () -> Unit,
         onVoiceClick: () -> Unit,
@@ -578,6 +729,7 @@ private fun AmountPanel(
         Column(
             modifier = Modifier
                 .navigationBarsPadding()
+                    .imePadding()
                 .padding(top = 8.dp)
         ) {
             Box(
@@ -672,13 +824,11 @@ private fun AmountPanel(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val noteFocusManager = LocalFocusManager.current
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable(onClick = onNoteClick)
+                    modifier = Modifier.weight(1f)
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -691,15 +841,47 @@ private fun AmountPanel(
                             modifier = Modifier.size(15.dp)
                         )
                         Spacer(Modifier.width(6.dp))
-                        Text(
-                                if (noteText.isEmpty()) stringResource(R.string.add_note_hint)
-                                else stringResource(R.string.note_prefix, noteText),
-                                color = if (noteText.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant
-                                else MaterialTheme.colorScheme.onSurface,
-                                fontSize = 13.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                        )
+                        Box(modifier = Modifier.weight(1f)) {
+                            if (noteText.isEmpty()) {
+                                Text(
+                                    stringResource(R.string.add_note_hint),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            BasicTextField(
+                                value = noteText,
+                                onValueChange = onNoteChange,
+                                singleLine = true,
+                                textStyle = TextStyle(
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontSize = 13.sp
+                                ),
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                keyboardActions = KeyboardActions(
+                                    onDone = {
+                                        noteFocusManager.clearFocus()
+                                        onNoteDone()
+                                    }
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        if (noteText.isNotEmpty()) {
+                            Spacer(Modifier.width(4.dp))
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = "清空备注",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .size(15.dp)
+                                    .clip(CircleShape)
+                                    .clickable { onNoteChange("") }
+                            )
+                        }
                     }
                 }
                 Surface(
