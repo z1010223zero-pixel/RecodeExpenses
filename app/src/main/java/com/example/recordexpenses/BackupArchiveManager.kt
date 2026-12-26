@@ -577,7 +577,7 @@ class BackupArchiveManager private constructor(
             Uri.fromFile(file).toString()
         } catch (_: RuntimeException) {
             // 纯 JVM 单元测试环境中 android.net.Uri 为未实现桩，回退为等价的 file:/// URI。
-            URI("file", "", file.absolutePath, null).toASCIIString()
+            URI("file", "", file.toURI().path, null).toASCIIString()
         }
     }
 }
