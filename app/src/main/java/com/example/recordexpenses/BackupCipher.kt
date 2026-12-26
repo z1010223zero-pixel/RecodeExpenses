@@ -3,6 +3,7 @@ package com.example.recordexpenses
 import com.example.recordexpenses.domain.Pbkdf2Sha256
 import com.google.crypto.tink.subtle.AesGcmHkdfStreaming
 import java.io.DataInputStream
+import java.io.EOFException
 import java.io.InputStream
 import java.io.OutputStream
 import java.security.GeneralSecurityException
@@ -13,8 +14,8 @@ import javax.crypto.spec.SecretKeySpec
 
 internal object BackupCipher {
     private const val ROUNDS = 600_000
-    private val magic = "REBK0001".toByteArray()
-    val streamMagic = "REBK0002".toByteArray()
+    private val magic = "REBK0001".toByteArray(Charsets.US_ASCII)
+    val streamMagic = "REBK0002".toByteArray(Charsets.US_ASCII)
     private val random = SecureRandom()
     const val MAX_BYTES = ArchiveIO.MAX_ZIP + 8 + 16 + 12 + 16
 
@@ -39,7 +40,11 @@ internal object BackupCipher {
 
     fun decryptingStream(input: InputStream, password: String): InputStream {
         val header = ByteArray(24)
-        DataInputStream(input).readFully(header)
+        try {
+            DataInputStream(input).readFully(header)
+        } catch (error: EOFException) {
+            throw IllegalArgumentException("备份口令错误或文件损坏，未导入数据", error)
+        }
         require(header.copyOf(8).contentEquals(streamMagic)) { "备份版本不支持" }
         return streaming(password, header.copyOfRange(8, 24)).newDecryptingStream(input, header)
     }

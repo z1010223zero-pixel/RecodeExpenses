@@ -305,8 +305,8 @@ public class DatabaseProvider {
         SEED_EXECUTOR.execute(() -> {
             try {
                 new com.example.recordexpenses.ExpenseRepository(context).purgeExpired();
-            } catch (Exception ignored) {
-                // 清理失败不影响主流程
+            } catch (Exception e) {
+                android.util.Log.w("DatabaseProvider", "Failed to purge expired recycle bin items", e);
             }
         });
     }
@@ -419,8 +419,8 @@ public class DatabaseProvider {
                 }
             });
             prefs.edit().putString(KEY_RESYNCED_ICON_IDS, currentSignature).apply();
-        } catch (Exception ignored) {
-            // 重同步失败不影响主流程，下次启动会再次尝试
+        } catch (Exception e) {
+            android.util.Log.w("DatabaseProvider", "Failed to resync drifted category icons", e);
         }
     }
 

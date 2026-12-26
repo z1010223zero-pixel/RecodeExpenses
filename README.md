@@ -2,7 +2,7 @@
 
 ![RecordExpenses](docs/assets/social-preview.png)
 
-# RecordExpenses (`v1.3.0-rc6`)
+# RecordExpenses (`v1.3.0-rc7`)
 
 **Privacy-First Android Personal Finance & Light Journal — Jetpack Compose M3, Room v10 Integer Cents, On-Device Chinese Receipt OCR, Tink Streaming AEAD Backup & BYOC WebDAV/S3 Cloud Sync**
 
@@ -20,7 +20,7 @@
 ---
 
 > **Fast daily expense tracking paired with a calm timeline journal — no mandatory account, no proprietary backend, integer-cents Room persistence, Tink streaming encryption, and BYOC cloud sync you own.**
-> Current build **`1.3.0-rc6`** (`versionCode = 8`, Room Schema **v10**) is an open release candidate for internal and early-adopter testing; see [Release Readiness](doc/release-readiness.md) for verified scope and remaining GA checks.
+> Current build **`1.3.0-rc7`** (`versionCode = 9`, Room Schema **v10**) is an open release candidate for internal and early-adopter testing; see [Release Readiness](doc/release-readiness.md) for verified scope and remaining GA checks.
 
 **RC6 data integrity check:** In Settings, locate invalid receipt and journal references by date, category and ID. Restore a missing file from the same cloud record, choose a replacement or confirm removing one reference. Edits propagate at the next sync. Keep originals after a partial backup and export again after repair.
 
@@ -96,7 +96,7 @@ flowchart LR
 2. Verify the SHA-256 checksum and APK signature before installing:
    ```bash
    sha256sum -c SHA256SUMS.txt --ignore-missing
-   apksigner verify --verbose --print-certs RecordExpenses-v1.3.0-rc6-release.apk
+   apksigner verify --verbose --print-certs RecordExpenses-v1.3.0-rc7-release.apk
    ```
 3. Install on Android 7.0+ (API 24–36). Note that the debug package uses the `.debug` applicationId suffix so it installs alongside the release package without sharing data.
 
@@ -135,10 +135,10 @@ Place `keystore.properties` and your `.jks` in the repo root (both gitignored) o
 
 ## Privacy, Data Boundaries & Known Limitations
 
-- **Pre-Release Candidate Scope (`1.3.0-rc6`)**: Intended for internal/early-adopter testing; not yet cleared for commercial paid distribution. See [Release Readiness](doc/release-readiness.md) for full test evidence.
+- **Pre-Release Candidate Scope (`1.3.0-rc7`)**: Intended for internal/early-adopter testing; not yet cleared for commercial paid distribution. See [Release Readiness](doc/release-readiness.md) for full test evidence.
 - **ML Kit & Optional Network Services**: Receipt OCR uses the bundled Chinese ML Kit model; images and extracted text are processed locally, while Google ML Kit SDK may transmit usage and performance metrics per [ML Kit Terms](https://developers.google.com/ml-kit/terms) — therefore this app should **not** be described as 100% network-silent. Optional AI parsing, system speech recognition, and WebDAV/S3 sync only connect when explicitly configured and triggered. Settings provides storage paths, network disclosures, and a system Clear Data entry.
 - **Backup Scope & Limits**: Local `.rebk` (`REBK0002`) enforces 512 MiB decompressed total, 8 MiB per text entry, and 4,096 entries; cloud `.sync-v1` still uses the RC2 archive format (32 MiB compressed / 64 MiB decompressed cap). Backups exclude budgets, reminders, recycle bin, unused empty ledgers, custom category definitions, and app settings. The local Room database is not SQLCipher-encrypted.
-- **Pending GA Validation**: Multi-version physical device coverage (Android 7/13/15/16) including `1.3.0-rc5` → `rc6` in-place upgrades, tilted/glare real-world receipt OCR, near-512 MiB low-storage backup recovery, live WebDAV/S3 strong-ETag conditional-write (`If-Match` / `If-None-Match`) verification, and per-item conflict resolution UI remain on the GA checklist. Some secondary UI/CSV/statistics interfaces still pass `Double` wrappers over the integer-cents database.
+- **Pending GA Validation**: Multi-version physical device coverage (Android 7/13/15/16) including `1.3.0-rc5` → `rc6` in-place upgrades, tilted/glare real-world receipt OCR, near-512 MiB low-storage backup recovery, and live WebDAV/S3 strong-ETag conditional-write (`If-Match` / `If-None-Match`) verification remain on the GA checklist. Some secondary UI/CSV/statistics interfaces still pass `Double` wrappers over the integer-cents database.
 
 ---
 
@@ -213,11 +213,11 @@ MIT — see [LICENSE](LICENSE).
 
 使用同包名、同签名的新版 APK 覆盖安装，保留应用数据。Room 9 → 10 新增 asset_openings 表，不重写历史账单。首次打开「我的」或导出完整备份时，应用从旧版私有文件 bee-data.json 中读取蜜蜂账本的期初余额。已有期初余额时跳过导入，原始文件保留。净资产按人民币分计算，未指定账户的收支及转入款归入默认账户。
 
-换机或清除数据前，请先用新版导出加密完整备份并妥善保存口令。新版完整备份包含 assets-v1.json，恢复遇到同名账本期初余额冲突时会取消本次恢复。旧版备份、CSV 和多设备云同步不含期初余额。请勿降级或卸载后再安装。
+换机或清除数据前，请先用新版导出加密完整备份并妥善保存口令。新版完整备份包含 assets-v1.json，恢复遇到同名账本期初余额冲突时会取消本次恢复。旧版备份和 CSV 不含期初余额；新版完整备份（`assets-v1.json`）及 WebDAV/S3 多设备云同步均已包含期初余额。请勿降级或卸载后再安装。
 
 ### Google Drive 每日快照
 
-在设置中先保存备份口令，再开启 Google Drive 每日加密备份。正式签名和包名必须与 Google Cloud 的 Android OAuth 客户端匹配，需 Google Play 服务与 Drive API。授权范围仅为 drive.file。应用会在「我的云端硬盘」创建「记账助手 · 每日加密备份」私有目录。
+在设置中先保存备份口令，再开启 Google Drive 每日加密备份。正式签名和包名必须与 Google Cloud 的 Android OAuth 客户端匹配，需 Google Play 服务与 Drive API。授权范围仅为 drive.file。应用会在「我的云端硬盘」创建「记账助手 · 每日加密备份」私有目录。仅在用户主动启用该功能时，应用才会通过 Google Play Services Auth 申请 `drive.file` 授权并与 Google Drive API 通信；未启用时不发起任何 Google 网络请求。
 
 WorkManager 每 6 小时检查一次本地日期，首次运行即备份，每个自然日生成一份。系统休眠、后台限制可能推迟执行。手动「立即新增备份」另存新版本。导出后先解密校验，上传采用新建文件，逐份核对所有权、共享状态、目录和 SHA-256 后才移除本机队列副本。失败保留密文，后续任务补传。暂停不会清空队列或删除历史。请关注上次成功时间和云盘空间，不要共享或删除目标目录。
 

@@ -15,8 +15,13 @@ def envKeystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
 def envKeystorePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
 def envKeyAlias = System.getenv("ANDROID_KEY_ALIAS")
 def envKeyPassword = System.getenv("ANDROID_KEY_PASSWORD")
-def hasEnvSigning = envKeystorePath && envKeystorePassword && envKeyAlias && envKeyPassword
-def hasFileSigning = keystorePropertiesFile.exists()
+def hasEnvSigning = [envKeystorePath, envKeystorePassword, envKeyAlias, envKeyPassword]
+    .every { it != null && !it.toString().trim().isEmpty() }
+def hasFileSigning = keystorePropertiesFile.exists() &&
+    ['storeFile', 'storePassword', 'keyAlias', 'keyPassword'].every { key ->
+        def value = keystoreProperties.getProperty(key)
+        value != null && !value.trim().isEmpty()
+    }
 
 android {
     namespace 'com.example.recordexpenses'
@@ -106,11 +111,11 @@ dependencies {
     implementation 'androidx.compose.material:material-icons-extended'
     implementation 'androidx.activity:activity-compose:1.9.0'
 
-    // ViewModel + 协程
-    implementation 'androidx.lifecycle:lifecycle-viewmodel-ktx:2.6.2'
-    implementation 'androidx.lifecycle:lifecycle-runtime-ktx:2.6.2'
+    // ViewModel + 协程（与 lifecycle-runtime-compose 统一为 2.8.7）
+    implementation 'androidx.lifecycle:lifecycle-viewmodel-ktx:2.8.7'
+    implementation 'androidx.lifecycle:lifecycle-runtime-ktx:2.8.7'
     // 进程级前台判定（启动密码闸门）
-    implementation 'androidx.lifecycle:lifecycle-process:2.6.2'
+    implementation 'androidx.lifecycle:lifecycle-process:2.8.7'
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3'
 
     // 提醒调度

@@ -83,6 +83,7 @@ class CloudSyncWorker(
                 .build()
             val request = OneTimeWorkRequestBuilder<CloudSyncWorker>()
                 .setConstraints(constraints)
+                .setInitialDelay(15, TimeUnit.SECONDS)
                 .build()
             WorkManager.getInstance(appContext)
                 .enqueueUniqueWork(
