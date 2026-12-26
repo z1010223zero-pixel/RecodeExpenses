@@ -41,6 +41,24 @@ class CloudSyncManager(context: Context) {
             return result
         }
         internal val syncLock = Any()
+
+        internal fun encodeOpening(opening: Opening): String {
+            val sortedCents = org.json.JSONObject()
+            opening.cents.keys.sorted().forEach { acct ->
+                sortedCents.put(acct, opening.cents.getValue(acct))
+            }
+            return org.json.JSONObject()
+                .put("default", opening.fallback)
+                .put("cents", sortedCents)
+                .toString()
+        }
+
+        internal fun decodeOpening(json: String): Opening {
+            val obj = org.json.JSONObject(json)
+            val centsObj = obj.getJSONObject("cents")
+            val cents = centsObj.keys().asSequence().associateWith { centsObj.getLong(it) }
+            return Opening(obj.getString("default"), cents)
+        }
     }
 
     data class SyncOutcome(
@@ -86,16 +104,39 @@ class CloudSyncManager(context: Context) {
             val remotePayload = if (bytes == null) SyncArchive.Payload(emptyMap()) else archive.unpackPayload(bytes, password)
             val remote = remotePayload.rows
             val localOpenings = book.readOpenings()
-            val mergedOpenings = mergeAssetOpenings(localOpenings, remotePayload.openings)
             val before = book.prepare(remote)
             val merged = mutableMapOf<String, String>()
             val conflicts = mutableListOf<String>()
+            val conflictLocal = before.rows.toMutableMap()
+            val conflictRemote = remote.toMutableMap()
             for (key in before.rows.keys + remote.keys) {
                 val row = SyncMerge.choose(before.links[key]?.base, before.rows[key], remote[key])
                 if (row == null) conflicts.add(key) else merged[key] = row
             }
-            merged.putAll(ConflictResolver.resolve(scope, conflicts, before.rows, remote,
-                if (push) decision else null))
+            val mergedOpenings = linkedMapOf<String, Opening>()
+            for (ledger in (localOpenings.keys + remotePayload.openings.keys).sorted()) {
+                val localOpening = localOpenings[ledger]
+                val remoteOpening = remotePayload.openings[ledger]
+                when {
+                    localOpening == null -> mergedOpenings[ledger] = requireNotNull(remoteOpening)
+                    remoteOpening == null || localOpening == remoteOpening -> mergedOpenings[ledger] = localOpening
+                    else -> {
+                        val key = "o:$ledger"
+                        conflicts.add(key)
+                        conflictLocal[key] = encodeOpening(localOpening)
+                        conflictRemote[key] = encodeOpening(remoteOpening)
+                    }
+                }
+            }
+            val resolved = ConflictResolver.resolve(scope, conflicts, conflictLocal, conflictRemote,
+                if (push) decision else null)
+            for ((key, value) in resolved) {
+                if (key.startsWith("o:")) {
+                    mergedOpenings[key.removePrefix("o:")] = decodeOpening(value)
+                } else {
+                    merged[key] = value
+                }
+            }
             if (push && (bytes == null || merged != remote || mergedOpenings != remotePayload.openings)) {
                 upload(archive.pack(merged, password, mergedOpenings))
             }

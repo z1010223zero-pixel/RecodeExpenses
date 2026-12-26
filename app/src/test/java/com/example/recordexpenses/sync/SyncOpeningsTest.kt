@@ -45,6 +45,7 @@ class SyncOpeningsTest {
             return id
         }
         override fun openings(): List<AssetOpening> = openingRows.toList()
+        override fun deleteOpeningsByLedgerId(ledgerId: Long) { openingRows.removeAll { it.ledgerId == ledgerId } }
         override fun insertOpenings(rows: List<AssetOpening>) { openingRows.addAll(rows) }
         override fun allExpenses(): List<Expense> = emptyList()
         override fun insertExpense(expense: Expense): Long = 0L
@@ -134,6 +135,53 @@ class SyncOpeningsTest {
                 book.readOpenings()
             }
             assertTrue(err.message.orEmpty().contains("默认账户"))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun conflictResolverFormatsAndResolvesOpeningConflict() {
+        val local = Opening("现金", mapOf("现金" to 10000L, "银行卡" to 20000L))
+        val remote = Opening("现金", mapOf("现金" to 15000L, "银行卡" to 20000L))
+        val key = "o:个人账本"
+        val localMap = mapOf(key to CloudSyncManager.encodeOpening(local))
+        val remoteMap = mapOf(key to CloudSyncManager.encodeOpening(remote))
+
+        val conflict = assertThrows(SyncConflict::class.java) {
+            ConflictResolver.resolve("scope-open", listOf(key), localMap, remoteMap, null)
+        }
+        assertEquals(1, conflict.items.size)
+        assertTrue(conflict.items[0].local.contains("期初余额 · 个人账本"))
+        assertTrue(conflict.items[0].local.contains("100.00"))
+        assertTrue(conflict.items[0].remote.contains("150.00"))
+
+        val resolved = ConflictResolver.resolve(
+            "scope-open",
+            listOf(key),
+            localMap,
+            remoteMap,
+            ConflictDecision(conflict.token, mapOf(key to VersionChoice.CLOUD))
+        )
+        assertEquals(remote, CloudSyncManager.decodeOpening(resolved.getValue(key)))
+    }
+
+    @Test
+    fun commitReplacesExistingOpeningsWhenConflictResolvedToCloud() {
+        val dir = Files.createTempDirectory("sync-book-update-openings").toFile()
+        try {
+            val store = FakeSyncStore()
+            val book = SyncBook(store, dir, "scope-upd")
+            val first = mapOf("个人账本" to Opening("现金", mapOf("现金" to 10000L)))
+            val before1 = book.prepare(emptyMap())
+            book.commit(before1, emptyMap(), emptyMap(), first)
+            assertEquals(first, book.readOpenings())
+
+            val updated = mapOf("个人账本" to Opening("银行卡", mapOf("现金" to 15000L, "银行卡" to 50000L)))
+            val before2 = book.prepare(emptyMap())
+            book.commit(before2, emptyMap(), emptyMap(), updated)
+            assertEquals(updated, book.readOpenings())
+            assertEquals(2, store.openingRows.size)
         } finally {
             dir.deleteRecursively()
         }

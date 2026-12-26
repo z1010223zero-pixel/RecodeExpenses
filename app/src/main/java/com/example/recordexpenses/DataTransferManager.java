@@ -189,7 +189,7 @@ public class DataTransferManager {
                 if (expense.getDate() == null) {
                     continue;
                 }
-                writer.write(exportLine(expense, dateFormat, ledgers));
+                writer.write(exportLine(expense, dateFormat, ledgers, true));
                 writer.newLine();
                 count++;
             }
@@ -212,7 +212,7 @@ public class DataTransferManager {
             if (expense.getDate() == null) {
                 continue;
             }
-            sb.append(exportLine(expense, dateFormat, ledgers)).append("\n");
+            sb.append(exportLine(expense, dateFormat, ledgers, false)).append("\n");
         }
         return sb.toString();
     }
@@ -266,14 +266,14 @@ public class DataTransferManager {
         return result;
     }
 
-    /** 单行序列化：输出 7 列（日期,分类,类型,金额,备注,账本,标签）。 */
-    private String exportLine(Expense expense, SimpleDateFormat dateFormat, Map<Long, String> ledgers) {
-        String category = escapeCsv(expense.getCategory());
+    /** 单行序列化：输出 7 列（日期,分类,类型,金额,备注,账本,标签）。guardFormulas=true 用于外部表格导出防公式注入。 */
+    private String exportLine(Expense expense, SimpleDateFormat dateFormat, Map<Long, String> ledgers, boolean guardFormulas) {
+        String category = escapeCsv(expense.getCategory(), guardFormulas);
         String type;
         String note = expense.getNote() == null ? "" : expense.getNote().trim();
         if (expense.getType() == ExpenseRepository.TYPE_INCOME) {
             type = TYPE_INCOME;
-            note = escapeCsv(note);
+            note = escapeCsv(note, guardFormulas);
         } else if (expense.getType() == CsvExpenseParser.TYPE_TRANSFER) {
             type = CsvExpenseParser.TYPE_TRANSFER_TEXT;
             String targetName = ledgers.get(expense.getToLedgerId());
@@ -281,14 +281,14 @@ public class DataTransferManager {
                     ? note
                     : (CsvExpenseParser.TRANSFER_NOTE_PREFIX + targetName
                         + (note.isEmpty() ? "" : " " + note));
-            note = escapeCsv(transferNote.trim());
+            note = escapeCsv(transferNote.trim(), guardFormulas);
         } else {
             type = TYPE_EXPENSE;
-            note = escapeCsv(note);
+            note = escapeCsv(note, guardFormulas);
         }
         String ledgerName = ledgers.get(expense.getLedgerId());
-        String escapedLedger = escapeCsv(ledgerName == null ? "" : ledgerName);
-        String escapedTags = escapeCsv(expense.getTags() == null ? "" : expense.getTags());
+        String escapedLedger = escapeCsv(ledgerName == null ? "" : ledgerName, guardFormulas);
+        String escapedTags = escapeCsv(expense.getTags() == null ? "" : expense.getTags(), guardFormulas);
         return dateFormat.format(expense.getDate()) + "," + category + "," + type + ","
                 + expense.getAmount() + "," + note + "," + escapedLedger + "," + escapedTags;
     }
@@ -561,11 +561,17 @@ public class DataTransferManager {
         return text;
     }
 
-    private String escapeCsv(String value) {
+    static String escapeCsv(String value, boolean guardFormulas) {
         if (value == null) {
             return "";
         }
         String normalized = value.replace("\r\n", "\n").replace("\r", "\n").trim();
+        if (guardFormulas && !normalized.isEmpty()) {
+            char first = normalized.charAt(0);
+            if (first == '=' || first == '+' || first == '-' || first == '@' || first == '\t') {
+                normalized = "'" + normalized;
+            }
+        }
         if (normalized.contains(",") || normalized.contains("\"") || normalized.contains("\n")) {
             return "\"" + normalized.replace("\"", "\"\"") + "\"";
         }

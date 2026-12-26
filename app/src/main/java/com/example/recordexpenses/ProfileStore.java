@@ -27,6 +27,7 @@ public class ProfileStore implements LedgerPreferences {
     private static final String KEY_PIN_HASH = "pin_hash";
     private static final String KEY_PIN_FAIL_COUNT = "pin_fail_count";
     private static final String KEY_PIN_LOCKOUT_UNTIL = "pin_lockout_until";
+    private static final String KEY_PIN_LOCKOUT_ELAPSED_UNTIL = "pin_lockout_elapsed_until";
     private static final String KEY_AI_ENDPOINT = "ai_endpoint";
     private static final String KEY_AI_MODEL = "ai_model";
     private static final String KEY_AI_API_KEY = "ai_api_key";
@@ -191,6 +192,14 @@ public class ProfileStore implements LedgerPreferences {
 
     public void setPinLockoutUntil(long lockoutUntil) {
         securePreferences.edit().putLong(KEY_PIN_LOCKOUT_UNTIL, lockoutUntil).apply();
+    }
+
+    public long getPinLockoutElapsedUntil() {
+        return securePreferences.getLong(KEY_PIN_LOCKOUT_ELAPSED_UNTIL, 0L);
+    }
+
+    public void setPinLockoutElapsedUntil(long lockoutElapsedUntil) {
+        securePreferences.edit().putLong(KEY_PIN_LOCKOUT_ELAPSED_UNTIL, lockoutElapsedUntil).apply();
     }
 
     public String getAiEndpoint() {
