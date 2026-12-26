@@ -1,6 +1,7 @@
 package com.example.recordexpenses.sync
 
 import com.example.recordexpenses.ArchiveIO
+import com.example.recordexpenses.AssetBooks
 import com.example.recordexpenses.BackupArchiveManager
 import com.example.recordexpenses.database.AppDatabase
 import com.example.recordexpenses.Opening
@@ -28,8 +29,13 @@ internal class SyncBook internal constructor(
     private val legacyScope: String? = null
 ) {
 
-    constructor(db: AppDatabase, directory: File, scope: String, legacyScope: String? = null) :
-        this(RoomStore(db), directory, scope, legacyScope)
+    constructor(
+        db: AppDatabase,
+        directory: File,
+        scope: String,
+        legacyScope: String? = null,
+        legacyOpeningsDir: File? = null
+    ) : this(RoomStore(db, legacyOpeningsDir), directory, scope, legacyScope)
 
     data class Link(val id: Long, val base: String?)
     data class Snapshot(val links: Map<String, Link>, val rows: Map<String, String>)
@@ -56,11 +62,12 @@ internal class SyncBook internal constructor(
         fun journalImagesByJournalIds(journalIds: List<Long>): List<JournalImage>
         fun deleteJournalImagesByJournalId(journalId: Long)
         fun insertJournalImage(image: JournalImage)
+        fun prepareLegacyOpenings() {}
         fun openings(): List<AssetOpening> = emptyList()
         fun insertOpenings(rows: List<AssetOpening>) {}
     }
 
-    private class RoomStore(private val db: AppDatabase) : Store {
+    private class RoomStore(private val db: AppDatabase, private val legacyOpeningsDir: File? = null) : Store {
         override fun <T> runInTransaction(block: () -> T): T =
             db.runInTransaction(Callable { block() })
 
@@ -70,6 +77,11 @@ internal class SyncBook internal constructor(
         override fun allLedgers(): List<Ledger> = db.ledgerDao().allLedgers
         override fun defaultLedger(): Ledger? = db.ledgerDao().defaultLedger
         override fun insertLedger(ledger: Ledger): Long = db.ledgerDao().insertLedger(ledger)
+        override fun prepareLegacyOpenings() {
+            if (legacyOpeningsDir != null) {
+                AssetBooks.load(db, legacyOpeningsDir)
+            }
+        }
         override fun openings(): List<AssetOpening> = db.ledgerDao().openings
         override fun insertOpenings(rows: List<AssetOpening>) = db.ledgerDao().insertOpenings(rows)
         override fun allExpenses(): List<Expense> = db.expenseDao().allExpenses
@@ -190,7 +202,12 @@ internal class SyncBook internal constructor(
     }
 
     /** 网络请求期间有本地写入时，拒绝用旧快照覆盖；下一轮按原基线重试。 */
-    fun commit(before: Snapshot, merged: Map<String, String>, accepted: Map<String, String>) {
+    fun commit(
+        before: Snapshot,
+        merged: Map<String, String>,
+        accepted: Map<String, String>,
+        openings: Map<String, Opening> = emptyMap()
+    ) {
         store.runInTransaction {
             check(snapshot() == before) { "同步期间本机记录发生变化，请重新同步" }
             val ledgers = store.allLedgers().associate { it.name to it.id }.toMutableMap()
@@ -267,17 +284,31 @@ internal class SyncBook internal constructor(
                 }
                 links[uuid] = Link(id, accepted[uuid]?.let(SyncMerge::hash) ?: old?.base)
             }
+            if (openings.isNotEmpty()) {
+                val existingByLedger = store.openings().groupBy { it.ledgerId }
+                openings.forEach { (ledgerName, opening) ->
+                    val ledgerId = ledger(ledgerName)
+                    if (ledgerId !in existingByLedger) {
+                        store.insertOpenings(opening.cents.map { (acct, cents) ->
+                            AssetOpening(ledgerId, acct, cents, acct == opening.fallback)
+                        })
+                    }
+                }
+            }
             save(links)
         }
     }
 
     fun readOpenings(): Map<String, Opening> = store.runInTransaction {
+        store.prepareLegacyOpenings()
         val ledgers = store.allLedgers().associate { it.id to it.name }
         store.openings().groupBy { it.ledgerId }
             .filterKeys { it in ledgers }
             .mapKeys { ledgers.getValue(it.key) }
-            .mapValues { (_, rows) ->
-                Opening(rows.single { it.fallback }.name, rows.associate { it.name to it.cents })
+            .mapValues { (ledgerName, rows) ->
+                val fallback = rows.singleOrNull { it.fallback }
+                    ?: throw IllegalStateException("账本「$ledgerName」的账户期初数据异常：缺少或存在多个默认账户")
+                Opening(fallback.name, rows.associate { it.name to it.cents })
             }
     }
 
@@ -288,7 +319,9 @@ internal class SyncBook internal constructor(
             val existingByLedger = store.openings().groupBy { it.ledgerId }
             val now = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
             incoming.forEach { (ledgerName, opening) ->
-                val ledgerId = ledgers[ledgerName] ?: store.insertLedger(Ledger(ledgerName, 0, now, now)).also {
+                val ledgerId = ledgers[ledgerName] ?: store.insertLedger(
+                    Ledger(ledgerName, if (ledgers.isEmpty()) 1 else 0, now, now)
+                ).also {
                     ledgers[ledgerName] = it
                 }
                 if (ledgerId !in existingByLedger) {

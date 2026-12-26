@@ -84,6 +84,9 @@ class DailyWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) 
         } catch (e: DriveAuthRequiredException) {
             status(e.message ?: "Drive 授权已失效，请在设置中重新授权")
             Result.failure()
+        } catch (e: IllegalArgumentException) {
+            status(e.message?.takeIf { it.isNotBlank() } ?: stage)
+            Result.failure()
         } catch (e: Exception) {
             status(stage + (e.message?.takeIf { it.matches(Regex("Drive HTTP [0-9]{3}")) } ?: ""))
             if (runAttemptCount < 4) Result.retry() else Result.failure()

@@ -122,18 +122,24 @@ class SettingsViewModel(
             ConflictDecision(it.token, choices.toMap())
         }
         syncing = true
-        cancelConflict()
         launchIo(Consumer { error ->
             syncing = false
             when {
-                error is SyncConflict && push -> conflict = error
-                error is SyncConflict -> syncMessage = "有并发修改，请执行双向同步并逐条选择保留版本"
+                error is SyncConflict && push -> {
+                    choices.clear()
+                    conflict = error
+                }
+                error is SyncConflict -> {
+                    cancelConflict()
+                    syncMessage = "有并发修改，请执行双向同步并逐条选择保留版本"
+                }
                 else -> syncMessage = "同步失败：" + (error.message ?: "请检查网络或配置")
             }
         }, {
             if (push) cloudSyncManager.syncBidirectional(decision) else cloudSyncManager.pullAndMergeFromCloud()
         }) {
             syncing = false
+            cancelConflict()
             syncMessage = it.message
         }
     }

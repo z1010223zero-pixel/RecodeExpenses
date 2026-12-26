@@ -65,7 +65,7 @@ class CloudSyncManager(context: Context) {
         val scope = syncScope(config)
         val remote = CloudStorageClient.downloadArchiveIfExists(config)
         val book = SyncBook(DatabaseProvider.getDatabase(appContext), File(appContext.filesDir, "images"),
-            scope, syncScope(config, legacy = true).takeIf { it != scope })
+            scope, syncScope(config, legacy = true).takeIf { it != scope }, appContext.noBackupFilesDir)
         val result = reconcile(book, scope, password, remote?.bytes, push, decision) { bytes ->
             CloudStorageClient.uploadArchive(config, bytes, remote)
         }
@@ -100,8 +100,7 @@ class CloudSyncManager(context: Context) {
                 upload(archive.pack(merged, password, mergedOpenings))
             }
             archive.install(merged) {
-                book.commit(before, merged, if (push) merged else remote)
-                book.applyOpenings(mergedOpenings)
+                book.commit(before, merged, if (push) merged else remote, mergedOpenings)
             }
             val changed = merged.keys.filter { before.rows[it] != merged[it] }
             val expenses = changed.count { it.startsWith("e:") }

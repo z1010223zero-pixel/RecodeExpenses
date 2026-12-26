@@ -255,8 +255,10 @@ class SettingsActivity : ComponentActivity() {
                     )
                 }
                 ImportDialog()
-                viewModel.conflict?.let { conflict ->
-                    SyncConflictDialog(conflict, viewModel.choices, viewModel::cancelConflict) { viewModel.sync(true) }
+                if (!viewModel.syncing) {
+                    viewModel.conflict?.let { conflict ->
+                        SyncConflictDialog(conflict, viewModel.choices, viewModel::cancelConflict) { viewModel.sync(true) }
+                    }
                 }
                 LaunchedEffect(viewModel.syncMessage) {
                     viewModel.syncMessage?.let {

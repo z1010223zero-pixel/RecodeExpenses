@@ -85,8 +85,10 @@ internal object AssetBooks {
         val books = dao.openings.groupBy { it.ledgerId }
             .filterKeys { it in ledgers }
             .mapKeys { ledgers.getValue(it.key) }
-            .mapValues { (_, rows) ->
-                Opening(rows.single { it.fallback }.name, rows.associate { it.name to it.cents })
+            .mapValues { (ledgerName, rows) ->
+                val fallback = rows.singleOrNull { it.fallback }
+                    ?: throw IllegalStateException("账本「$ledgerName」的账户期初数据异常：缺少或存在多个默认账户")
+                Opening(fallback.name, rows.associate { it.name to it.cents })
             }.toMutableMap()
         val file = dir?.let { File(it, "bee-data.json") }
         if (books.isEmpty() && file != null && file.isFile) {
