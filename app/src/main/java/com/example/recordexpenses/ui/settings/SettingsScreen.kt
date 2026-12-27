@@ -194,6 +194,17 @@ fun SettingsScreen(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            SectionCard(title = "应用版本与更新") {
+                SettingsRow(
+                    title = "检查更新",
+                    subtitle = when {
+                        checkingUpdate -> "正在检查 GitHub 最新版本..."
+                        currentVersionName.isNotBlank() -> "当前版本 V$currentVersionName · 点击检查新版本"
+                        else -> "从 GitHub Releases 检查并覆盖升级"
+                    },
+                    onClick = if (checkingUpdate) null else onCheckUpdateClick
+                )
+            }
             DriveBackupCard(configuredPassword)
             // 多设备云端同步卡片（坚果云 / 自定义 WebDAV / S3）
             SectionCard(title = "多设备云端同步（坚果云 / WebDAV / S3）") {
@@ -203,7 +214,7 @@ fun SettingsScreen(
                     onClick = { showPassword = true }
                 )
                 Text(
-                    "加密同步账单、手帐和图片，包括修改和删除。旧 ZIP 不会自动迁移。首次同步请从主设备上传，其他设备建议用空账本拉取，避免重复。",
+                    "多端加密同步账单、手帐与图片（含修改与删除）；首次同步建议由主设备先上传。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -286,13 +297,13 @@ fun SettingsScreen(
                 RowDivider()
                 SettingsRow(
                     title = "导出加密备份（REBK）",
-                    subtitle = "本地备份支持 512 MiB 原始数据，需预留临时空间；云同步仍限 32 MiB",
+                    subtitle = "本地加密备份全部账单、手帐与图片（支持大附件）",
                     onClick = { if (configuredPassword) onExportBackupZipClick() else showPassword = true }
                 )
                 RowDivider()
                 SettingsRow(
                     title = "合并恢复（REBK 或旧 ZIP）",
-                    subtitle = "合并账单、手帐及图片，不恢复设置或预算。旧包无法恢复票据与账单关联",
+                    subtitle = "合并恢复账单、手帐与图片，保留当前应用设置",
                     onClick = onRestoreBackupZipClick
                 )
                 RowDivider()
@@ -390,16 +401,6 @@ fun SettingsScreen(
                     title = "隐私与数据管理",
                     subtitle = "数据存放、联网说明与清除方式",
                     onClick = { showPrivacy = true }
-                )
-                RowDivider()
-                SettingsRow(
-                    title = "检查更新",
-                    subtitle = when {
-                        checkingUpdate -> "正在检查 GitHub 最新版本..."
-                        currentVersionName.isNotBlank() -> "当前版本 V$currentVersionName · 从 GitHub Releases 检查"
-                        else -> "从 GitHub Releases 检查并覆盖升级"
-                    },
-                    onClick = if (checkingUpdate) null else onCheckUpdateClick
                 )
                 RowDivider()
                 SettingsRow(

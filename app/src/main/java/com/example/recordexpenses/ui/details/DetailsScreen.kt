@@ -655,7 +655,7 @@ private fun DetailsHeader(
             Column(
                     modifier = Modifier
                             .fillMaxWidth()
-                            .padding(20.dp)
+                            .padding(horizontal = 16.dp, vertical = 14.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -690,11 +690,11 @@ private fun DetailsHeader(
                         if (amountsHidden) stringResource(R.string.amount_hidden_mask)
                         else (if (displayBalance < 0) "-" else "") + "¥" + formatAmountWithComma(Math.abs(displayBalance)),
                         color = MaterialTheme.colorScheme.onSurface,
-                        fontSize = 32.sp,
+                        fontSize = 28.sp,
                         fontWeight = FontWeight.ExtraBold,
                         fontFamily = AmountFontFamily
                 )
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(10.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -716,7 +716,7 @@ private fun DetailsHeader(
                         modifier = Modifier.weight(1f)
                     )
                 }
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(8.dp))
                 MonthlyBudgetStrip(
                     year = year,
                     month = month,
@@ -728,7 +728,7 @@ private fun DetailsHeader(
             }
         }
 
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(8.dp))
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             HeaderPill(

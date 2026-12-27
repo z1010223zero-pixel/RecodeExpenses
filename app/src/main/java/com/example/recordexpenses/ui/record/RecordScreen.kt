@@ -66,6 +66,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -177,7 +178,8 @@ fun RecordScreen(
                     onCancel = onCancel
             )
             if (currentType != 2) {
-                // 分类搜索框
+                if (!panelVisible) {
+                // 分类搜索框（展开金额输入面板时自动折叠，避免小屏裁切）
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
@@ -266,6 +268,7 @@ fun RecordScreen(
                             )
                         }
                     }
+                }
                 }
 
                 if (sections.isEmpty()) {
@@ -817,6 +820,7 @@ private fun AmountPanel(
             }
 
             // 备注输入条 + 「再记一笔」按钮（PRD §5.1.2.3）
+            var noteFocused by remember { mutableStateOf(false) }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -867,7 +871,9 @@ private fun AmountPanel(
                                         onNoteDone()
                                     }
                                 ),
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .onFocusChanged { noteFocused = it.isFocused }
                             )
                         }
                         if (noteText.isNotEmpty()) {
@@ -958,8 +964,12 @@ private fun AmountPanel(
                 )
             }
 
-            Spacer(Modifier.height(8.dp))
-            AmountKeypad(onKey = onKey, onClear = onClear, onDelete = onDelete, onDone = onDone)
+            if (!noteFocused) {
+                Spacer(Modifier.height(8.dp))
+                AmountKeypad(onKey = onKey, onClear = onClear, onDelete = onDelete, onDone = onDone)
+            } else {
+                Spacer(Modifier.height(6.dp))
+            }
         }
     }
 }
