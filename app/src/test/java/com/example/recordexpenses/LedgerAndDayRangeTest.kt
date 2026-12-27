@@ -342,6 +342,7 @@ class LedgerAndDayRangeTest {
         private val ledgerDao = object : LedgerDao {
             override fun getOpenings() = emptyList<com.example.recordexpenses.model.AssetOpening>()
             override fun insertOpenings(rows: List<com.example.recordexpenses.model.AssetOpening>) = error("unused")
+            override fun deleteOpeningsByLedgerId(ledgerId: Long) = Unit
             override fun insertLedger(ledger: Ledger): Long {
                 val id = nextLedgerId++
                 ledger.id = id
