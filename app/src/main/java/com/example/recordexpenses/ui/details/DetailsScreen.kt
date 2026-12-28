@@ -737,19 +737,6 @@ private fun DetailsHeader(
                 modifier = Modifier.weight(1f),
                 onClick = onOpenBill
             )
-            HeaderPill(
-                label = stringResource(R.string.details_action_chart),
-                icon = Icons.Outlined.PieChart,
-                modifier = Modifier.weight(1f),
-                onClick = onOpenCharts
-            )
-            HeaderPill(
-                label = stringResource(R.string.details_action_record),
-                icon = Icons.Filled.Add,
-                highlighted = true,
-                modifier = Modifier.weight(1f),
-                onClick = onOpenRecord
-            )
         }
             }
         }

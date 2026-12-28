@@ -334,4 +334,9 @@
     <string name="record_discard_draft_message">当前有尚未保存的记账内容，退出后草稿将会丢失。</string>
     <string name="record_discard_keep_editing">继续编辑</string>
     <string name="record_discard_confirm">放弃退出</string>
+    <string name="record_receipt_retry_title">票据保存失败</string>
+    <string name="record_receipt_retry_message">账单已成功入账（不会重复记录），但 %1$d 张票据附件未能保存。是否立即重试保存票据？</string>
+    <string name="record_receipt_retry_action">重试保存票据</string>
+    <string name="record_receipt_skip_action">暂不重试</string>
+    <string name="record_account_picker_title">选择支付账户</string>
 </resources>

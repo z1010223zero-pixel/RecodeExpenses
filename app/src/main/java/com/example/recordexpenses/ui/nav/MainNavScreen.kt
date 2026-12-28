@@ -4,6 +4,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,6 +44,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -185,9 +187,11 @@ private fun NavItem(
     Column(
             modifier = modifier
                     .fillMaxHeight()
-                    .clickable(
+                    .selectable(
+                        selected = selected,
                         interactionSource = interactionSource,
                         indication = null,
+                        role = Role.Tab,
                         onClick = onClick
                     ),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -203,7 +207,7 @@ private fun NavItem(
             Icon(
                     imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
                     modifier = Modifier.size(22.dp),
-                    contentDescription = stringResource(tab.labelRes),
+                    contentDescription = null,
                     tint = iconColor
             )
         }

@@ -84,6 +84,16 @@ class RecordActivity : ComponentActivity() {
     private var aiDraft by mutableStateOf<AiEntryPolicy.AiDraft?>(null)
     private var transferPickerVisible by mutableStateOf(false)
     private var discardDialogVisible by mutableStateOf(false)
+    private var accountPickerVisible by mutableStateOf(false)
+
+    // 票据保存失败时的安全重试状态（账单已入账，仅重调 saveReceipts，绝不重复入账）
+    private data class PendingReceiptRetry(
+        val expense: Expense,
+        val uris: List<String>,
+        val successMessage: String,
+        val finishAfterSave: Boolean
+    )
+    private var pendingReceiptRetry by mutableStateOf<PendingReceiptRetry?>(null)
 
     // 各收支类型独立草稿缓存（支出/收入/转账互不干扰，避免切 tab 串标签/附件或误清空）
     private var draftStore: Map<Int, RecordDraftPolicy.TypeDraft> = emptyMap()
@@ -134,6 +144,9 @@ class RecordActivity : ComponentActivity() {
                             transferPickerVisible = transferPickerVisible,
                             transferTargets = transferTargets,
                             discardDialogVisible = discardDialogVisible,
+                            accountPickerVisible = accountPickerVisible,
+                            accountOptions = ACCOUNT_OPTIONS,
+                            receiptRetryCount = pendingReceiptRetry?.uris?.size ?: 0,
                             onTypeSwitch = { targetType -> switchType(targetType) },
                             onCancel = ::requestCancel,
                             onDiscardConfirm = {
@@ -141,11 +154,18 @@ class RecordActivity : ComponentActivity() {
                                 finishWithResult()
                             },
                             onDiscardDismiss = { discardDialogVisible = false },
+                            onAccountPick = { idx ->
+                                accountIndex = idx.coerceIn(0, ACCOUNT_OPTIONS.lastIndex)
+                                accountPickerVisible = false
+                            },
+                            onAccountPickerDismiss = { accountPickerVisible = false },
+                            onReceiptRetryConfirm = ::retryPendingReceipts,
+                            onReceiptRetrySkip = ::skipPendingReceipts,
                             onCategoryClick = ::onCategoryClick,
                             onSelectedCategoryClick = ::showTransferTargetPicker,
                             onPanelBack = ::hideAmountPanel,
                             onCycleAccount = {
-                                accountIndex = (accountIndex + 1) % ACCOUNT_OPTIONS.size
+                                accountPickerVisible = true
                             },
                             onPickDateTime = ::pickRecordDateTime,
                             onSaveAndContinue = { saveCurrentExpense(finishAfterSave = false) },
@@ -536,30 +556,15 @@ class RecordActivity : ComponentActivity() {
         val occurredAt = Date(selectedDateMillis)
         val pendingReceipts = ArrayList(receiptUris)
         val accountName = ACCOUNT_OPTIONS[accountIndex]
+        val successMsg = getString(R.string.record_saved_snackbar, category.name)
         viewModel?.save(currentType, amount, category.name, occurredAt, noteText, tagsText, accountName,
                 { result ->
                     if (result is SaveResult.Success) {
                         val saved = result.expense
                         lastSavedExpense = saved
                         savedCount++
-                        if (pendingReceipts.isNotEmpty() && saved.id > 0L) {
-                            viewModel?.saveReceipts(saved.id,
-                                    pendingReceipts, { }, { error ->
-                                        Log.e(TAG, "saveReceipts failed", error)
-                                    })
-                        }
                         checkAnomalyQuietly(category.name)
-                        QuickRecordWidgetProvider.updateAllWidgets(applicationContext)
-                        CloudSyncWorker.enqueueImmediateIfEnabled(applicationContext)
-                        if (finishAfterSave) {
-                            Toast.makeText(this,
-                                    getString(R.string.record_saved_snackbar, category.name),
-                                    Toast.LENGTH_SHORT).show()
-                            finishWithResult()
-                        } else {
-                            resetFormForNextEntry()
-                            showUndoSnackbar(saved, getString(R.string.record_saved_snackbar, category.name))
-                        }
+                        handleReceiptsAfterSave(saved, pendingReceipts, successMsg, finishAfterSave)
                         return@save
                     }
                     if (result is SaveResult.Invalid) {
@@ -589,22 +594,16 @@ class RecordActivity : ComponentActivity() {
             return
         }
         val occurredAt = Date(selectedDateMillis)
+        val pendingReceipts = ArrayList(receiptUris)
         val accountName = ACCOUNT_OPTIONS[accountIndex]
-        viewModel?.saveTransfer(target.id, amount, occurredAt, noteText, accountName,
+        val successMsg = getString(R.string.transfer_saved_toast)
+        viewModel?.saveTransfer(target.id, amount, occurredAt, noteText, accountName, tagsText,
                 { result ->
                     if (result is SaveResult.Success) {
                         val saved = result.expense
                         lastSavedExpense = saved
                         savedCount++
-                        QuickRecordWidgetProvider.updateAllWidgets(applicationContext)
-                        CloudSyncWorker.enqueueImmediateIfEnabled(applicationContext)
-                        if (finishAfterSave) {
-                            Toast.makeText(this, getString(R.string.transfer_saved_toast), Toast.LENGTH_SHORT).show()
-                            finishWithResult()
-                        } else {
-                            resetFormForNextEntry()
-                            showUndoSnackbar(saved, getString(R.string.transfer_saved_toast))
-                        }
+                        handleReceiptsAfterSave(saved, pendingReceipts, successMsg, finishAfterSave)
                         return@saveTransfer
                     }
                     if (result is SaveResult.Invalid) {
@@ -615,6 +614,59 @@ class RecordActivity : ComponentActivity() {
                     Log.e(TAG, "saveTransfer failed", error)
                     Toast.makeText(this, "转账失败，请重试", Toast.LENGTH_SHORT).show()
                 })
+    }
+
+    /** 账单已成功入账后持久化票据；失败时弹出可安全重试弹窗，绝不重复入账或静默丢弃。 */
+    private fun handleReceiptsAfterSave(
+        saved: Expense,
+        pendingReceipts: List<String>,
+        successMessage: String,
+        finishAfterSave: Boolean
+    ) {
+        QuickRecordWidgetProvider.updateAllWidgets(applicationContext)
+        CloudSyncWorker.enqueueImmediateIfEnabled(applicationContext)
+        if (pendingReceipts.isEmpty()) {
+            completeAfterSave(saved, successMessage, finishAfterSave)
+            return
+        }
+        if (saved.id <= 0L) {
+            pendingReceiptRetry = PendingReceiptRetry(saved, pendingReceipts, successMessage, finishAfterSave)
+            return
+        }
+        viewModel?.saveReceipts(
+            saved.id,
+            pendingReceipts,
+            {
+                pendingReceiptRetry = null
+                completeAfterSave(saved, successMessage, finishAfterSave)
+            },
+            { error ->
+                Log.e(TAG, "saveReceipts failed for expenseId=${saved.id}", error)
+                pendingReceiptRetry = PendingReceiptRetry(saved, pendingReceipts, successMessage, finishAfterSave)
+            }
+        )
+    }
+
+    private fun retryPendingReceipts() {
+        val retry = pendingReceiptRetry ?: return
+        pendingReceiptRetry = null
+        handleReceiptsAfterSave(retry.expense, retry.uris, retry.successMessage, retry.finishAfterSave)
+    }
+
+    private fun skipPendingReceipts() {
+        val retry = pendingReceiptRetry ?: return
+        pendingReceiptRetry = null
+        completeAfterSave(retry.expense, retry.successMessage, retry.finishAfterSave)
+    }
+
+    private fun completeAfterSave(saved: Expense, successMessage: String, finishAfterSave: Boolean) {
+        if (finishAfterSave) {
+            Toast.makeText(this, successMessage, Toast.LENGTH_SHORT).show()
+            finishWithResult()
+        } else {
+            resetFormForNextEntry()
+            showUndoSnackbar(saved, successMessage)
+        }
     }
 
     /** 「再记一笔」清空当前金额/备注/标签/票据，保留当前所选分类与日期，方便连续快速录入。 */
