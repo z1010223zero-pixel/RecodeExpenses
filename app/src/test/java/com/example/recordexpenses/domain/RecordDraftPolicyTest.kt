@@ -378,4 +378,114 @@ class RecordDraftPolicyTest {
         assertEquals(RecordDraftPolicy.TYPE_TRANSFER, currentType)
         assertNull(selectedCategory)
     }
+
+    @Test
+    fun rotationWhileCategoryOrTransferQueryPendingPreservesSelectionForSave() {
+        val expenseCategories = listOf(
+            com.example.recordexpenses.model.Category("餐饮", RecordDraftPolicy.TYPE_EXPENSE, 0),
+            com.example.recordexpenses.model.Category("交通", RecordDraftPolicy.TYPE_EXPENSE, 0)
+        )
+        // 1) 分类路径：切回支出后查询挂起（selected=null, pending="餐饮"），此时旋转保存实例状态
+        val savedCategoryForBundle = RecordDraftPolicy.effectiveCategoryNameForInstanceState(
+            selectedName = null,
+            pendingName = "餐饮"
+        )
+        assertEquals("餐饮", savedCategoryForBundle)
+
+        // 重建后使用 Bundle 恢复 pendingSelectedCategoryName，并重新发起查询
+        val recreatedCoordinator = RecordDraftPolicy.CategoryLoadCoordinator()
+        val req = recreatedCoordinator.nextRequest(RecordDraftPolicy.TYPE_EXPENSE)
+        val outcome = recreatedCoordinator.onLoaded(
+            request = req,
+            activeType = RecordDraftPolicy.TYPE_EXPENSE,
+            loaded = expenseCategories,
+            currentCategories = emptyList(),
+            currentSelected = null,
+            currentLabel = "餐饮",
+            pendingCategoryName = savedCategoryForBundle,
+            nameOf = { it.name }
+        )
+        assertTrue(outcome.applied)
+        assertEquals("餐饮", outcome.selectedCategory?.name)
+        assertEquals("餐饮", outcome.selectedCategoryLabel)
+        assertNull(outcome.pendingCategoryName)
+        assertTrue(
+            RecordDraftPolicy.isCategoryOwnedByActiveType(
+                categoryType = outcome.selectedCategory!!.type,
+                categoryName = outcome.selectedCategory!!.name,
+                activeType = RecordDraftPolicy.TYPE_EXPENSE,
+                loadedNames = outcome.categories.map { it.name }
+            )
+        )
+
+        // 2) 转账目标路径：切回转账后查询挂起（selectedTargetLedger=null, pendingTargetLedgerId=7L），此时旋转
+        val savedTargetLedgerId = RecordDraftPolicy.effectiveTargetLedgerIdForInstanceState(
+            selectedId = null,
+            pendingId = 7L
+        )
+        assertEquals(7L, savedTargetLedgerId)
+        val targets = listOf(
+            com.example.recordexpenses.model.Ledger("家庭账本", 0, "2026-01-01", "2026-01-01").apply { id = 2L },
+            com.example.recordexpenses.model.Ledger("储蓄卡", 0, "2026-01-01", "2026-01-01").apply { id = 7L }
+        )
+        val restoredTarget = targets.firstOrNull { it.id == savedTargetLedgerId }
+        assertEquals(7L, restoredTarget?.id)
+        assertEquals("储蓄卡", restoredTarget?.name)
+    }
+
+    @Test
+    fun staleListClearedDuringTypeSwitchAndOwnershipValidatedOnLoadAndSave() {
+        val staleExpense = com.example.recordexpenses.model.Category("餐饮", RecordDraftPolicy.TYPE_EXPENSE, 0)
+        val incomeCategories = listOf(
+            com.example.recordexpenses.model.Category("工资", RecordDraftPolicy.TYPE_INCOME, 0),
+            com.example.recordexpenses.model.Category("兼职", RecordDraftPolicy.TYPE_INCOME, 0)
+        )
+
+        // 1) 切换到收入后，在收入列表尚未到达（列表已清空）期间，旧支出分类不可被点击选中，也不可直接保存
+        assertFalse(
+            RecordDraftPolicy.isCategoryOwnedByActiveType(
+                categoryType = staleExpense.type,
+                categoryName = staleExpense.name,
+                activeType = RecordDraftPolicy.TYPE_INCOME,
+                loadedNames = emptyList()
+            )
+        )
+
+        // 2) 即便无 pending 时内存残留旧类型选中项，最新收入列表到达后也必须校验归属并剔除旧选项与旧标签
+        val coordinator = RecordDraftPolicy.CategoryLoadCoordinator()
+        val reqIncome = coordinator.nextRequest(RecordDraftPolicy.TYPE_INCOME)
+        val sanitized = coordinator.onLoaded(
+            request = reqIncome,
+            activeType = RecordDraftPolicy.TYPE_INCOME,
+            loaded = incomeCategories,
+            currentCategories = emptyList(),
+            currentSelected = staleExpense,
+            currentLabel = staleExpense.name,
+            pendingCategoryName = null,
+            nameOf = { it.name }
+        )
+        assertTrue(sanitized.applied)
+        assertNull("旧类型分类不得保留在收入表单中", sanitized.selectedCategory)
+        assertEquals("", sanitized.selectedCategoryLabel)
+        assertEquals(incomeCategories, sanitized.categories)
+
+        // 3) 保存前校验拒绝跨类型分类，重新选择合法收入分类后允许保存
+        assertFalse(
+            RecordDraftPolicy.isCategoryOwnedByActiveType(
+                categoryType = staleExpense.type,
+                categoryName = staleExpense.name,
+                activeType = RecordDraftPolicy.TYPE_INCOME,
+                loadedNames = sanitized.categories.map { it.name }
+            )
+        )
+        val validIncome = incomeCategories[1]
+        assertTrue(
+            RecordDraftPolicy.isCategoryOwnedByActiveType(
+                categoryType = validIncome.type,
+                categoryName = validIncome.name,
+                activeType = RecordDraftPolicy.TYPE_INCOME,
+                loadedNames = sanitized.categories.map { it.name }
+            )
+        )
+    }
 }

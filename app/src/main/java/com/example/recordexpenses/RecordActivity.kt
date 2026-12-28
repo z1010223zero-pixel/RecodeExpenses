@@ -253,9 +253,21 @@ class RecordActivity : ComponentActivity() {
         outState.putInt(KEY_ACCOUNT_INDEX, accountIndex)
         outState.putLong(KEY_DATE_MILLIS, selectedDateMillis)
         outState.putStringArrayList(KEY_RECEIPTS, ArrayList(receiptUris))
-        outState.putString(KEY_CATEGORY, selectedCategory?.name)
+        outState.putString(
+            KEY_CATEGORY,
+            RecordDraftPolicy.effectiveCategoryNameForInstanceState(
+                selectedCategory?.name,
+                pendingSelectedCategoryName
+            )
+        )
         outState.putString(KEY_CATEGORY_LABEL, selectedCategoryLabel)
-        outState.putLong(KEY_TARGET_LEDGER, selectedTargetLedger?.id ?: -1L)
+        outState.putLong(
+            KEY_TARGET_LEDGER,
+            RecordDraftPolicy.effectiveTargetLedgerIdForInstanceState(
+                selectedTargetLedger?.id,
+                pendingTargetLedgerId
+            )
+        )
         outState.putBoolean(KEY_PANEL_VISIBLE, panelVisible)
         outState.putString(KEY_STORED_DRAFTS, RecordDraftPolicy.encodeDraftStore(draftStore))
         outState.putInt(KEY_PENDING_OTHER_DIRTY_TYPE, pendingOtherDirtyType)
@@ -470,6 +482,9 @@ class RecordActivity : ComponentActivity() {
         selectedDateMillis = if (restored.dateMillis > 0L) restored.dateMillis else nowMillis
         selectedCategory = null
         selectedTargetLedger = null
+        // 切换类型后立即清空旧列表，防止新类型异步列表到达前用户误点旧类型分类/账本
+        categories = emptyList()
+        transferTargets = emptyList()
         selectedCategoryLabel = restored.categoryLabel
         panelVisible = restored.panelVisible
         pendingSelectedCategoryName = restored.categoryName
@@ -517,7 +532,11 @@ class RecordActivity : ComponentActivity() {
             transferTargets = targets
             val pendingId = pendingTargetLedgerId
             if (pendingId >= 0) {
-                selectedTargetLedger = targets.firstOrNull { it.id == pendingId }
+                val matched = targets.firstOrNull { it.id == pendingId }
+                selectedTargetLedger = matched
+                if (matched != null) {
+                    selectedCategoryLabel = getString(R.string.transfer_target_selected, matched.name)
+                }
                 pendingTargetLedgerId = -1L
             }
         }, { error ->
@@ -559,6 +578,16 @@ class RecordActivity : ComponentActivity() {
     }
 
     private fun onCategoryClick(category: Category) {
+        if (!RecordDraftPolicy.isCategoryOwnedByActiveType(
+                categoryType = category.type,
+                categoryName = category.name,
+                activeType = currentType,
+                loadedNames = categories.map { it.name }
+            )
+        ) {
+            return
+        }
+        pendingSelectedCategoryName = null
         selectedCategory = category
         selectedCategoryLabel = category.name
         panelVisible = true
@@ -615,7 +644,14 @@ class RecordActivity : ComponentActivity() {
             return
         }
         val category = selectedCategory
-        if (category == null) {
+        if (category == null || !RecordDraftPolicy.isCategoryOwnedByActiveType(
+                categoryType = category.type,
+                categoryName = category.name,
+                activeType = currentType,
+                loadedNames = categories.map { it.name }
+            )
+        ) {
+            selectedCategory = null
             Toast.makeText(this, "请选择类目", Toast.LENGTH_SHORT).show()
             return
         }

@@ -319,13 +319,17 @@ object RecordDraftPolicy {
             }
             val matched = if (pendingCategoryName != null) {
                 loaded.firstOrNull { nameOf(it) == pendingCategoryName }
+            } else if (currentSelected != null) {
+                // 校验当前已选分类必须归属于最新到达的活动类型列表，杜绝旧类型残留分类污染
+                val currentName = nameOf(currentSelected)
+                loaded.firstOrNull { nameOf(it) == currentName }
             } else {
-                currentSelected
+                null
             }
-            val nextLabel = if (matched != null && currentLabel.isEmpty()) {
-                nameOf(matched)
-            } else {
-                currentLabel
+            val nextLabel = when {
+                matched != null && currentLabel.isEmpty() -> nameOf(matched)
+                matched == null && currentSelected != null -> ""
+                else -> currentLabel
             }
             return CategoryLoadOutcome(
                 applied = true,
@@ -336,6 +340,21 @@ object RecordDraftPolicy {
             )
         }
     }
+
+    /** 旋转保存实例状态时，若异步查询尚未完成则保留 pending 分类名/转入账本 ID，避免重建后丢失待恢复项。 */
+    fun effectiveCategoryNameForInstanceState(selectedName: String?, pendingName: String?): String? =
+        selectedName ?: pendingName
+
+    fun effectiveTargetLedgerIdForInstanceState(selectedId: Long?, pendingId: Long): Long =
+        selectedId ?: pendingId
+
+    /** 校验某分类项严格归属于当前活动类型且存在于当前已加载列表中（用于点击与保存前双层守卫）。 */
+    fun isCategoryOwnedByActiveType(
+        categoryType: Int,
+        categoryName: String,
+        activeType: Int,
+        loadedNames: Collection<String>
+    ): Boolean = activeType != TYPE_TRANSFER && categoryType == activeType && loadedNames.contains(categoryName)
 
     /**
      * 票据持久化与重试状态机（Issue #35）：
