@@ -21,13 +21,15 @@ internal enum class BackupRunOutcome {
 internal class DailyBackupCoordinator(
     private val cleanupExecutor: Executor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "daily-backup-cleanup").apply { isDaemon = true }
-    }
+    },
+    private val outboxCleaner: (File) -> Boolean = Companion::cleanOutboxFiles
 ) {
     interface Store {
         fun isEnabled(): Boolean
-        fun setEnabled(enabled: Boolean)
         fun isCleanupPending(): Boolean
-        fun setCleanupPending(pending: Boolean)
+        fun commitEnabled(initialStatus: String): Boolean
+        fun commitDisabled(status: String): Boolean
+        fun commitCleanupPending(pending: Boolean): Boolean
         fun getString(key: String): String?
         fun getInt(key: String, defaultValue: Int): Int
         fun putStatus(message: String)
@@ -45,8 +47,7 @@ internal class DailyBackupCoordinator(
             generation++
             // 保留已持久化的 cleanupPending，确保停用后若清理未完成即重启再启用，
             // 新一轮 Worker 会在扫描上传前先清除旧待传文件，避免误传历史残留快照。
-            store.setEnabled(true)
-            store.putStatus(initialStatus)
+            store.commitEnabled(initialStatus)
         }
     }
 
@@ -60,9 +61,8 @@ internal class DailyBackupCoordinator(
         synchronized(stateLock) {
             generation++
             targetGen = generation
-            store.setEnabled(false)
-            store.setCleanupPending(true)
-            store.putStatus("已暂停")
+            // 单次原子持久化 enabled=false、cleanup_pending=true 与状态，确保进程异常退出时状态一致
+            store.commitDisabled("已暂停")
             shouldScheduleCleanup = (activeRuns == 0)
         }
         cancelWork()
@@ -73,16 +73,24 @@ internal class DailyBackupCoordinator(
         }
     }
 
+    private fun tryCleanOutbox(outboxDir: File): Boolean = try {
+        outboxCleaner(outboxDir)
+    } catch (_: Exception) {
+        false
+    }
+
     private fun drainPendingCleanup(store: Store, outboxDir: File, expectedGen: Long) {
         synchronized(workLock) {
             val shouldClean = synchronized(stateLock) {
                 activeRuns == 0 && store.isCleanupPending() && !store.isEnabled() && generation == expectedGen
             }
             if (!shouldClean) return
-            cleanOutboxFiles(outboxDir)
-            synchronized(stateLock) {
-                if (generation == expectedGen) {
-                    store.setCleanupPending(false)
+            val cleaned = tryCleanOutbox(outboxDir)
+            if (cleaned) {
+                synchronized(stateLock) {
+                    if (generation == expectedGen) {
+                        store.commitCleanupPending(false)
+                    }
                 }
             }
         }
@@ -118,10 +126,12 @@ internal class DailyBackupCoordinator(
                 if (activeRuns == 0 && !store.isEnabled() && store.isCleanupPending()) generation else null
             }
             if (disabledCleanupGen != null) {
-                cleanOutboxFiles(outboxDir)
-                synchronized(stateLock) {
-                    if (generation == disabledCleanupGen && !store.isEnabled()) {
-                        store.setCleanupPending(false)
+                val cleaned = tryCleanOutbox(outboxDir)
+                if (cleaned) {
+                    synchronized(stateLock) {
+                        if (generation == disabledCleanupGen && !store.isEnabled()) {
+                            store.commitCleanupPending(false)
+                        }
                     }
                 }
             }
@@ -138,17 +148,41 @@ internal class DailyBackupCoordinator(
 
         var stage = "本机加密校验失败，请检查口令和空间"
         try {
-            check(outboxDir.isDirectory || outboxDir.mkdirs())
-            // 若此前停用时排队的清理在进程重启前未完成，必须先清理旧残留文件再写入或扫描上传
+            // 若此前停用时排队的清理未完成或失败，必须确认清理成功并持久化清除标记后，才能写入或扫描上传
             val needsStaleCleanup = synchronized(stateLock) { store.isCleanupPending() }
             if (needsStaleCleanup) {
-                cleanOutboxFiles(outboxDir)
-                synchronized(stateLock) {
+                val cleaned = tryCleanOutbox(outboxDir)
+                if (!cleaned) {
+                    if (!isRunActive(store, runGen, isStopped)) {
+                        return@synchronized BackupRunOutcome.SUCCESS
+                    }
+                    writeStatusIfActive("旧备份清理未完成，暂未上传，稍后自动重试")
+                    return@synchronized if (runAttemptCount < 4) {
+                        BackupRunOutcome.RETRY
+                    } else {
+                        BackupRunOutcome.FAILURE
+                    }
+                }
+                val cleared = synchronized(stateLock) {
                     if (generation == runGen) {
-                        store.setCleanupPending(false)
+                        store.commitCleanupPending(false)
+                    } else {
+                        false
+                    }
+                }
+                if (!cleared) {
+                    if (!isRunActive(store, runGen, isStopped)) {
+                        return@synchronized BackupRunOutcome.SUCCESS
+                    }
+                    writeStatusIfActive("清理状态保存失败，暂未上传，稍后自动重试")
+                    return@synchronized if (runAttemptCount < 4) {
+                        BackupRunOutcome.RETRY
+                    } else {
+                        BackupRunOutcome.FAILURE
                     }
                 }
             }
+            check(outboxDir.isDirectory || outboxDir.mkdirs())
             if (!isRunActive(store, runGen, isStopped)) return@synchronized BackupRunOutcome.SUCCESS
             if (DailyBackup.due(day, store.getString("day"), manual, store.getString("manual"), runId)) {
                 if (!isRunActive(store, runGen, isStopped)) return@synchronized BackupRunOutcome.SUCCESS
@@ -213,10 +247,12 @@ internal class DailyBackupCoordinator(
                 if (activeRuns == 0 && store.isCleanupPending() && !store.isEnabled()) generation else null
             }
             if (cleanGen != null) {
-                cleanOutboxFiles(outboxDir)
-                synchronized(stateLock) {
-                    if (generation == cleanGen) {
-                        store.setCleanupPending(false)
+                val cleaned = tryCleanOutbox(outboxDir)
+                if (cleaned) {
+                    synchronized(stateLock) {
+                        if (generation == cleanGen) {
+                            store.commitCleanupPending(false)
+                        }
                     }
                 }
             }
@@ -224,25 +260,60 @@ internal class DailyBackupCoordinator(
     }
 
     companion object {
-        internal fun cleanOutboxFiles(dir: File) {
-            dir.listFiles()?.forEach { file ->
-                if (file.isFile && (file.extension == "rebk" || file.name == "writing.tmp")) {
-                    file.delete()
+        internal fun cleanOutboxFiles(dir: File): Boolean {
+            if (!dir.exists()) return true
+            if (!dir.isDirectory) return false
+            val children = try {
+                dir.listFiles()
+            } catch (_: SecurityException) {
+                return false
+            } ?: return false
+            var allDeleted = true
+            for (file in children) {
+                val isBackupArtifact = file.extension == "rebk" || file.name == "writing.tmp"
+                if (!isBackupArtifact) continue
+                val deleted = try {
+                    if (file.isDirectory) {
+                        file.deleteRecursively()
+                    } else {
+                        file.delete()
+                    }
+                } catch (_: SecurityException) {
+                    false
+                }
+                if (!deleted && file.exists()) {
+                    allDeleted = false
                 }
             }
+            if (!allDeleted) return false
+            val remaining = try {
+                dir.listFiles()
+            } catch (_: SecurityException) {
+                return false
+            } ?: return false
+            return remaining.none { it.extension == "rebk" || it.name == "writing.tmp" }
         }
     }
 }
 
 private class SharedPrefsBackupStore(private val prefs: SharedPreferences) : DailyBackupCoordinator.Store {
     override fun isEnabled(): Boolean = prefs.getBoolean("enabled", false)
-    override fun setEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean("enabled", enabled).apply()
-    }
     override fun isCleanupPending(): Boolean = prefs.getBoolean("cleanup_pending", false)
-    override fun setCleanupPending(pending: Boolean) {
-        prefs.edit().putBoolean("cleanup_pending", pending).apply()
-    }
+    override fun commitEnabled(initialStatus: String): Boolean =
+        prefs.edit()
+            .putBoolean("enabled", true)
+            .putString("status", initialStatus)
+            .commit()
+    override fun commitDisabled(status: String): Boolean =
+        prefs.edit()
+            .putBoolean("enabled", false)
+            .putBoolean("cleanup_pending", true)
+            .putString("status", status)
+            .commit()
+    override fun commitCleanupPending(pending: Boolean): Boolean =
+        prefs.edit()
+            .putBoolean("cleanup_pending", pending)
+            .commit()
     override fun getString(key: String): String? = prefs.getString(key, null)
     override fun getInt(key: String, defaultValue: Int): Int = prefs.getInt(key, defaultValue)
     override fun putStatus(message: String) {
