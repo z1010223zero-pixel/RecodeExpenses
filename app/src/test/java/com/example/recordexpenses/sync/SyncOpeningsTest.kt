@@ -13,6 +13,7 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 
 class SyncOpeningsTest {
@@ -167,6 +168,177 @@ class SyncOpeningsTest {
             book.commit(before2, emptyMap(), emptyMap(), updated)
             assertEquals(updated, book.readOpenings())
             assertEquals(2, store.openingRows.size)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    private fun FakeSyncStore.setLedgerOpening(ledgerName: String, opening: Opening) {
+        val ledgerId = ledgers.firstOrNull { it.name == ledgerName }?.id
+            ?: insertLedger(Ledger(ledgerName, if (ledgers.isEmpty()) 1 else 0, "2026-01-01 00:00:00", "2026-01-01 00:00:00"))
+        deleteOpeningsByLedgerId(ledgerId)
+        insertOpenings(opening.cents.map { (acct, cents) ->
+            AssetOpening(ledgerId, acct, cents, acct == opening.fallback)
+        })
+    }
+
+    @Test
+    fun threeWayMergeAutoMergesSingleSideEditAndReverseDirection() {
+        val dir = Files.createTempDirectory("sync-openings-3way").toFile()
+        try {
+            val stageA = File(dir, "stageA").apply { mkdirs() }
+            val stageB = File(dir, "stageB").apply { mkdirs() }
+            val imgA = File(dir, "imgA").apply { mkdirs() }
+            val imgB = File(dir, "imgB").apply { mkdirs() }
+            val storeA = FakeSyncStore()
+            val storeB = FakeSyncStore()
+            val bookA = SyncBook(storeA, imgA, "scope-3way")
+            val bookB = SyncBook(storeB, imgB, "scope-3way")
+            val password = "StrongPassw0rd!2026"
+            var cloudBytes: ByteArray? = null
+
+            // 1. 初始同步：A 建立期初并推送，B 拉取并建立共同基线
+            val baseOpening = Opening("现金", mapOf("现金" to 10000L, "银行卡" to 20000L))
+            storeA.setLedgerOpening("个人账本", baseOpening)
+            CloudSyncManager.reconcile(bookA, "scope-3way", password, cloudBytes, true, stageA) { cloudBytes = it }
+            CloudSyncManager.reconcile(bookB, "scope-3way", password, cloudBytes, true, stageB) { cloudBytes = it }
+            assertEquals(mapOf("个人账本" to baseOpening), bookB.readOpenings())
+
+            // 2. A 单边修改，B 未改 -> A 推送，B 同步应无冲突自动合并并更新 checkpoint
+            val aEdited = Opening("现金", mapOf("现金" to 15000L, "银行卡" to 20000L))
+            storeA.setLedgerOpening("个人账本", aEdited)
+            CloudSyncManager.reconcile(bookA, "scope-3way", password, cloudBytes, true, stageA) { cloudBytes = it }
+            CloudSyncManager.reconcile(bookB, "scope-3way", password, cloudBytes, true, stageB) { cloudBytes = it }
+            assertEquals(mapOf("个人账本" to aEdited), bookB.readOpenings())
+            assertEquals(
+                SyncMerge.hash(CloudSyncManager.encodeOpening(aEdited)),
+                bookB.prepare(emptyMap()).openingBases["个人账本"]
+            )
+
+            // 3. 反向场景：B 单边修改，A 未改 -> B 推送，A 同步应无冲突自动合并并更新 checkpoint
+            val bEdited = Opening("银行卡", mapOf("现金" to 15000L, "银行卡" to 35000L))
+            storeB.setLedgerOpening("个人账本", bEdited)
+            CloudSyncManager.reconcile(bookB, "scope-3way", password, cloudBytes, true, stageB) { cloudBytes = it }
+            CloudSyncManager.reconcile(bookA, "scope-3way", password, cloudBytes, true, stageA) { cloudBytes = it }
+            assertEquals(mapOf("个人账本" to bEdited), bookA.readOpenings())
+            assertEquals(
+                SyncMerge.hash(CloudSyncManager.encodeOpening(bEdited)),
+                bookA.prepare(emptyMap()).openingBases["个人账本"]
+            )
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun threeWayMergeRaisesConflictOnTrueDivergenceAndMissingBaseline() {
+        val dir = Files.createTempDirectory("sync-openings-conflict").toFile()
+        try {
+            val stageA = File(dir, "stageA").apply { mkdirs() }
+            val stageB = File(dir, "stageB").apply { mkdirs() }
+            val imgA = File(dir, "imgA").apply { mkdirs() }
+            val imgB = File(dir, "imgB").apply { mkdirs() }
+            val storeA = FakeSyncStore()
+            val storeB = FakeSyncStore()
+            val bookA = SyncBook(storeA, imgA, "scope-div")
+            val bookB = SyncBook(storeB, imgB, "scope-div")
+            val password = "StrongPassw0rd!2026"
+            var cloudBytes: ByteArray? = null
+
+            // 1. 首次同步/旧备份无基线：两端都有不同期初余额，必须保守进入冲突，不静默覆盖
+            val aInitial = Opening("现金", mapOf("现金" to 10000L))
+            val bInitial = Opening("现金", mapOf("现金" to 20000L))
+            storeA.setLedgerOpening("个人账本", aInitial)
+            storeB.setLedgerOpening("个人账本", bInitial)
+            CloudSyncManager.reconcile(bookA, "scope-div", password, cloudBytes, true, stageA) { cloudBytes = it }
+
+            val firstSyncConflict = assertThrows(SyncConflict::class.java) {
+                CloudSyncManager.reconcile(bookB, "scope-div", password, cloudBytes, true, stageB) { cloudBytes = it }
+            }
+            assertEquals(listOf("o:个人账本"), firstSyncConflict.items.map { it.key })
+
+            // 解决首次冲突（采用云端），建立共同基线
+            CloudSyncManager.reconcile(
+                bookB, "scope-div", password, cloudBytes, true, stageB,
+                ConflictDecision(firstSyncConflict.token, mapOf("o:个人账本" to VersionChoice.CLOUD))
+            ) { cloudBytes = it }
+            assertEquals(mapOf("个人账本" to aInitial), bookB.readOpenings())
+
+            // 2. 两端基于相同基线各自修改 -> 真实分歧进入冲突
+            val aBranch = Opening("现金", mapOf("现金" to 12000L))
+            val bBranch = Opening("现金", mapOf("现金" to 18000L))
+            storeA.setLedgerOpening("个人账本", aBranch)
+            storeB.setLedgerOpening("个人账本", bBranch)
+            CloudSyncManager.reconcile(bookA, "scope-div", password, cloudBytes, true, stageA) { cloudBytes = it }
+
+            val trueConflict = assertThrows(SyncConflict::class.java) {
+                CloudSyncManager.reconcile(bookB, "scope-div", password, cloudBytes, true, stageB) { cloudBytes = it }
+            }
+            assertEquals(listOf("o:个人账本"), trueConflict.items.map { it.key })
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun failedUploadAndPullOnlyRetryNeverOverwritesPeerNewerOpeningChange() {
+        val dir = Files.createTempDirectory("sync-openings-retry").toFile()
+        try {
+            val stageA = File(dir, "stageA").apply { mkdirs() }
+            val stageB = File(dir, "stageB").apply { mkdirs() }
+            val imgA = File(dir, "imgA").apply { mkdirs() }
+            val imgB = File(dir, "imgB").apply { mkdirs() }
+            val storeA = FakeSyncStore()
+            val storeB = FakeSyncStore()
+            val bookA = SyncBook(storeA, imgA, "scope-retry")
+            val bookB = SyncBook(storeB, imgB, "scope-retry")
+            val password = "StrongPassw0rd!2026"
+            var cloudBytes: ByteArray? = null
+
+            val baseOpening = Opening("现金", mapOf("现金" to 10000L))
+            storeA.setLedgerOpening("个人账本", baseOpening)
+            CloudSyncManager.reconcile(bookA, "scope-retry", password, cloudBytes, true, stageA) { cloudBytes = it }
+            CloudSyncManager.reconcile(bookB, "scope-retry", password, cloudBytes, true, stageB) { cloudBytes = it }
+
+            // A 本地修改后先仅拉取（不上传），再尝试上传失败 -> checkpoint 基线必须保持 baseOpening
+            val aEdit = Opening("现金", mapOf("现金" to 20000L))
+            storeA.setLedgerOpening("个人账本", aEdit)
+            CloudSyncManager.reconcile(bookA, "scope-retry", password, cloudBytes, false, stageA) {
+                error("pull-only should not upload")
+            }
+            assertEquals(mapOf("个人账本" to aEdit), bookA.readOpenings())
+            assertEquals(
+                SyncMerge.hash(CloudSyncManager.encodeOpening(baseOpening)),
+                bookA.prepare(emptyMap()).openingBases["个人账本"]
+            )
+
+            assertThrows(IOException::class.java) {
+                CloudSyncManager.reconcile(bookA, "scope-retry", password, cloudBytes, true, stageA) {
+                    throw IOException("network drop")
+                }
+            }
+
+            // 期间 B 修改并成功推送新值到云端
+            val bEdit = Opening("现金", mapOf("现金" to 30000L))
+            storeB.setLedgerOpening("个人账本", bEdit)
+            CloudSyncManager.reconcile(bookB, "scope-retry", password, cloudBytes, true, stageB) { cloudBytes = it }
+
+            // A 重试同步：必须检测到与 B 的真实分歧，不得静默覆盖 B 的新修改
+            val conflict = assertThrows(SyncConflict::class.java) {
+                CloudSyncManager.reconcile(bookA, "scope-retry", password, cloudBytes, true, stageA) { cloudBytes = it }
+            }
+            assertEquals(listOf("o:个人账本"), conflict.items.map { it.key })
+
+            // 选择云端后，余额和基线均与 B 保持一致
+            CloudSyncManager.reconcile(
+                bookA, "scope-retry", password, cloudBytes, true, stageA,
+                ConflictDecision(conflict.token, mapOf("o:个人账本" to VersionChoice.CLOUD))
+            ) { cloudBytes = it }
+            assertEquals(mapOf("个人账本" to bEdit), bookA.readOpenings())
+            assertEquals(
+                SyncMerge.hash(CloudSyncManager.encodeOpening(bEdit)),
+                bookA.prepare(emptyMap()).openingBases["个人账本"]
+            )
         } finally {
             dir.deleteRecursively()
         }
