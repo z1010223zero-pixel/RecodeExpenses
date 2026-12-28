@@ -35,7 +35,7 @@ class WebDavClientEncodingTest {
         private val reqHeaders = linkedMapOf<String, String>()
         private val bodyOut = ByteArrayOutputStream()
         private var customMethod: String = "GET"
-        private var connected = false
+        private var requestSent = false
         private val respHeaders = linkedMapOf<String, String>()
         private var respBody: ByteArray = ByteArray(0)
 
@@ -52,8 +52,8 @@ class WebDavClientEncodingTest {
         override fun getOutputStream(): OutputStream = bodyOut
 
         override fun connect() {
-            if (connected) return
-            connected = true
+            if (requestSent) return
+            requestSent = true
             val port = if (url.port > 0) url.port else 80
             val target = url.file.ifEmpty { "/" }
             val bodyBytes = if (doOutput) bodyOut.toByteArray() else ByteArray(0)
