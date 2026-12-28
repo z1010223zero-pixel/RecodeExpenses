@@ -18,12 +18,15 @@ import java.util.concurrent.atomic.AtomicInteger
 class DailyBackupTest {
     private class FakeBackupStore(initialEnabled: Boolean = true) : DailyBackupCoordinator.Store {
         @Volatile private var enabled: Boolean = initialEnabled
+        @Volatile private var cleanupPending: Boolean = false
         private val strings = mutableMapOf<String, String>()
         private val ints = mutableMapOf<String, Int>()
         val statusHistory = CopyOnWriteArrayList<String>()
 
         @Synchronized override fun isEnabled(): Boolean = enabled
         @Synchronized override fun setEnabled(enabled: Boolean) { this.enabled = enabled }
+        @Synchronized override fun isCleanupPending(): Boolean = cleanupPending
+        @Synchronized override fun setCleanupPending(pending: Boolean) { this.cleanupPending = pending }
         @Synchronized override fun getString(key: String): String? = strings[key]
         @Synchronized override fun getInt(key: String, defaultValue: Int): Int = ints[key] ?: defaultValue
         @Synchronized override fun putStatus(message: String) {
@@ -234,6 +237,87 @@ class DailyBackupTest {
             assertEquals("12-29 08:05 · 已验证 · 7 笔", store.getString("status"))
             assertEquals("2026-12-29 08:05", store.getString("last"))
             assertTrue(dir.listFiles().orEmpty().isEmpty())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun interruptedCleanupSurvivesProcessRestartAndReenableWithoutUploadingStaleFiles() {
+        val dir = Files.createTempDirectory("daily-backup-restart-stale").toFile()
+        try {
+            val staleRebk = File(dir, "RecordExpenses-20261227-stale.rebk").apply { writeText("old-stale-backup") }
+            val staleTmp = File(dir, "writing.tmp").apply { writeText("old-tmp") }
+            val store = FakeBackupStore(initialEnabled = true)
+            val droppedQueue = mutableListOf<Runnable>()
+            val beforeCrash = DailyBackupCoordinator(cleanupExecutor = { droppedQueue.add(it) })
+
+            // 1. 停用后清理任务仅入队（不阻塞 UI），模拟进程在清理执行前被杀
+            beforeCrash.disable(store, dir) {}
+            assertFalse(store.isEnabled())
+            assertTrue("待清理意图必须持久化", store.isCleanupPending())
+            assertEquals(1, droppedQueue.size)
+            assertTrue(staleRebk.exists())
+            assertTrue(staleTmp.exists())
+
+            // 2. 进程重建（丢弃旧 coordinator 与未执行的队列）后直接重新启用
+            val afterRestart = DailyBackupCoordinator(cleanupExecutor = { it.run() })
+            afterRestart.enable(store)
+            assertTrue(store.isEnabled())
+            assertTrue("重新启用在旧残留未清理前不得清除待清理标记", store.isCleanupPending())
+
+            val uploadedNames = CopyOnWriteArrayList<String>()
+            val outcome = afterRestart.runWork(
+                store = store,
+                outboxDir = dir,
+                day = "20261229",
+                manual = false,
+                runId = UUID.randomUUID(),
+                runAttemptCount = 0,
+                isStopped = { false },
+                stampStatusTime = { "12-29 09:00" },
+                stampLastTime = { "2026-12-29 09:00" },
+                writeSnapshot = { tmp ->
+                    assertFalse("写入新快照前旧残留应已被清理", staleRebk.exists())
+                    tmp.writeText("fresh-20261229")
+                    12
+                },
+                uploadFile = { f -> uploadedNames.add(f.name) }
+            )
+            assertEquals(BackupRunOutcome.SUCCESS, outcome)
+            assertFalse(store.isCleanupPending())
+            assertEquals("严禁误传旧文件，只应上传本次新生成的快照", 1, uploadedNames.size)
+            assertFalse(uploadedNames.contains(staleRebk.name))
+            assertTrue(uploadedNames.single().startsWith("RecordExpenses-20261229-"))
+            assertEquals("12-29 09:00 · 已验证 · 12 笔", store.getString("status"))
+            assertTrue(dir.listFiles().orEmpty().isEmpty())
+
+            // 3. 停用后中断清理队列、进程重建且仍处于停用态时，若残留 Worker 唤醒也应清理旧文件且不上传
+            val stale2 = File(dir, "RecordExpenses-20261228-stale2.rebk").apply { writeText("old-2") }
+            val droppedQueue2 = mutableListOf<Runnable>()
+            DailyBackupCoordinator(cleanupExecutor = { droppedQueue2.add(it) }).disable(store, dir) {}
+            assertTrue(store.isCleanupPending())
+            assertTrue(stale2.exists())
+
+            val restartedDisabled = DailyBackupCoordinator(cleanupExecutor = { it.run() })
+            val skippedUploads = AtomicInteger(0)
+            val disabledOutcome = restartedDisabled.runWork(
+                store = store,
+                outboxDir = dir,
+                day = "20261230",
+                manual = false,
+                runId = UUID.randomUUID(),
+                runAttemptCount = 0,
+                isStopped = { false },
+                stampStatusTime = { "12-30 09:00" },
+                stampLastTime = { "2026-12-30 09:00" },
+                writeSnapshot = { error("must not write while disabled") },
+                uploadFile = { skippedUploads.incrementAndGet() }
+            )
+            assertEquals(BackupRunOutcome.SUCCESS, disabledOutcome)
+            assertEquals(0, skippedUploads.get())
+            assertFalse(stale2.exists())
+            assertFalse(store.isCleanupPending())
+            assertEquals("已暂停", store.getString("status"))
         } finally {
             dir.deleteRecursively()
         }
