@@ -43,6 +43,89 @@ class CloudSyncManager(context: Context) {
             val cents = centsObj.keys().asSequence().associateWith { centsObj.getLong(it) }
             return Opening(obj.getString("default"), cents)
         }
+
+        internal fun reconcile(
+            book: SyncBook,
+            scope: String,
+            password: String,
+            bytes: ByteArray?,
+            push: Boolean,
+            stageRoot: File,
+            decision: ConflictDecision? = null,
+            upload: (ByteArray) -> Unit
+        ): SyncOutcome {
+            require(bytes != null || push) { "未找到加密同步文件，请先在主设备上传" }
+            val stage = File(stageRoot, "sync-" + UUID.randomUUID())
+            check(stage.mkdir())
+            try {
+                val archive = SyncArchive(stage, book.directory)
+                val remotePayload = if (bytes == null) SyncArchive.Payload(emptyMap()) else archive.unpackPayload(bytes, password)
+                val remote = remotePayload.rows
+                val before = book.prepare(remote)
+                val localOpenings = before.openings
+                val merged = mutableMapOf<String, String>()
+                val conflicts = mutableListOf<String>()
+                val conflictLocal = before.rows.toMutableMap()
+                val conflictRemote = remote.toMutableMap()
+                for (key in before.rows.keys + remote.keys) {
+                    val row = SyncMerge.choose(before.links[key]?.base, before.rows[key], remote[key])
+                    if (row == null) conflicts.add(key) else merged[key] = row
+                }
+                val mergedOpenings = linkedMapOf<String, Opening>()
+                for (ledger in (localOpenings.keys + remotePayload.openings.keys).sorted()) {
+                    val localOpening = localOpenings[ledger]
+                    val remoteOpening = remotePayload.openings[ledger]
+                    val baseHash = before.openingBases[ledger]
+                    val localEncoded = localOpening?.let(::encodeOpening)
+                    val remoteEncoded = remoteOpening?.let(::encodeOpening)
+                    val chosenEncoded = when {
+                        localOpening == null -> requireNotNull(remoteEncoded)
+                        remoteOpening == null -> requireNotNull(localEncoded)
+                        localOpening == remoteOpening -> requireNotNull(localEncoded)
+                        baseHash != null && SyncMerge.hash(requireNotNull(localEncoded)) == baseHash ->
+                            requireNotNull(remoteEncoded)
+                        baseHash != null && SyncMerge.hash(requireNotNull(remoteEncoded)) == baseHash ->
+                            requireNotNull(localEncoded)
+                        else -> null
+                    }
+                    if (chosenEncoded != null) {
+                        mergedOpenings[ledger] = decodeOpening(chosenEncoded)
+                    } else {
+                        val key = "o:$ledger"
+                        conflicts.add(key)
+                        conflictLocal[key] = requireNotNull(localEncoded)
+                        conflictRemote[key] = requireNotNull(remoteEncoded)
+                    }
+                }
+                val resolved = ConflictResolver.resolve(scope, conflicts, conflictLocal, conflictRemote,
+                    if (push) decision else null)
+                for ((key, value) in resolved) {
+                    if (key.startsWith("o:")) {
+                        mergedOpenings[key.removePrefix("o:")] = decodeOpening(value)
+                    } else {
+                        merged[key] = value
+                    }
+                }
+                if (push && (bytes == null || merged != remote || mergedOpenings != remotePayload.openings)) {
+                    upload(archive.pack(merged, password, mergedOpenings))
+                }
+                val acceptedOpenings = if (push) mergedOpenings else remotePayload.openings
+                archive.install(merged) {
+                    book.commit(before, merged, if (push) merged else remote, mergedOpenings, acceptedOpenings)
+                }
+                val changed = merged.keys.filter { before.rows[it] != merged[it] }
+                val expenses = changed.count { it.startsWith("e:") }
+                val journals = changed.size - expenses
+                val now = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date())
+                val action = if (push) "加密同步完成" else "拉取完成"
+                return SyncOutcome(expenses, journals,
+                    if (push) merged.count { it.key.startsWith("e:") && it.value.isNotEmpty() } else 0,
+                    if (push) merged.count { it.key.startsWith("j:") && it.value.isNotEmpty() } else 0,
+                    now, "$action：本地变动 $expenses 笔账单、$journals 条手帐（含删除）")
+            } finally {
+                stage.deleteRecursively()
+            }
+        }
     }
 
     data class SyncOutcome(
@@ -79,66 +162,6 @@ class CloudSyncManager(context: Context) {
     internal fun reconcile(
         book: SyncBook, scope: String, password: String, bytes: ByteArray?, push: Boolean,
         decision: ConflictDecision? = null, upload: (ByteArray) -> Unit
-    ): SyncOutcome {
-        require(bytes != null || push) { "未找到加密同步文件，请先在主设备上传" }
-        val stage = File(appContext.cacheDir, "sync-" + UUID.randomUUID())
-        check(stage.mkdir())
-        try {
-            val archive = SyncArchive(stage, book.directory)
-            val remotePayload = if (bytes == null) SyncArchive.Payload(emptyMap()) else archive.unpackPayload(bytes, password)
-            val remote = remotePayload.rows
-            val localOpenings = book.readOpenings()
-            val before = book.prepare(remote)
-            val merged = mutableMapOf<String, String>()
-            val conflicts = mutableListOf<String>()
-            val conflictLocal = before.rows.toMutableMap()
-            val conflictRemote = remote.toMutableMap()
-            for (key in before.rows.keys + remote.keys) {
-                val row = SyncMerge.choose(before.links[key]?.base, before.rows[key], remote[key])
-                if (row == null) conflicts.add(key) else merged[key] = row
-            }
-            val mergedOpenings = linkedMapOf<String, Opening>()
-            for (ledger in (localOpenings.keys + remotePayload.openings.keys).sorted()) {
-                val localOpening = localOpenings[ledger]
-                val remoteOpening = remotePayload.openings[ledger]
-                when {
-                    localOpening == null -> mergedOpenings[ledger] = requireNotNull(remoteOpening)
-                    remoteOpening == null || localOpening == remoteOpening -> mergedOpenings[ledger] = localOpening
-                    else -> {
-                        val key = "o:$ledger"
-                        conflicts.add(key)
-                        conflictLocal[key] = encodeOpening(localOpening)
-                        conflictRemote[key] = encodeOpening(remoteOpening)
-                    }
-                }
-            }
-            val resolved = ConflictResolver.resolve(scope, conflicts, conflictLocal, conflictRemote,
-                if (push) decision else null)
-            for ((key, value) in resolved) {
-                if (key.startsWith("o:")) {
-                    mergedOpenings[key.removePrefix("o:")] = decodeOpening(value)
-                } else {
-                    merged[key] = value
-                }
-            }
-            if (push && (bytes == null || merged != remote || mergedOpenings != remotePayload.openings)) {
-                upload(archive.pack(merged, password, mergedOpenings))
-            }
-            archive.install(merged) {
-                book.commit(before, merged, if (push) merged else remote, mergedOpenings)
-            }
-            val changed = merged.keys.filter { before.rows[it] != merged[it] }
-            val expenses = changed.count { it.startsWith("e:") }
-            val journals = changed.size - expenses
-            val now = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date())
-            val action = if (push) "加密同步完成" else "拉取完成"
-            return SyncOutcome(expenses, journals,
-                if (push) merged.count { it.key.startsWith("e:") && it.value.isNotEmpty() } else 0,
-                if (push) merged.count { it.key.startsWith("j:") && it.value.isNotEmpty() } else 0,
-                now, "$action：本地变动 $expenses 笔账单、$journals 条手帐（含删除）")
-        } finally {
-            stage.deleteRecursively()
-        }
-    }
+    ): SyncOutcome = Companion.reconcile(book, scope, password, bytes, push, appContext.cacheDir, decision, upload)
 
 }

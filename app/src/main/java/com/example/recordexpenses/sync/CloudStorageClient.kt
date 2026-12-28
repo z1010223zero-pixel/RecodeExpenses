@@ -71,7 +71,12 @@ object CloudStorageClient {
         }
     }
 
-    private fun uploadWebDav(config: ProfileStore.CloudSyncConfig, zipBytes: ByteArray, previous: RemoteArchive?) {
+    internal fun uploadWebDav(
+        config: ProfileStore.CloudSyncConfig,
+        zipBytes: ByteArray,
+        previous: RemoteArchive?,
+        opener: (String) -> HttpURLConnection = ::connection
+    ) {
         val authHeader = CloudSyncPolicy.buildBasicAuthHeader(config.username, config.secret)
         // 逐级发送 MKCOL 确保远端文件夹已创建（如 /RecordExpenses/）
         val parentDirs = CloudSyncPolicy.resolveWebDavParentDirectoryUrls(
@@ -80,7 +85,7 @@ object CloudStorageClient {
         )
         for (dirUrl in parentDirs) {
             try {
-                val conn = connection(dirUrl).apply {
+                val conn = opener(dirUrl).apply {
                     instanceFollowRedirects = false
                     connectTimeout = CONNECT_TIMEOUT_MS
                     readTimeout = READ_TIMEOUT_MS
@@ -94,7 +99,7 @@ object CloudStorageClient {
         }
 
         val fileUrl = CloudSyncPolicy.resolveWebDavFileUrl(config.endpoint, config.remotePath + ".sync-v1")
-        val conn = connection(fileUrl).apply {
+        val conn = opener(fileUrl).apply {
             instanceFollowRedirects = false
             connectTimeout = CONNECT_TIMEOUT_MS
             readTimeout = READ_TIMEOUT_MS
@@ -120,10 +125,13 @@ object CloudStorageClient {
         }
     }
 
-    private fun downloadWebDav(config: ProfileStore.CloudSyncConfig): RemoteArchive? {
+    internal fun downloadWebDav(
+        config: ProfileStore.CloudSyncConfig,
+        opener: (String) -> HttpURLConnection = ::connection
+    ): RemoteArchive? {
         val authHeader = CloudSyncPolicy.buildBasicAuthHeader(config.username, config.secret)
         val fileUrl = CloudSyncPolicy.resolveWebDavFileUrl(config.endpoint, config.remotePath + ".sync-v1")
-        val conn = connection(fileUrl).apply {
+        val conn = opener(fileUrl).apply {
             instanceFollowRedirects = false
             connectTimeout = CONNECT_TIMEOUT_MS
             readTimeout = READ_TIMEOUT_MS

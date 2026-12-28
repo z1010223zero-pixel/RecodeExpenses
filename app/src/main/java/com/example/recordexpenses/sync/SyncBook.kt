@@ -37,8 +37,17 @@ internal class SyncBook internal constructor(
         legacyOpeningsDir: File? = null
     ) : this(RoomStore(db, legacyOpeningsDir), directory, scope, legacyScope)
 
+    companion object {
+        internal const val OPENINGS_CHECKPOINT_KEY = "__openings__"
+    }
+
     data class Link(val id: Long, val base: String?)
-    data class Snapshot(val links: Map<String, Link>, val rows: Map<String, String>)
+    data class Snapshot(
+        val links: Map<String, Link>,
+        val rows: Map<String, String>,
+        val openingBases: Map<String, String> = emptyMap(),
+        val openings: Map<String, Opening> = emptyMap()
+    )
 
     internal interface Store {
         fun <T> runInTransaction(block: () -> T): T
@@ -107,20 +116,50 @@ internal class SyncBook internal constructor(
             db.journalImageDao().insertJournalImage(image)
     }
 
-    private fun save(links: Map<String, Link>) {
+    private fun save(links: Map<String, Link>, openingBases: Map<String, String>) {
         val state = JSONObject()
         links.forEach { (uuid, link) ->
             state.put(uuid, JSONArray().put(link.id).put(link.base ?: JSONObject.NULL))
         }
+        if (openingBases.isNotEmpty()) {
+            val openingsObj = JSONObject()
+            openingBases.keys.sorted().forEach { ledgerName ->
+                openingsObj.put(ledgerName, openingBases.getValue(ledgerName))
+            }
+            state.put(OPENINGS_CHECKPOINT_KEY, openingsObj)
+        }
         store.saveCheckpoint(SyncCheckpoint(scope, state.toString()))
+    }
+
+    private fun readOpeningsInTx(): Map<String, Opening> {
+        store.prepareLegacyOpenings()
+        val ledgers = store.allLedgers().associate { it.id to it.name }
+        return store.openings().groupBy { it.ledgerId }
+            .filterKeys { it in ledgers }
+            .mapKeys { ledgers.getValue(it.key) }
+            .mapValues { (ledgerName, rows) ->
+                val fallback = rows.singleOrNull { it.fallback }
+                    ?: throw IllegalStateException("账本「$ledgerName」的账户期初数据异常：缺少或存在多个默认账户")
+                Opening(fallback.name, rows.associate { it.name to it.cents })
+            }
     }
 
     private fun snapshot(remote: Map<String, String> = emptyMap()): Snapshot {
         val state = JSONObject(store.readCheckpoint(scope) ?: "{}")
-        val links = state.keys().asSequence().associateWith { uuid ->
-            val a = state.getJSONArray(uuid)
-            Link(a.getLong(0), if (a.isNull(1)) null else a.getString(1))
-        }.toMutableMap()
+        val openingBases = mutableMapOf<String, String>()
+        state.optJSONObject(OPENINGS_CHECKPOINT_KEY)?.let { obj ->
+            obj.keys().asSequence().forEach { ledgerName ->
+                if (!obj.isNull(ledgerName)) {
+                    openingBases[ledgerName] = obj.getString(ledgerName)
+                }
+            }
+        }
+        val links = state.keys().asSequence()
+            .filter { it != OPENINGS_CHECKPOINT_KEY }
+            .associateWith { uuid ->
+                val a = state.getJSONArray(uuid)
+                Link(a.getLong(0), if (a.isNull(1)) null else a.getString(1))
+            }.toMutableMap()
         val ids = links.entries.associate { (uuid, link) -> uuid.first() to link.id to uuid }
         val rows = mutableMapOf<String, String>()
         fun image(kind: Char, id: Long, uri: String?, label: () -> String): String {
@@ -170,7 +209,7 @@ internal class SyncBook internal constructor(
                 .put(j.mood.orEmpty()).put(j.content.orEmpty()).put(j.createdAt.orEmpty()).put(j.updatedAt.orEmpty()))
         }
         for (uuid in links.keys) rows.putIfAbsent(uuid, "")
-        return Snapshot(links, rows)
+        return Snapshot(links, rows, openingBases.toMap(), readOpeningsInTx())
     }
 
     fun prepare(remote: Map<String, String> = emptyMap()): Snapshot = store.runInTransaction {
@@ -184,7 +223,7 @@ internal class SyncBook internal constructor(
             error("本机和云端都有数据，未找到对应同步基线。请在设置 → 数据完整性检查中确认来源。")
         }
         if (old != null) store.deleteCheckpoint(old)
-        snapshot(remote).also { save(it.links) }
+        snapshot(remote).also { save(it.links, it.openingBases) }
     }
 
     // Explicit, non-destructive copy for a moved archive. Never guess from other accounts.
@@ -196,7 +235,9 @@ internal class SyncBook internal constructor(
         val state = if (source == null) "{}" else {
             val raw = checkNotNull(store.readCheckpoint(source)) { "旧配置没有同步记录" }
             val json = JSONObject(raw)
-            val known = json.keys().asSequence().filter { !json.getJSONArray(it).isNull(1) }.toList()
+            val known = json.keys().asSequence()
+                .filter { it != OPENINGS_CHECKPOINT_KEY && !json.getJSONArray(it).isNull(1) }
+                .toList()
             check(known.isNotEmpty() && known.all { it in remote }) { "云端记录与原配置不匹配，未更改基线" }
             raw
         }
@@ -208,7 +249,8 @@ internal class SyncBook internal constructor(
         before: Snapshot,
         merged: Map<String, String>,
         accepted: Map<String, String>,
-        openings: Map<String, Opening> = emptyMap()
+        openings: Map<String, Opening> = emptyMap(),
+        acceptedOpenings: Map<String, Opening> = openings
     ) {
         store.runInTransaction {
             check(snapshot() == before) { "同步期间本机记录发生变化，请重新同步" }
@@ -305,22 +347,15 @@ internal class SyncBook internal constructor(
                     }
                 }
             }
-            save(links)
+            val nextOpeningBases = before.openingBases.toMutableMap()
+            acceptedOpenings.forEach { (ledgerName, opening) ->
+                nextOpeningBases[ledgerName] = SyncMerge.hash(CloudSyncManager.encodeOpening(opening))
+            }
+            save(links, nextOpeningBases)
         }
     }
 
-    fun readOpenings(): Map<String, Opening> = store.runInTransaction {
-        store.prepareLegacyOpenings()
-        val ledgers = store.allLedgers().associate { it.id to it.name }
-        store.openings().groupBy { it.ledgerId }
-            .filterKeys { it in ledgers }
-            .mapKeys { ledgers.getValue(it.key) }
-            .mapValues { (ledgerName, rows) ->
-                val fallback = rows.singleOrNull { it.fallback }
-                    ?: throw IllegalStateException("账本「$ledgerName」的账户期初数据异常：缺少或存在多个默认账户")
-                Opening(fallback.name, rows.associate { it.name to it.cents })
-            }
-    }
+    fun readOpenings(): Map<String, Opening> = store.runInTransaction { readOpeningsInTx() }
 
     fun applyOpenings(incoming: Map<String, Opening>) {
         if (incoming.isEmpty()) return
