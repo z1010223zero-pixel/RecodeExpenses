@@ -25,6 +25,26 @@ internal enum class BackupTransitionOutcome {
     FAILED
 }
 
+internal enum class BackupTransitionPhase {
+    IDLE,
+    ENABLING,
+    DISABLING,
+    ENABLE_FAILED,
+    DISABLE_FAILED
+}
+
+/**
+ * 明确区分三类状态：
+ * - [confirmedEnabled]：最近一次已确认落盘的启用状态（不受 SharedPreferences 失败写盘后的内存脏值污染）
+ * - [phase]：当前进程内的启停意图与失败状态
+ * - [workerAllowed]：Worker/调度有效状态（保守门控：仅在已确认启用且无进行中/失败停启转换时允许执行）
+ */
+internal data class DailyBackupEffectiveState(
+    val confirmedEnabled: Boolean,
+    val workerAllowed: Boolean,
+    val phase: BackupTransitionPhase
+)
+
 internal class DailyBackupCoordinator(
     private val cleanupExecutor: Executor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "daily-backup-cleanup").apply { isDaemon = true }
@@ -47,22 +67,79 @@ internal class DailyBackupCoordinator(
         fun commitSnapshotMeta(count: Int, manual: Boolean, id: String, day: String): Boolean
     }
 
+    // stateLock 仅保护纯内存状态，绝不在持有期间执行任何磁盘 commit / 清理 / 回调，保证 UI 入口永不被慢写盘阻塞
     private val stateLock = Any()
+    // commitLock 串行化后台耐久提交，与 stateLock 解耦
+    private val commitLock = Any()
     private val workLock = Any()
     private var generation: Long = 0L
     private var activeRuns: Int = 0
-    // 停用请求已发起但尚未完成持久化提交时置为 true，阻断当前进程内的后续写入/上传直至确认提交或重新启用成功
-    private var disableUnconfirmed: Boolean = false
+    private var confirmedEnabled: Boolean? = null
+    private var confirmedCleanupPending: Boolean? = null
+    private var phase: BackupTransitionPhase = BackupTransitionPhase.IDLE
+    private val stateListeners = java.util.concurrent.CopyOnWriteArrayList<(DailyBackupEffectiveState) -> Unit>()
+
+    private fun confirmedEnabledLocked(store: Store): Boolean {
+        val current = confirmedEnabled
+        if (current != null) return current
+        val loaded = store.isEnabled()
+        confirmedEnabled = loaded
+        return loaded
+    }
+
+    private fun confirmedCleanupPendingLocked(store: Store): Boolean {
+        val current = confirmedCleanupPending
+        if (current != null) return current
+        val loaded = store.isCleanupPending()
+        confirmedCleanupPending = loaded
+        return loaded
+    }
+
+    private fun snapshotStateLocked(store: Store): DailyBackupEffectiveState {
+        val enabled = confirmedEnabledLocked(store)
+        val allowed = enabled && phase == BackupTransitionPhase.IDLE
+        return DailyBackupEffectiveState(
+            confirmedEnabled = enabled,
+            workerAllowed = allowed,
+            phase = phase
+        )
+    }
+
+    private fun notifyListeners(state: DailyBackupEffectiveState) {
+        stateListeners.forEach { listener ->
+            try {
+                listener(state)
+            } catch (_: Exception) {
+                // ignore listener failure
+            }
+        }
+    }
+
+    fun effectiveState(store: Store): DailyBackupEffectiveState = synchronized(stateLock) {
+        snapshotStateLocked(store)
+    }
+
+    fun addStateListener(listener: (DailyBackupEffectiveState) -> Unit) {
+        stateListeners.add(listener)
+    }
+
+    fun removeStateListener(listener: (DailyBackupEffectiveState) -> Unit) {
+        stateListeners.remove(listener)
+    }
 
     fun enable(
         store: Store,
         initialStatus: String = "已授权，等待备份",
         scheduleWork: () -> Unit = {}
     ): Boolean {
-        val targetGen = synchronized(stateLock) {
+        val (targetGen, state) = synchronized(stateLock) {
+            confirmedEnabledLocked(store)
+            confirmedCleanupPendingLocked(store)
             generation++
-            generation
+            phase = BackupTransitionPhase.ENABLING
+            generation to snapshotStateLocked(store)
         }
+        notifyListeners(state)
         return executeEnableTransition(store, initialStatus, targetGen, beforeCommit = {}, scheduleWork = scheduleWork) ==
             BackupTransitionOutcome.COMMITTED
     }
@@ -74,10 +151,17 @@ internal class DailyBackupCoordinator(
         scheduleWork: () -> Unit = {},
         onResult: (BackupTransitionOutcome) -> Unit = {}
     ) {
-        val targetGen = synchronized(stateLock) {
+        val (targetGen, state) = synchronized(stateLock) {
             generation++
-            generation
+            phase = BackupTransitionPhase.ENABLING
+            val enabled = confirmedEnabled ?: false
+            generation to DailyBackupEffectiveState(
+                confirmedEnabled = enabled,
+                workerAllowed = false,
+                phase = phase
+            )
         }
+        notifyListeners(state)
         transitionExecutor.execute {
             val outcome = executeEnableTransition(store, initialStatus, targetGen, beforeCommit, scheduleWork)
             onResult(outcome)
@@ -91,23 +175,42 @@ internal class DailyBackupCoordinator(
         beforeCommit: () -> Unit,
         scheduleWork: () -> Unit
     ): BackupTransitionOutcome {
-        val outcome = synchronized(stateLock) {
-            if (generation != targetGen) return BackupTransitionOutcome.SUPERSEDED
+        val outcome: BackupTransitionOutcome
+        val updatedState: DailyBackupEffectiveState?
+        synchronized(commitLock) {
+            val shouldProceed = synchronized(stateLock) {
+                confirmedEnabledLocked(store)
+                confirmedCleanupPendingLocked(store)
+                generation == targetGen
+            }
+            if (!shouldProceed) return BackupTransitionOutcome.SUPERSEDED
             beforeCommit()
-            // 保留已持久化的 cleanupPending，确保停用后若清理未完成即重启再启用，
-            // 新一轮 Worker 会在扫描上传前先清除旧待传文件，避免误传历史残留快照。
+            // 在 stateLock 之外执行耐久写盘，确保并发 UI 请求可立即入队而不等待磁盘 commit
             val ok = try {
                 store.commitEnabled(initialStatus)
             } catch (_: Exception) {
                 false
             }
-            if (ok) {
-                disableUnconfirmed = false
-                BackupTransitionOutcome.COMMITTED
-            } else {
-                BackupTransitionOutcome.FAILED
+            synchronized(stateLock) {
+                if (ok) {
+                    confirmedEnabled = true
+                }
+                if (generation != targetGen) {
+                    outcome = BackupTransitionOutcome.SUPERSEDED
+                    updatedState = snapshotStateLocked(store)
+                } else if (ok) {
+                    phase = BackupTransitionPhase.IDLE
+                    outcome = BackupTransitionOutcome.COMMITTED
+                    updatedState = snapshotStateLocked(store)
+                } else {
+                    // 提交失败：保留之前已确认的持久状态，保守阻断 Worker 并显式标记失败以便重试
+                    phase = BackupTransitionPhase.ENABLE_FAILED
+                    outcome = BackupTransitionOutcome.FAILED
+                    updatedState = snapshotStateLocked(store)
+                }
             }
         }
+        updatedState?.let { notifyListeners(it) }
         // 仅在持久化提交确认成功且未被更新代际覆盖时，才执行后续 WorkManager 调度
         if (outcome == BackupTransitionOutcome.COMMITTED && synchronized(stateLock) { generation == targetGen }) {
             scheduleWork()
@@ -120,11 +223,14 @@ internal class DailyBackupCoordinator(
         outboxDir: File,
         cancelWork: () -> Unit
     ): Boolean {
-        val targetGen = synchronized(stateLock) {
+        val (targetGen, state) = synchronized(stateLock) {
+            confirmedEnabledLocked(store)
+            confirmedCleanupPendingLocked(store)
             generation++
-            disableUnconfirmed = true
-            generation
+            phase = BackupTransitionPhase.DISABLING
+            generation to snapshotStateLocked(store)
         }
+        notifyListeners(state)
         return executeDisableTransition(store, outboxDir, targetGen, cancelWork) ==
             BackupTransitionOutcome.COMMITTED
     }
@@ -135,12 +241,18 @@ internal class DailyBackupCoordinator(
         cancelWork: () -> Unit,
         onResult: (BackupTransitionOutcome) -> Unit = {}
     ) {
-        // 先在内存中立即递增代际并置位阻断标志（零磁盘 I/O，不阻塞 UI），确保运行中 Worker 立刻停止后续上传
-        val targetGen = synchronized(stateLock) {
+        // 仅在内存中递增代际并置位 DISABLING（绝不等待 commitLock，零磁盘 I/O），立即阻断运行中与新 Worker 上传
+        val (targetGen, state) = synchronized(stateLock) {
             generation++
-            disableUnconfirmed = true
-            generation
+            phase = BackupTransitionPhase.DISABLING
+            val enabled = confirmedEnabled ?: true
+            generation to DailyBackupEffectiveState(
+                confirmedEnabled = enabled,
+                workerAllowed = false,
+                phase = phase
+            )
         }
+        notifyListeners(state)
         transitionExecutor.execute {
             val outcome = executeDisableTransition(store, outboxDir, targetGen, cancelWork)
             onResult(outcome)
@@ -155,24 +267,45 @@ internal class DailyBackupCoordinator(
     ): BackupTransitionOutcome {
         val outcome: BackupTransitionOutcome
         val shouldScheduleCleanup: Boolean
-        synchronized(stateLock) {
-            if (generation != targetGen) return BackupTransitionOutcome.SUPERSEDED
-            // 单次原子持久化 enabled=false、cleanup_pending=true 与状态，确保进程异常退出时状态一致
+        val updatedState: DailyBackupEffectiveState?
+        synchronized(commitLock) {
+            val shouldProceed = synchronized(stateLock) {
+                confirmedEnabledLocked(store)
+                confirmedCleanupPendingLocked(store)
+                generation == targetGen
+            }
+            if (!shouldProceed) return BackupTransitionOutcome.SUPERSEDED
+            // 在 stateLock 之外执行单次原子落盘 enabled=false、cleanup_pending=true 与状态
             val committed = try {
                 store.commitDisabled("已暂停")
             } catch (_: Exception) {
                 false
             }
-            if (committed) {
-                disableUnconfirmed = false
-                shouldScheduleCleanup = (activeRuns == 0)
-                outcome = BackupTransitionOutcome.COMMITTED
-            } else {
-                // 持久化未获确认：保留 disableUnconfirmed=true 阻断本进程上传，不宣称已暂停
-                shouldScheduleCleanup = false
-                outcome = BackupTransitionOutcome.FAILED
+            synchronized(stateLock) {
+                if (committed) {
+                    confirmedEnabled = false
+                    confirmedCleanupPending = true
+                }
+                if (generation != targetGen) {
+                    shouldScheduleCleanup = false
+                    outcome = BackupTransitionOutcome.SUPERSEDED
+                    updatedState = snapshotStateLocked(store)
+                } else if (committed) {
+                    phase = BackupTransitionPhase.IDLE
+                    shouldScheduleCleanup = (activeRuns == 0)
+                    outcome = BackupTransitionOutcome.COMMITTED
+                    updatedState = snapshotStateLocked(store)
+                } else {
+                    // 持久化未获确认：保留已确认持久状态（即使 SharedPreferences 内存已被修改），
+                    // 维持 DISABLE_FAILED 阻断上传且不隐藏重试入口
+                    phase = BackupTransitionPhase.DISABLE_FAILED
+                    shouldScheduleCleanup = false
+                    outcome = BackupTransitionOutcome.FAILED
+                    updatedState = snapshotStateLocked(store)
+                }
             }
         }
+        updatedState?.let { notifyListeners(it) }
         // 无论持久化是否成功，均安全取消 WorkManager 调度，允许用户稍后重试停用
         cancelWork()
         if (outcome == BackupTransitionOutcome.COMMITTED && shouldScheduleCleanup) {
@@ -189,26 +322,48 @@ internal class DailyBackupCoordinator(
         false
     }
 
+    private fun commitCleanupClearedIfMatches(
+        store: Store,
+        expectedGen: Long,
+        requireDisabled: Boolean = false
+    ): Boolean = synchronized(commitLock) {
+        val stillValid = synchronized(stateLock) {
+            generation == expectedGen && (!requireDisabled || (!confirmedEnabledLocked(store) && phase == BackupTransitionPhase.IDLE))
+        }
+        if (!stillValid) return@synchronized false
+        val ok = try {
+            store.commitCleanupPending(false)
+        } catch (_: Exception) {
+            false
+        }
+        if (ok) {
+            synchronized(stateLock) {
+                confirmedCleanupPending = false
+            }
+        }
+        ok
+    }
+
     private fun drainPendingCleanup(store: Store, outboxDir: File, expectedGen: Long) {
         synchronized(workLock) {
             val shouldClean = synchronized(stateLock) {
-                activeRuns == 0 && store.isCleanupPending() && !store.isEnabled() && generation == expectedGen
+                activeRuns == 0 &&
+                    confirmedCleanupPendingLocked(store) &&
+                    !confirmedEnabledLocked(store) &&
+                    phase == BackupTransitionPhase.IDLE &&
+                    generation == expectedGen
             }
             if (!shouldClean) return
             val cleaned = tryCleanOutbox(outboxDir)
             if (cleaned) {
-                synchronized(stateLock) {
-                    if (generation == expectedGen) {
-                        store.commitCleanupPending(false)
-                    }
-                }
+                commitCleanupClearedIfMatches(store, expectedGen, requireDisabled = true)
             }
         }
     }
 
     private fun isRunActive(store: Store, runGen: Long, isStopped: () -> Boolean): Boolean =
         synchronized(stateLock) {
-            !isStopped() && !disableUnconfirmed && store.isEnabled() && generation == runGen
+            !isStopped() && snapshotStateLocked(store).workerAllowed && generation == runGen
         }
 
     fun runWork(
@@ -225,7 +380,7 @@ internal class DailyBackupCoordinator(
         uploadFile: (File) -> Unit
     ): BackupRunOutcome = synchronized(workLock) {
         val runGen = synchronized(stateLock) {
-            if (isStopped() || disableUnconfirmed || !store.isEnabled()) {
+            if (isStopped() || !snapshotStateLocked(store).workerAllowed) {
                 return@synchronized null
             }
             activeRuns++
@@ -233,16 +388,20 @@ internal class DailyBackupCoordinator(
         }
         if (runGen == null) {
             val disabledCleanupGen = synchronized(stateLock) {
-                if (activeRuns == 0 && !store.isEnabled() && store.isCleanupPending()) generation else null
+                if (activeRuns == 0 &&
+                    !confirmedEnabledLocked(store) &&
+                    phase == BackupTransitionPhase.IDLE &&
+                    confirmedCleanupPendingLocked(store)
+                ) {
+                    generation
+                } else {
+                    null
+                }
             }
             if (disabledCleanupGen != null) {
                 val cleaned = tryCleanOutbox(outboxDir)
                 if (cleaned) {
-                    synchronized(stateLock) {
-                        if (generation == disabledCleanupGen && !store.isEnabled()) {
-                            store.commitCleanupPending(false)
-                        }
-                    }
+                    commitCleanupClearedIfMatches(store, disabledCleanupGen, requireDisabled = true)
                 }
             }
             return@synchronized BackupRunOutcome.SUCCESS
@@ -250,7 +409,7 @@ internal class DailyBackupCoordinator(
 
         fun writeStatusIfActive(msg: String) {
             synchronized(stateLock) {
-                if (!isStopped() && !disableUnconfirmed && store.isEnabled() && generation == runGen) {
+                if (!isStopped() && snapshotStateLocked(store).workerAllowed && generation == runGen) {
                     store.putStatus(stampStatusTime() + " · " + msg)
                 }
             }
@@ -259,7 +418,7 @@ internal class DailyBackupCoordinator(
         var stage = "本机加密校验失败，请检查口令和空间"
         try {
             // 若此前停用时排队的清理未完成或失败，必须确认清理成功并持久化清除标记后，才能写入或扫描上传
-            val needsStaleCleanup = synchronized(stateLock) { store.isCleanupPending() }
+            val needsStaleCleanup = synchronized(stateLock) { confirmedCleanupPendingLocked(store) }
             if (needsStaleCleanup) {
                 val cleaned = tryCleanOutbox(outboxDir)
                 if (!cleaned) {
@@ -273,13 +432,7 @@ internal class DailyBackupCoordinator(
                         BackupRunOutcome.FAILURE
                     }
                 }
-                val cleared = synchronized(stateLock) {
-                    if (generation == runGen) {
-                        store.commitCleanupPending(false)
-                    } else {
-                        false
-                    }
-                }
+                val cleared = commitCleanupClearedIfMatches(store, runGen, requireDisabled = false)
                 if (!cleared) {
                     if (!isRunActive(store, runGen, isStopped)) {
                         return@synchronized BackupRunOutcome.SUCCESS
@@ -323,7 +476,7 @@ internal class DailyBackupCoordinator(
                 }
                 check(file.delete())
                 synchronized(stateLock) {
-                    if (!isStopped() && !disableUnconfirmed && store.isEnabled() && generation == runGen) {
+                    if (!isStopped() && snapshotStateLocked(store).workerAllowed && generation == runGen) {
                         store.putLast(stampLastTime())
                     }
                 }
@@ -354,16 +507,20 @@ internal class DailyBackupCoordinator(
         } finally {
             val cleanGen = synchronized(stateLock) {
                 activeRuns--
-                if (activeRuns == 0 && store.isCleanupPending() && !store.isEnabled()) generation else null
+                if (activeRuns == 0 &&
+                    confirmedCleanupPendingLocked(store) &&
+                    !confirmedEnabledLocked(store) &&
+                    phase == BackupTransitionPhase.IDLE
+                ) {
+                    generation
+                } else {
+                    null
+                }
             }
             if (cleanGen != null) {
                 val cleaned = tryCleanOutbox(outboxDir)
                 if (cleaned) {
-                    synchronized(stateLock) {
-                        if (generation == cleanGen) {
-                            store.commitCleanupPending(false)
-                        }
-                    }
+                    commitCleanupClearedIfMatches(store, cleanGen, requireDisabled = true)
                 }
             }
         }
@@ -451,6 +608,8 @@ internal object DailyBackup {
     internal fun store(c: Context): DailyBackupCoordinator.Store = SharedPrefsBackupStore(prefs(c))
     internal fun outboxDir(c: Context) = File(c.noBackupFilesDir, "drive-outbox")
 
+    fun effectiveState(c: Context): DailyBackupEffectiveState = coordinator.effectiveState(store(c))
+
     fun enable(c: Context): Boolean = coordinator.enable(store(c))
 
     fun enableAsync(c: Context, onResult: (BackupTransitionOutcome) -> Unit = {}) {
@@ -460,7 +619,7 @@ internal object DailyBackup {
         var wasEnabledBeforeCommit = false
         coordinator.requestEnable(
             store = backupStore,
-            beforeCommit = { wasEnabledBeforeCommit = backupStore.isEnabled() },
+            beforeCommit = { wasEnabledBeforeCommit = coordinator.effectiveState(backupStore).confirmedEnabled },
             scheduleWork = {
                 schedule(appCtx)
                 if (!wasEnabledBeforeCommit) manual(appCtx)
@@ -470,13 +629,14 @@ internal object DailyBackup {
     }
 
     fun schedule(c: Context) {
-        if (!prefs(c).getBoolean("enabled", false)) return
+        if (!effectiveState(c).workerAllowed) return
         WorkManager.getInstance(c).enqueueUniquePeriodicWork(PERIOD, ExistingPeriodicWorkPolicy.KEEP,
             PeriodicWorkRequestBuilder<DailyWorker>(6, TimeUnit.HOURS)
                 .setConstraints(networkConstraints())
                 .build())
     }
     fun manual(c: Context) {
+        if (!effectiveState(c).workerAllowed) return
         WorkManager.getInstance(c).enqueueUniqueWork(MANUAL, ExistingWorkPolicy.KEEP,
             OneTimeWorkRequestBuilder<DailyWorker>()
                 .setConstraints(networkConstraints())
