@@ -7,6 +7,8 @@ import androidx.work.*
 import com.example.recordexpenses.BackupArchiveManager
 import com.example.recordexpenses.ProfileStore
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.*
 import java.util.concurrent.Executor
@@ -563,24 +565,126 @@ internal class DailyBackupCoordinator(
     }
 }
 
-private class SharedPrefsBackupStore(private val prefs: SharedPreferences) : DailyBackupCoordinator.Store {
-    override fun isEnabled(): Boolean = prefs.getBoolean("enabled", false)
-    override fun isCleanupPending(): Boolean = prefs.getBoolean("cleanup_pending", false)
-    override fun commitEnabled(initialStatus: String): Boolean =
-        prefs.edit()
-            .putBoolean("enabled", true)
-            .putString("status", initialStatus)
-            .commit()
-    override fun commitDisabled(status: String): Boolean =
-        prefs.edit()
-            .putBoolean("enabled", false)
-            .putBoolean("cleanup_pending", true)
-            .putString("status", status)
-            .commit()
-    override fun commitCleanupPending(pending: Boolean): Boolean =
-        prefs.edit()
-            .putBoolean("cleanup_pending", pending)
-            .commit()
+/**
+ * 权威启停/待清理状态独立持久化文件（与 SharedPreferences 元数据完全隔离）：
+ * 仅存放 enabled 与 cleanup_pending，通过同目录临时文件 + fd.sync() + 原子 rename 落盘。
+ * 任何 SharedPreferences 元数据写入（status/last/day/manual/folder/授权失败提示等）都不会触碰此文件，
+ * 杜绝 Android SharedPreferencesImpl 全量 mMap 写盘把未确认的失败启停脏值带入冷启动。
+ */
+internal class DurableBackupStateFile(
+    private val stateFile: File,
+    private val atomicWriter: (File, Properties) -> Boolean = Companion::writeAtomically
+) {
+    data class Snapshot(val enabled: Boolean, val cleanupPending: Boolean)
+
+    @Synchronized
+    fun read(): Snapshot? {
+        if (!stateFile.isFile) return null
+        return try {
+            val props = Properties()
+            FileInputStream(stateFile).use { props.load(it) }
+            Snapshot(
+                enabled = props.getProperty("enabled", "false").toBoolean(),
+                cleanupPending = props.getProperty("cleanup_pending", "false").toBoolean()
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    @Synchronized
+    fun commit(enabled: Boolean, cleanupPending: Boolean): Boolean {
+        val props = Properties().apply {
+            setProperty("enabled", enabled.toString())
+            setProperty("cleanup_pending", cleanupPending.toString())
+        }
+        return try {
+            atomicWriter(stateFile, props)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    companion object {
+        internal fun writeAtomically(target: File, props: Properties): Boolean {
+            val parent = target.parentFile ?: return false
+            if (!parent.exists() && !parent.mkdirs()) return false
+            val tmp = File(parent, target.name + ".tmp." + UUID.randomUUID())
+            return try {
+                FileOutputStream(tmp).use { out ->
+                    props.store(out, "daily-backup-authoritative-state")
+                    out.flush()
+                    out.fd.sync()
+                }
+                if (!tmp.renameTo(target)) {
+                    tmp.delete()
+                    return false
+                }
+                true
+            } catch (_: Exception) {
+                tmp.delete()
+                false
+            }
+        }
+    }
+}
+
+internal interface BackupMetadataStore {
+    fun getLegacyEnabled(): Boolean
+    fun getLegacyCleanupPending(): Boolean
+    fun getString(key: String): String?
+    fun getInt(key: String, defaultValue: Int): Int
+    fun putStatus(message: String)
+    fun putLast(timestamp: String)
+    fun commitSnapshotMeta(count: Int, manual: Boolean, id: String, day: String): Boolean
+}
+
+/**
+ * 分离式备份存储：
+ * - 权威启停与待清理状态由 [DurableBackupStateFile] 独立原子持久化；
+ * - 展示状态、时间戳与快照计数等非权威元数据由 [BackupMetadataStore]（SharedPreferences）承载；
+ * - 首次升级若独立状态文件尚不存在，平滑回退读取旧 SharedPreferences，之后以独立文件为唯一权威来源。
+ */
+internal class SplitBackupStore(
+    private val stateFile: DurableBackupStateFile,
+    private val metadata: BackupMetadataStore
+) : DailyBackupCoordinator.Store {
+    override fun isEnabled(): Boolean = stateFile.read()?.enabled ?: metadata.getLegacyEnabled()
+    override fun isCleanupPending(): Boolean = stateFile.read()?.cleanupPending ?: metadata.getLegacyCleanupPending()
+
+    override fun commitEnabled(initialStatus: String): Boolean {
+        val currentCleanup = isCleanupPending()
+        if (!stateFile.commit(enabled = true, cleanupPending = currentCleanup)) {
+            return false
+        }
+        metadata.putStatus(initialStatus)
+        return true
+    }
+
+    override fun commitDisabled(status: String): Boolean {
+        if (!stateFile.commit(enabled = false, cleanupPending = true)) {
+            return false
+        }
+        metadata.putStatus(status)
+        return true
+    }
+
+    override fun commitCleanupPending(pending: Boolean): Boolean {
+        val currentEnabled = isEnabled()
+        return stateFile.commit(enabled = currentEnabled, cleanupPending = pending)
+    }
+
+    override fun getString(key: String): String? = metadata.getString(key)
+    override fun getInt(key: String, defaultValue: Int): Int = metadata.getInt(key, defaultValue)
+    override fun putStatus(message: String) = metadata.putStatus(message)
+    override fun putLast(timestamp: String) = metadata.putLast(timestamp)
+    override fun commitSnapshotMeta(count: Int, manual: Boolean, id: String, day: String): Boolean =
+        metadata.commitSnapshotMeta(count, manual, id, day)
+}
+
+private class SharedPrefsMetadataStore(private val prefs: SharedPreferences) : BackupMetadataStore {
+    override fun getLegacyEnabled(): Boolean = prefs.getBoolean("enabled", false)
+    override fun getLegacyCleanupPending(): Boolean = prefs.getBoolean("cleanup_pending", false)
     override fun getString(key: String): String? = prefs.getString(key, null)
     override fun getInt(key: String, defaultValue: Int): Int = prefs.getInt(key, defaultValue)
     override fun putStatus(message: String) {
@@ -605,7 +709,11 @@ internal object DailyBackup {
         .setRequiredNetworkType(NetworkType.CONNECTED)
         .build()
     fun prefs(c: Context) = c.getSharedPreferences(PERIOD, Context.MODE_PRIVATE)
-    internal fun store(c: Context): DailyBackupCoordinator.Store = SharedPrefsBackupStore(prefs(c))
+    internal fun stateFile(c: Context) = File(c.noBackupFilesDir, "daily-backup-state.properties")
+    internal fun store(c: Context): DailyBackupCoordinator.Store = SplitBackupStore(
+        stateFile = DurableBackupStateFile(stateFile(c)),
+        metadata = SharedPrefsMetadataStore(prefs(c))
+    )
     internal fun outboxDir(c: Context) = File(c.noBackupFilesDir, "drive-outbox")
 
     fun effectiveState(c: Context): DailyBackupEffectiveState = coordinator.effectiveState(store(c))
