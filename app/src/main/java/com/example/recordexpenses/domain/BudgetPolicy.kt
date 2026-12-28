@@ -29,10 +29,12 @@ object BudgetPolicy {
 
     @JvmStatic
     fun evaluate(budget: Double, spent: Double, remainingDaysInMonth: Int): BudgetStatus {
-        if (!budget.isFinite() || budget <= 0.0) {
+        val safeSpent = if (spent.isFinite() && spent > 0.0) MoneyMath.roundToCents(spent) else 0.0
+        val safeBudget = if (budget.isFinite() && budget > 0.0) MoneyMath.roundToCents(budget) else 0.0
+        if (safeBudget <= 0.0) {
             return BudgetStatus(
                 budget = 0.0,
-                spent = spent.coerceAtLeast(0.0),
+                spent = safeSpent,
                 remaining = 0.0,
                 usedRatio = 0f,
                 usedPercent = 0.0,
@@ -40,22 +42,21 @@ object BudgetPolicy {
                 level = BudgetLevel.UNSET
             )
         }
-        val safeSpent = if (spent.isFinite() && spent > 0.0) spent else 0.0
-        val remaining = budget - safeSpent
-        val usedPercent = (safeSpent / budget) * 100.0
-        val usedRatio = (safeSpent / budget).toFloat().coerceIn(0f, 1f)
+        val remaining = MoneyMath.subtractExact(safeBudget, safeSpent)
+        val usedPercent = (safeSpent / safeBudget) * 100.0
+        val usedRatio = (safeSpent / safeBudget).toFloat().coerceIn(0f, 1f)
         val dailyAllowance = if (remaining > 0.0 && remainingDaysInMonth > 0) {
             remaining / remainingDaysInMonth
         } else {
             0.0
         }
         val level = when {
-            safeSpent > budget -> BudgetLevel.OVER_BUDGET
+            remaining < 0.0 -> BudgetLevel.OVER_BUDGET
             usedPercent >= WARNING_THRESHOLD_PERCENT -> BudgetLevel.WARNING
             else -> BudgetLevel.NORMAL
         }
         return BudgetStatus(
-            budget = budget,
+            budget = safeBudget,
             spent = safeSpent,
             remaining = remaining,
             usedRatio = usedRatio,
@@ -78,6 +79,9 @@ object BudgetPolicy {
         monthZeroBased: Int,
         today: Calendar = Calendar.getInstance()
     ): Int {
+        if (monthZeroBased !in Calendar.JANUARY..Calendar.DECEMBER) {
+            return 0
+        }
         val currentYear = today.get(Calendar.YEAR)
         val currentMonth = today.get(Calendar.MONTH)
         if (year < currentYear || (year == currentYear && monthZeroBased < currentMonth)) {
@@ -88,8 +92,9 @@ object BudgetPolicy {
             val currentDay = today.get(Calendar.DAY_OF_MONTH)
             return (maxDay - currentDay + 1).coerceAtLeast(1)
         }
-        val target = Calendar.getInstance().apply {
-            set(year, monthZeroBased, 1, 0, 0, 0)
+        val target = (today.clone() as Calendar).apply {
+            clear()
+            set(year, monthZeroBased, 1)
         }
         return target.getActualMaximum(Calendar.DAY_OF_MONTH)
     }
