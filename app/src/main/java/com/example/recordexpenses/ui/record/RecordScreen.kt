@@ -114,8 +114,11 @@ fun RecordScreen(
         aiDraft: AiEntryPolicy.AiDraft?,
         transferPickerVisible: Boolean,
         transferTargets: List<Ledger>,
+        discardDialogVisible: Boolean = false,
         onTypeSwitch: (Int) -> Unit,
         onCancel: () -> Unit,
+        onDiscardConfirm: () -> Unit = {},
+        onDiscardDismiss: () -> Unit = {},
         onCategoryClick: (Category) -> Unit,
         onSelectedCategoryClick: () -> Unit,
         onPanelBack: () -> Unit,
@@ -487,6 +490,40 @@ fun RecordScreen(
                 confirmButton = {
                     TextButton(onClick = onTransferPickerDismiss) {
                         Text(stringResource(R.string.cancel))
+                    }
+                }
+        )
+    }
+
+    if (discardDialogVisible) {
+        AlertDialog(
+                onDismissRequest = onDiscardDismiss,
+                shape = RoundedCornerShape(24.dp),
+                containerColor = MaterialTheme.colorScheme.surface,
+                title = {
+                    Text(
+                        stringResource(R.string.record_discard_draft_title),
+                        fontWeight = FontWeight.Bold
+                    )
+                },
+                text = {
+                    Text(
+                        stringResource(R.string.record_discard_draft_message),
+                        lineHeight = 20.sp
+                    )
+                },
+                dismissButton = {
+                    TextButton(onClick = onDiscardDismiss) {
+                        Text(stringResource(R.string.record_discard_keep_editing))
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = onDiscardConfirm) {
+                        Text(
+                            stringResource(R.string.record_discard_confirm),
+                            color = MaterialTheme.colorScheme.error,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
         )

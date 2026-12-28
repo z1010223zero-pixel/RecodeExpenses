@@ -30,6 +30,7 @@ import com.example.recordexpenses.domain.AiEntryPolicy
 import com.example.recordexpenses.domain.AnomalyPolicy
 import com.example.recordexpenses.domain.PaymentNotificationPolicy
 import com.example.recordexpenses.domain.ReceiptOcrPolicy
+import com.example.recordexpenses.domain.RecordDraftPolicy
 import com.example.recordexpenses.domain.SaveResult
 import com.example.recordexpenses.domain.VoiceEntryPolicy
 import com.example.recordexpenses.model.Category
@@ -82,6 +83,10 @@ class RecordActivity : ComponentActivity() {
     private var aiDialogVisible by mutableStateOf(false)
     private var aiDraft by mutableStateOf<AiEntryPolicy.AiDraft?>(null)
     private var transferPickerVisible by mutableStateOf(false)
+    private var discardDialogVisible by mutableStateOf(false)
+
+    // 各收支类型独立草稿缓存（支出/收入/转账互不干扰，避免切 tab 串标签/附件或误清空）
+    private var draftStore: Map<Int, RecordDraftPolicy.TypeDraft> = emptyMap()
 
     private var lastSavedExpense: Expense? = null
     private var savedCount = 0
@@ -102,7 +107,7 @@ class RecordActivity : ComponentActivity() {
                 ActivityResultContracts.StartActivityForResult(), this::onVoiceResult)
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                finishWithResult()
+                requestCancel()
             }
         })
 
@@ -128,8 +133,14 @@ class RecordActivity : ComponentActivity() {
                             aiDraft = aiDraft,
                             transferPickerVisible = transferPickerVisible,
                             transferTargets = transferTargets,
-                            onTypeSwitch = ::switchType,
-                            onCancel = ::finishWithResult,
+                            discardDialogVisible = discardDialogVisible,
+                            onTypeSwitch = { targetType -> switchType(targetType) },
+                            onCancel = ::requestCancel,
+                            onDiscardConfirm = {
+                                discardDialogVisible = false
+                                finishWithResult()
+                            },
+                            onDiscardDismiss = { discardDialogVisible = false },
                             onCategoryClick = ::onCategoryClick,
                             onSelectedCategoryClick = ::showTransferTargetPicker,
                             onPanelBack = ::hideAmountPanel,
@@ -216,6 +227,7 @@ class RecordActivity : ComponentActivity() {
         outState.putString(KEY_CATEGORY_LABEL, selectedCategoryLabel)
         outState.putLong(KEY_TARGET_LEDGER, selectedTargetLedger?.id ?: -1L)
         outState.putBoolean(KEY_PANEL_VISIBLE, panelVisible)
+        outState.putString(KEY_STORED_DRAFTS, RecordDraftPolicy.encodeDraftStore(draftStore))
     }
 
     private fun restoreFormState(state: Bundle) {
@@ -230,6 +242,7 @@ class RecordActivity : ComponentActivity() {
         panelVisible = state.getBoolean(KEY_PANEL_VISIBLE, false)
         pendingSelectedCategoryName = state.getString(KEY_CATEGORY)
         pendingTargetLedgerId = state.getLong(KEY_TARGET_LEDGER, -1L)
+        draftStore = RecordDraftPolicy.decodeDraftStore(state.getString(KEY_STORED_DRAFTS))
         if (currentType == 2) {
             loadTransferTargets()
         } else {
@@ -338,8 +351,8 @@ class RecordActivity : ComponentActivity() {
                 !intent.getBooleanExtra(PaymentNotificationPolicy.EXTRA_FROM_PAYMENT, false)) {
             return
         }
-        val hasDraft = amountText != "0" || noteText.isNotEmpty() || tagsText.isNotEmpty()
-                || selectedCategory != null || receiptUris.isNotEmpty()
+        val hasDraft = RecordDraftPolicy.hasAnyDirtyDraft(currentType, captureCurrentDraft(), draftStore)
+                || selectedCategory != null
         if (hasDraft) {
             Toast.makeText(this, R.string.payment_notice_prefill_skipped, Toast.LENGTH_LONG).show()
             return
@@ -348,7 +361,7 @@ class RecordActivity : ComponentActivity() {
         if (type != 0 && type != 1) {
             type = 0
         }
-        switchType(type)
+        switchType(type, preserveCurrentDraft = false, restoreTargetDraft = false)
         val amount = intent.getDoubleExtra(PaymentNotificationPolicy.EXTRA_AMOUNT, 0.0)
         if (amount > 0) {
             amountText = if (amount % 1 == 0.0) amount.toLong().toString() else amount.toString()
@@ -369,20 +382,61 @@ class RecordActivity : ComponentActivity() {
         Toast.makeText(this, R.string.payment_notice_prefilled, Toast.LENGTH_LONG).show()
     }
 
-    private fun switchType(type: Int) {
-        currentType = type
+    private fun captureCurrentDraft(): RecordDraftPolicy.TypeDraft {
+        return RecordDraftPolicy.TypeDraft(
+            amountText = amountText,
+            noteText = noteText,
+            tagsText = tagsText,
+            receiptUris = receiptUris,
+            categoryName = selectedCategory?.name ?: pendingSelectedCategoryName,
+            categoryLabel = selectedCategoryLabel,
+            targetLedgerId = selectedTargetLedger?.id ?: pendingTargetLedgerId,
+            panelVisible = panelVisible
+        )
+    }
+
+    private fun switchType(
+        type: Int,
+        preserveCurrentDraft: Boolean = true,
+        restoreTargetDraft: Boolean = true
+    ) {
+        val result = RecordDraftPolicy.switchType(
+            currentType = currentType,
+            targetType = type,
+            currentDraft = captureCurrentDraft(),
+            storedDrafts = draftStore,
+            transferDefaultLabel = getString(R.string.transfer_target_hint),
+            preserveCurrentDraft = preserveCurrentDraft,
+            restoreTargetDraft = restoreTargetDraft
+        )
+        if (!result.changed) {
+            return
+        }
+        draftStore = result.storedDrafts
+        currentType = result.activeType
+        val restored = result.activeDraft
+        amountText = restored.amountText
+        noteText = restored.noteText
+        tagsText = restored.tagsText
+        receiptUris = restored.receiptUris
         selectedCategory = null
         selectedTargetLedger = null
-        amountText = "0"
-        noteText = ""
-        if (type == 2) {
+        selectedCategoryLabel = restored.categoryLabel
+        panelVisible = restored.panelVisible
+        pendingSelectedCategoryName = restored.categoryName
+        pendingTargetLedgerId = restored.targetLedgerId
+        if (type == RecordDraftPolicy.TYPE_TRANSFER) {
             loadTransferTargets()
-            selectedCategoryLabel = getString(R.string.transfer_target_hint)
-            panelVisible = true
         } else {
-            panelVisible = false
-            selectedCategoryLabel = ""
             loadCategories()
+        }
+    }
+
+    private fun requestCancel() {
+        if (RecordDraftPolicy.hasAnyDirtyDraft(currentType, captureCurrentDraft(), draftStore)) {
+            discardDialogVisible = true
+        } else {
+            finishWithResult()
         }
     }
 
@@ -569,6 +623,7 @@ class RecordActivity : ComponentActivity() {
         noteText = ""
         tagsText = ""
         receiptUris = emptyList()
+        draftStore = draftStore - currentType
         if (currentType != 2) {
             loadCategories()
         }
@@ -679,8 +734,10 @@ class RecordActivity : ComponentActivity() {
 
     private fun applyAiDraft(draft: AiEntryPolicy.AiDraft) {
         val sameType = (draft.type == currentType)
+        if (!sameType) {
+            switchType(draft.type, preserveCurrentDraft = true, restoreTargetDraft = false)
+        }
         pendingSelectedCategoryName = draft.category.ifEmpty { null }
-        switchType(draft.type)
         val amount = draft.amount
         amountText = if (amount % 1 == 0.0) amount.toLong().toString() else amount.toString()
         if (draft.category.isNotEmpty()) {
@@ -739,5 +796,6 @@ class RecordActivity : ComponentActivity() {
         private const val KEY_CATEGORY_LABEL = "record_category_label"
         private const val KEY_TARGET_LEDGER = "record_target_ledger"
         private const val KEY_PANEL_VISIBLE = "record_panel_visible"
+        private const val KEY_STORED_DRAFTS = "record_stored_drafts"
     }
 }
