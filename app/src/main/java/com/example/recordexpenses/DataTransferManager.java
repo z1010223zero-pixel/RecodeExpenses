@@ -20,11 +20,14 @@ import java.security.MessageDigest;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Calendar;
+import java.util.Collections;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.List;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Locale;
+import java.util.Set;
 
 public class DataTransferManager {
 
@@ -45,6 +48,9 @@ public class DataTransferManager {
         long resolveWriteLedgerId();
         void insertExpense(Expense expense);
         void insertExpensesInTransaction(List<Expense> expenses);
+        default void runInTransaction(Runnable action) {
+            action.run();
+        }
         boolean hasImportedCsvHash(String sha256);
         void recordImportedCsvHash(String sha256);
     }
@@ -87,12 +93,17 @@ public class DataTransferManager {
 
         @Override
         public void insertExpensesInTransaction(List<Expense> expenses) {
-            AppDatabase database = DatabaseProvider.getDatabase(context);
-            database.runInTransaction(() -> {
+            runInTransaction(() -> {
+                AppDatabase database = DatabaseProvider.getDatabase(context);
                 for (Expense expense : expenses) {
                     database.expenseDao().insertExpense(expense);
                 }
             });
+        }
+
+        @Override
+        public void runInTransaction(Runnable action) {
+            DatabaseProvider.getDatabase(context).runInTransaction(action);
         }
 
         @Override
@@ -301,16 +312,19 @@ public class DataTransferManager {
         return names;
     }
 
+    private Map<String, Long> ledgerIdsByName() {
+        Map<String, Long> ids = new HashMap<>();
+        for (Ledger ledger : store.getAllLedgers()) {
+            ids.put(ledger.getName(), ledger.getId());
+        }
+        return ids;
+    }
+
     private Long findLedgerIdByName(String name) {
         if (name == null || name.isEmpty()) {
             return null;
         }
-        for (Ledger ledger : store.getAllLedgers()) {
-            if (ledger.getName().equals(name)) {
-                return ledger.getId();
-            }
-        }
-        return null;
+        return ledgerIdsByName().get(name);
     }
 
     private long resolveOrCreateLedgerByName(String name, long fallbackLedgerId) {
@@ -390,35 +404,160 @@ public class DataTransferManager {
         return createRowSink(store.resolveWriteLedgerId());
     }
 
+    private static final class PreparedImportRow {
+        final Expense expense;
+        final String pendingLedgerName;
+        final long existingLedgerId;
+        final String pendingToLedgerName;
+
+        PreparedImportRow(Expense expense, String pendingLedgerName, long existingLedgerId, String pendingToLedgerName) {
+            this.expense = expense;
+            this.pendingLedgerName = pendingLedgerName;
+            this.existingLedgerId = existingLedgerId;
+            this.pendingToLedgerName = pendingToLedgerName;
+        }
+    }
+
     private CsvRetryEngine.RowSink createRowSink(final long fallbackLedgerId) {
         return new CsvRetryEngine.RowSink() {
             @Override
             public void insert(CsvExpenseParser.ParsedRow row) throws Exception {
-                Expense expense = buildExpenseForInsert(row, fallbackLedgerId);
-                if (expense == null) {
+                PreparedImportRow prepared = prepareRowForInsert(
+                        row, fallbackLedgerId, ledgerIdsByName(), Collections.<String>emptySet());
+                if (prepared == null) {
                     throw new IllegalStateException("转账行缺少有效的「转入:账本名」标记");
                 }
-                store.insertExpense(expense);
+                commitPreparedRows(Collections.singletonList(prepared));
             }
         };
     }
 
     /** 首次导入与重试共用的行组装：支持行内指定账本名与标签，未指定时归入当前写入账本。 */
     Expense buildExpenseForInsert(CsvExpenseParser.ParsedRow row, long fallbackLedgerId) {
-        long targetLedgerId = resolveOrCreateLedgerByName(row.ledgerName, fallbackLedgerId);
+        PreparedImportRow prepared = prepareRowForInsert(
+                row, fallbackLedgerId, ledgerIdsByName(), Collections.<String>emptySet());
+        if (prepared == null) {
+            return null;
+        }
+        long targetLedgerId = prepared.pendingLedgerName != null
+                ? resolveOrCreateLedgerByName(prepared.pendingLedgerName, fallbackLedgerId)
+                : prepared.existingLedgerId;
+        prepared.expense.setLedgerId(targetLedgerId);
+        return prepared.expense;
+    }
+
+    private PreparedImportRow prepareRowForInsert(
+            CsvExpenseParser.ParsedRow row,
+            long fallbackLedgerId,
+            Map<String, Long> existingLedgers,
+            Set<String> plannedNewLedgers) {
+        String trimmedLedger = row.ledgerName == null ? "" : row.ledgerName.trim();
+        long existingLedgerId;
+        String pendingLedgerName;
+        if (trimmedLedger.isEmpty()) {
+            existingLedgerId = fallbackLedgerId;
+            pendingLedgerName = null;
+        } else if (existingLedgers.containsKey(trimmedLedger)) {
+            existingLedgerId = existingLedgers.get(trimmedLedger);
+            pendingLedgerName = null;
+        } else {
+            existingLedgerId = -1L;
+            pendingLedgerName = trimmedLedger;
+        }
+
         if (row.type == CsvExpenseParser.TYPE_TRANSFER) {
-            Expense transfer = buildTransferExpense(row, targetLedgerId);
+            PreparedImportRow transfer = prepareTransferRow(
+                    row, existingLedgerId, pendingLedgerName, existingLedgers, plannedNewLedgers);
             if (transfer != null && row.tags != null && !row.tags.isEmpty()) {
-                transfer.setTags(row.tags);
+                transfer.expense.setTags(row.tags);
             }
             return transfer;
         }
         Expense expense = toExpense(row);
-        expense.setLedgerId(targetLedgerId);
+        if (pendingLedgerName == null) {
+            expense.setLedgerId(existingLedgerId);
+        }
         if (row.tags != null && !row.tags.isEmpty()) {
             expense.setTags(row.tags);
         }
-        return expense;
+        return new PreparedImportRow(expense, pendingLedgerName, existingLedgerId, null);
+    }
+
+    private PreparedImportRow prepareTransferRow(
+            CsvExpenseParser.ParsedRow row,
+            long activeLedgerId,
+            String pendingLedgerName,
+            Map<String, Long> existingLedgers,
+            Set<String> plannedNewLedgers) {
+        String note = row.note == null ? "" : row.note.trim();
+        if (!note.startsWith(CsvExpenseParser.TRANSFER_NOTE_PREFIX)) {
+            return null;
+        }
+        String rest = note.substring(CsvExpenseParser.TRANSFER_NOTE_PREFIX.length()).trim();
+        Long toLedgerId = existingLedgers.get(rest);
+        String pendingToLedgerName = (toLedgerId == null && plannedNewLedgers.contains(rest)) ? rest : null;
+        String remainNote = "";
+        if (toLedgerId == null && pendingToLedgerName == null) {
+            int spaceIndex = rest.indexOf(' ');
+            if (spaceIndex > 0) {
+                String candidate = rest.substring(0, spaceIndex);
+                toLedgerId = existingLedgers.get(candidate);
+                if (toLedgerId == null && plannedNewLedgers.contains(candidate)) {
+                    pendingToLedgerName = candidate;
+                }
+                remainNote = rest.substring(spaceIndex + 1).trim();
+            }
+        }
+        if (toLedgerId == null && pendingToLedgerName == null) {
+            return null;
+        }
+        if (pendingLedgerName == null && toLedgerId != null && toLedgerId == activeLedgerId) {
+            return null;
+        }
+        if (pendingLedgerName != null && pendingLedgerName.equals(pendingToLedgerName)) {
+            return null;
+        }
+        Expense expense = new Expense("转账", row.amount, CsvExpenseParser.TYPE_TRANSFER,
+                row.date, remainNote);
+        if (pendingLedgerName == null) {
+            expense.setLedgerId(activeLedgerId);
+        }
+        if (toLedgerId != null) {
+            expense.setToLedgerId(toLedgerId);
+        }
+        return new PreparedImportRow(expense, pendingLedgerName, activeLedgerId, pendingToLedgerName);
+    }
+
+    private void commitPreparedRows(List<PreparedImportRow> preparedRows) {
+        if (preparedRows.isEmpty()) {
+            return;
+        }
+        store.runInTransaction(() -> {
+            Map<String, Long> ledgerByName = ledgerIdsByName();
+            for (PreparedImportRow prepared : preparedRows) {
+                long ledgerId;
+                if (prepared.pendingLedgerName != null) {
+                    Long resolved = ledgerByName.get(prepared.pendingLedgerName);
+                    if (resolved == null) {
+                        resolved = store.createLedger(prepared.pendingLedgerName);
+                        ledgerByName.put(prepared.pendingLedgerName, resolved);
+                    }
+                    ledgerId = resolved;
+                } else {
+                    ledgerId = prepared.existingLedgerId;
+                }
+                prepared.expense.setLedgerId(ledgerId);
+                if (prepared.pendingToLedgerName != null) {
+                    Long targetId = ledgerByName.get(prepared.pendingToLedgerName);
+                    if (targetId == null) {
+                        targetId = store.createLedger(prepared.pendingToLedgerName);
+                        ledgerByName.put(prepared.pendingToLedgerName, targetId);
+                    }
+                    prepared.expense.setToLedgerId(targetId);
+                }
+                store.insertExpense(prepared.expense);
+            }
+        });
     }
 
     private Expense toExpense(CsvExpenseParser.ParsedRow row) {
@@ -431,29 +570,6 @@ public class DataTransferManager {
         String excerpt = line.length() > 60 ? line.substring(0, 60) + "..." : line;
         lastImportErrors.add("第" + lineNo + "行导入失败（" + reason + "）: " + excerpt);
         failedImportRows.add(new CsvRetryEngine.FailedRow(lineNo, line));
-    }
-
-    private Expense buildTransferExpense(CsvExpenseParser.ParsedRow row, long activeLedgerId) {
-        String note = row.note == null ? "" : row.note.trim();
-        if (!note.startsWith(CsvExpenseParser.TRANSFER_NOTE_PREFIX)) {
-            return null;
-        }
-        String rest = note.substring(CsvExpenseParser.TRANSFER_NOTE_PREFIX.length()).trim();
-        Long toLedgerId = findLedgerIdByName(rest);
-        String remainNote = "";
-        if (toLedgerId == null) {
-            int spaceIndex = rest.indexOf(' ');
-            if (spaceIndex > 0) {
-                toLedgerId = findLedgerIdByName(rest.substring(0, spaceIndex));
-                remainNote = rest.substring(spaceIndex + 1).trim();
-            }
-        }
-        if (toLedgerId == null || toLedgerId == activeLedgerId) return null;
-        Expense expense = new Expense("转账", row.amount, CsvExpenseParser.TYPE_TRANSFER,
-                row.date, remainNote);
-        expense.setLedgerId(activeLedgerId);
-        expense.setToLedgerId(toLedgerId);
-        return expense;
     }
 
     /** 导入预览：只读解析，统计行数、日期范围并比对 SHA-256 文件指纹判断是否重复导入。 */
@@ -493,7 +609,9 @@ public class DataTransferManager {
             lastImportErrors.clear();
             failedImportRows.clear();
 
-            List<Expense> toInsert = new ArrayList<>();
+            List<PreparedImportRow> toInsert = new ArrayList<>();
+            Map<String, Long> existingLedgers = ledgerIdsByName();
+            Set<String> plannedNewLedgers = new HashSet<>();
             List<String> records = CsvExpenseParser.splitCsvRecords(content);
             int lineNo = 0;
             for (String line : records) {
@@ -506,15 +624,19 @@ public class DataTransferManager {
                     recordFailedLine(lineNo, line, parseResult.errorMessage);
                     continue;
                 }
-                Expense expense = buildExpenseForInsert(parseResult.row, fallbackLedgerId);
-                if (expense == null) {
+                PreparedImportRow prepared = prepareRowForInsert(
+                        parseResult.row, fallbackLedgerId, existingLedgers, plannedNewLedgers);
+                if (prepared == null) {
                     recordFailedLine(lineNo, line, "转账行缺少有效的「转入:账本名」标记");
                     continue;
                 }
-                toInsert.add(expense);
+                if (prepared.pendingLedgerName != null) {
+                    plannedNewLedgers.add(prepared.pendingLedgerName);
+                }
+                toInsert.add(prepared);
             }
             if (!toInsert.isEmpty()) {
-                store.insertExpensesInTransaction(toInsert);
+                commitPreparedRows(toInsert);
                 store.recordImportedCsvHash(fileHash);
             }
             return toInsert.size();

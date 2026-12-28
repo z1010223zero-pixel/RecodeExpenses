@@ -98,8 +98,28 @@ class DataTransferManagerTest {
         }
 
         override fun insertExpensesInTransaction(expenses: List<Expense>) {
-            for (expense in expenses) {
-                insertExpense(expense)
+            runInTransaction {
+                for (expense in expenses) {
+                    insertExpense(expense)
+                }
+            }
+        }
+
+        override fun runInTransaction(action: Runnable) {
+            val savedExpenses = expenses.toList()
+            val savedLedgers = ledgers.toList()
+            val savedNextLedgerId = nextLedgerId
+            val savedNextExpenseId = nextExpenseId
+            try {
+                action.run()
+            } catch (t: Throwable) {
+                expenses.clear()
+                expenses.addAll(savedExpenses)
+                ledgers.clear()
+                ledgers.addAll(savedLedgers)
+                nextLedgerId = savedNextLedgerId
+                nextExpenseId = savedNextExpenseId
+                throw t
             }
         }
 
@@ -411,5 +431,65 @@ class DataTransferManagerTest {
         val afterStats = manager.analyzeCsvBytes(mixedGbkBytes)
         assertTrue(afterStats.duplicateFile)
         assertEquals(beforeStats.fileHash, afterStats.fileHash)
+    }
+
+    @Test
+    fun invalidRowsMixedBatchAndTransactionFailureLeaveNoOrphanLedgers() {
+        val store = FakeTransferStore(initialLedgers = listOf(1L to "个人账本", 2L to "家庭账本"))
+        val manager = DataTransferManager(null, store)
+
+        // 1. 全无效输入（包含新账本名的坏金额行 + 无效转账目标行）-> 不得创建任何空账本
+        val allInvalidCsv = """
+            日期,分类,类型,金额,备注,账本,标签
+            2026-04-01 09:00:00,餐饮,支出,bad,坏金额,幽灵账本A,
+            2026-04-01 10:00:00,转账,转账,100.0,转入:不存在的目标,幽灵账本B,
+        """.trimIndent()
+        assertEquals(0, manager.importFromCsvBytes(allInvalidCsv.toByteArray()))
+        assertEquals(listOf("个人账本", "家庭账本"), store.ledgers.map { it.name })
+        assertTrue(store.expenses.isEmpty())
+
+        // 2. 模拟事务失败：合法行指向新账本，但入库抛异常 -> 事务整体回滚，不得遗留空账本
+        val validNewLedgerCsv = """
+            日期,分类,类型,金额,备注,账本,标签
+            2026-04-01 09:00:00,餐饮,支出,35.0,午饭,事务回滚账本,工作
+        """.trimIndent()
+        store.failOnInsert = true
+        org.junit.Assert.assertThrows(IllegalStateException::class.java) {
+            manager.importFromCsvBytes(validNewLedgerCsv.toByteArray())
+        }
+        assertEquals(listOf("个人账本", "家庭账本"), store.ledgers.map { it.name })
+        assertTrue(store.expenses.isEmpty())
+        assertFalse(manager.analyzeCsvBytes(validNewLedgerCsv.toByteArray()).duplicateFile)
+
+        // 3. 有效/无效混合：仅为有效并提交的记录创建新账本
+        store.failOnInsert = false
+        val mixedCsv = """
+            日期,分类,类型,金额,备注,账本,标签
+            2026-04-01 09:00:00,餐饮,支出,42.0,有效记录,有效新账本,日常
+            2026-04-01 10:00:00,转账,转账,88.0,转入:仍不存在的目标,无效转账账本,
+        """.trimIndent()
+        assertEquals(1, manager.importFromCsvBytes(mixedCsv.toByteArray()))
+        assertEquals(listOf("个人账本", "家庭账本", "有效新账本"), store.ledgers.map { it.name })
+        val validLedger = store.ledgers.single { it.name == "有效新账本" }
+        assertEquals(validLedger.id, store.expenses.single().ledgerId)
+
+        // 4. 修订重试：失败时不创建空账本；修正并成功提交时才原子创建新账本
+        store.failOnInsert = true
+        val failedRetry = manager.retryCorrectedRow(
+            3,
+            "2026-04-01 10:00:00,转账,转账,88.0,转入:家庭账本 修正后但入库失败,重试新账本,调拨"
+        )
+        assertEquals(0, failedRetry.successCount)
+        assertEquals(listOf("个人账本", "家庭账本", "有效新账本"), store.ledgers.map { it.name })
+
+        store.failOnInsert = false
+        val okRetry = manager.retryFailedRows()
+        assertEquals(1, okRetry.successCount)
+        assertEquals(listOf("个人账本", "家庭账本", "有效新账本", "重试新账本"), store.ledgers.map { it.name })
+        val retryLedger = store.ledgers.single { it.name == "重试新账本" }
+        val transfer = store.expenses.single { it.type == CsvExpenseParser.TYPE_TRANSFER }
+        assertEquals(retryLedger.id, transfer.ledgerId)
+        assertEquals(2L, transfer.toLedgerId)
+        assertEquals("修正后但入库失败", transfer.note)
     }
 }
