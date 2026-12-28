@@ -118,6 +118,7 @@ fun RecordScreen(
         accountPickerVisible: Boolean = false,
         accountOptions: List<String> = emptyList(),
         receiptRetryCount: Int = 0,
+        otherDirtyDraftTypeLabel: String? = null,
         onTypeSwitch: (Int) -> Unit,
         onCancel: () -> Unit,
         onDiscardConfirm: () -> Unit = {},
@@ -126,6 +127,8 @@ fun RecordScreen(
         onAccountPickerDismiss: () -> Unit = {},
         onReceiptRetryConfirm: () -> Unit = {},
         onReceiptRetrySkip: () -> Unit = {},
+        onOtherDraftSwitch: () -> Unit = {},
+        onOtherDraftDiscardExit: () -> Unit = {},
         onCategoryClick: (Category) -> Unit,
         onSelectedCategoryClick: () -> Unit,
         onPanelBack: () -> Unit,
@@ -627,6 +630,42 @@ fun RecordScreen(
                     TextButton(onClick = onReceiptRetryConfirm) {
                         Text(
                             stringResource(R.string.record_receipt_retry_action),
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+        )
+    }
+
+    if (otherDirtyDraftTypeLabel != null) {
+        AlertDialog(
+                onDismissRequest = onOtherDraftSwitch,
+                shape = RoundedCornerShape(24.dp),
+                containerColor = MaterialTheme.colorScheme.surface,
+                title = {
+                    Text(
+                        stringResource(R.string.record_other_draft_title),
+                        fontWeight = FontWeight.Bold
+                    )
+                },
+                text = {
+                    Text(
+                        stringResource(R.string.record_other_draft_message, otherDirtyDraftTypeLabel),
+                        lineHeight = 20.sp
+                    )
+                },
+                dismissButton = {
+                    TextButton(onClick = onOtherDraftDiscardExit) {
+                        Text(
+                            stringResource(R.string.record_other_draft_discard_exit),
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = onOtherDraftSwitch) {
+                        Text(
+                            stringResource(R.string.record_other_draft_switch),
                             fontWeight = FontWeight.Bold
                         )
                     }

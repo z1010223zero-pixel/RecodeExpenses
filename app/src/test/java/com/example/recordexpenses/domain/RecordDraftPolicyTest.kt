@@ -7,16 +7,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 回归测试（Issue #34）：
- * 1. 重选当前收支类型（支出→支出 / 收入→收入 / 转账→转账）为严格 no-op，草稿全部保留；
- * 2. 切换不同类型时独立保存与恢复草稿，不跨类型串联标签与票据附件；
- * 3. 脏草稿判定覆盖金额/备注/标签/票据以及干净零值；
- * 4. 旋转持久化编解码对换行、冒号、Emoji 等特殊字符 100% 无损。
+ * 回归测试（Issue #34 及复验补充）：
+ * 1. 重选当前收支类型（支出→支出 / 收入→收入 / 转账→转账）为严格 no-op，所有草稿字段含账户与日期保持不变；
+ * 2. 切换不同类型时按类型独立保存与恢复金额、备注、分类、标签、附件、账户、日期，不跨类型串联；
+ * 3. 暂存其他类型脏草稿后保存当前类型并退出，必须拦截静默丢弃并支持切回恢复或明确放弃；
+ * 4. 脏草稿判定覆盖金额/备注/标签/票据以及干净零值；
+ * 5. 旋转持久化 v2 编解码对账户、日期、换行、冒号、Emoji 等特殊字符 100% 无损。
  */
 class RecordDraftPolicyTest {
 
     @Test
-    fun reselectingSameTypeIsStrictNoOpAndPreservesAllDraftFields() {
+    fun reselectingSameTypeIsStrictNoOpAndPreservesAllDraftFieldsIncludingAccountAndDate() {
+        val dateA = 1_766_900_000_000L
         val expenseDraft = RecordDraftPolicy.TypeDraft(
             amountText = "18.50",
             noteText = "午餐",
@@ -25,7 +27,9 @@ class RecordDraftPolicyTest {
             categoryName = "餐饮",
             categoryLabel = "餐饮",
             targetLedgerId = -1L,
-            panelVisible = true
+            panelVisible = true,
+            accountIndex = 3,
+            dateMillis = dateA
         )
 
         val result = RecordDraftPolicy.switchType(
@@ -33,7 +37,8 @@ class RecordDraftPolicyTest {
             targetType = RecordDraftPolicy.TYPE_EXPENSE,
             currentDraft = expenseDraft,
             storedDrafts = emptyMap(),
-            transferDefaultLabel = "选择转入账本"
+            transferDefaultLabel = "选择转入账本",
+            defaultDateMillis = dateA + 60_000L
         )
 
         assertFalse("同类型重选必须是 no-op", result.changed)
@@ -47,12 +52,14 @@ class RecordDraftPolicyTest {
         val transferDraft = RecordDraftPolicy.TypeDraft(
             amountText = "500",
             noteText = "还信用卡",
-            tagsText = "",
+            tagsText = "月度还款",
             receiptUris = emptyList(),
             categoryName = null,
             categoryLabel = "转入：家庭账本",
             targetLedgerId = 42L,
-            panelVisible = true
+            panelVisible = true,
+            accountIndex = 2,
+            dateMillis = 1_766_910_000_000L
         )
 
         val result = RecordDraftPolicy.switchType(
@@ -68,24 +75,32 @@ class RecordDraftPolicyTest {
     }
 
     @Test
-    fun switchingAcrossTypesIsolatesTagsAndReceiptsAndRestoresOriginalDraft() {
+    fun switchingAcrossTypesIsolatesAccountDateTagsAndReceiptsVerbatim() {
+        val dateA = 1_766_880_000_000L // 日期 A
+        val dateB = 1_766_966_400_000L // 日期 B
+        val defaultNow = 1_766_920_000_000L
+
+        // 1) 支出：¥18.50 / 现金(3) / 日期 A + 标签与票据
         val expenseDraft = RecordDraftPolicy.TypeDraft(
-            amountText = "68.5",
-            noteText = "打车去机场",
-            tagsText = "出差,可报销",
-            receiptUris = listOf("file:///receipts/taxi.jpg"),
-            categoryName = "交通",
-            categoryLabel = "交通",
-            panelVisible = true
+            amountText = "18.50",
+            noteText = "午餐",
+            tagsText = "工作日,报销",
+            receiptUris = listOf("file:///receipts/lunch.jpg"),
+            categoryName = "餐饮",
+            categoryLabel = "餐饮",
+            panelVisible = true,
+            accountIndex = 3, // 现金
+            dateMillis = dateA
         )
 
-        // 1) 支出 -> 收入：收入草稿必须干净，不得带入支出的标签与票据
+        // 2) 支出 -> 收入：收入草稿干净，不带入支出的标签/票据/账户/日期
         val toIncome = RecordDraftPolicy.switchType(
             currentType = RecordDraftPolicy.TYPE_EXPENSE,
             targetType = RecordDraftPolicy.TYPE_INCOME,
             currentDraft = expenseDraft,
             storedDrafts = emptyMap(),
-            transferDefaultLabel = "选择转入账本"
+            transferDefaultLabel = "选择转入账本",
+            defaultDateMillis = defaultNow
         )
         assertTrue(toIncome.changed)
         assertEquals(RecordDraftPolicy.TYPE_INCOME, toIncome.activeType)
@@ -94,10 +109,11 @@ class RecordDraftPolicyTest {
         assertEquals("", toIncome.activeDraft.tagsText)
         assertTrue(toIncome.activeDraft.receiptUris.isEmpty())
         assertNull(toIncome.activeDraft.categoryName)
-        assertFalse(toIncome.activeDraft.panelVisible)
+        assertEquals(0, toIncome.activeDraft.accountIndex)
+        assertEquals(defaultNow, toIncome.activeDraft.dateMillis)
         assertEquals(expenseDraft, toIncome.storedDrafts[RecordDraftPolicy.TYPE_EXPENSE])
 
-        // 2) 在收入页填写独立草稿
+        // 3) 收入填写：¥1200 / 银行卡(2) / 日期 B
         val incomeDraft = RecordDraftPolicy.TypeDraft(
             amountText = "1200",
             noteText = "稿费",
@@ -105,46 +121,85 @@ class RecordDraftPolicyTest {
             receiptUris = listOf("file:///receipts/invoice.png"),
             categoryName = "兼职",
             categoryLabel = "兼职",
-            panelVisible = true
+            panelVisible = true,
+            accountIndex = 2, // 银行卡
+            dateMillis = dateB
         )
 
-        // 3) 收入 -> 转账：转账草稿干净，默认打开面板与提示文案，不串标签/票据
-        val toTransfer = RecordDraftPolicy.switchType(
+        // 4) 收入 -> 返回支出：金额、标签、附件、账户、日期逐项等于原支出草稿
+        val backToExpense = RecordDraftPolicy.switchType(
             currentType = RecordDraftPolicy.TYPE_INCOME,
-            targetType = RecordDraftPolicy.TYPE_TRANSFER,
+            targetType = RecordDraftPolicy.TYPE_EXPENSE,
             currentDraft = incomeDraft,
             storedDrafts = toIncome.storedDrafts,
-            transferDefaultLabel = "选择转入账本"
-        )
-        assertTrue(toTransfer.changed)
-        assertEquals(RecordDraftPolicy.TYPE_TRANSFER, toTransfer.activeType)
-        assertEquals("0", toTransfer.activeDraft.amountText)
-        assertEquals("", toTransfer.activeDraft.tagsText)
-        assertTrue(toTransfer.activeDraft.receiptUris.isEmpty())
-        assertEquals("选择转入账本", toTransfer.activeDraft.categoryLabel)
-        assertTrue(toTransfer.activeDraft.panelVisible)
-
-        // 4) 转账 -> 支出：原支出草稿完整恢复
-        val backToExpense = RecordDraftPolicy.switchType(
-            currentType = RecordDraftPolicy.TYPE_TRANSFER,
-            targetType = RecordDraftPolicy.TYPE_EXPENSE,
-            currentDraft = toTransfer.activeDraft,
-            storedDrafts = toTransfer.storedDrafts,
-            transferDefaultLabel = "选择转入账本"
+            transferDefaultLabel = "选择转入账本",
+            defaultDateMillis = defaultNow
         )
         assertTrue(backToExpense.changed)
         assertEquals(RecordDraftPolicy.TYPE_EXPENSE, backToExpense.activeType)
+        assertEquals("18.50", backToExpense.activeDraft.amountText)
+        assertEquals("工作日,报销", backToExpense.activeDraft.tagsText)
+        assertEquals(listOf("file:///receipts/lunch.jpg"), backToExpense.activeDraft.receiptUris)
+        assertEquals(3, backToExpense.activeDraft.accountIndex)
+        assertEquals(dateA, backToExpense.activeDraft.dateMillis)
         assertEquals(expenseDraft, backToExpense.activeDraft)
 
-        // 5) 支出 -> 收入：原收入草稿完整恢复
+        // 5) 支出 -> 回到收入：原收入草稿的银行卡与日期 B 同样完整保留
         val backToIncome = RecordDraftPolicy.switchType(
             currentType = RecordDraftPolicy.TYPE_EXPENSE,
             targetType = RecordDraftPolicy.TYPE_INCOME,
             currentDraft = backToExpense.activeDraft,
             storedDrafts = backToExpense.storedDrafts,
-            transferDefaultLabel = "选择转入账本"
+            transferDefaultLabel = "选择转入账本",
+            defaultDateMillis = defaultNow
         )
         assertEquals(incomeDraft, backToIncome.activeDraft)
+        assertEquals(2, backToIncome.activeDraft.accountIndex)
+        assertEquals(dateB, backToIncome.activeDraft.dateMillis)
+    }
+
+    @Test
+    fun saveAndExitPromptsWhenAnotherTypeHasUnsavedDirtyDraft() {
+        val dirtyExpense = RecordDraftPolicy.TypeDraft(
+            amountText = "18.50",
+            noteText = "午餐",
+            accountIndex = 3,
+            dateMillis = 1_766_880_000_000L
+        )
+        val stored = mapOf(
+            RecordDraftPolicy.TYPE_EXPENSE to dirtyExpense,
+            RecordDraftPolicy.TYPE_INCOME to RecordDraftPolicy.TypeDraft(amountText = "1200")
+        )
+
+        // 保存收入并退出时，暂存的支出草稿不可静默丢失
+        val outcome = RecordDraftPolicy.evaluateSaveAndExit(
+            savedType = RecordDraftPolicy.TYPE_INCOME,
+            storedDrafts = stored
+        )
+        assertTrue(outcome is RecordDraftPolicy.SaveExitOutcome.PromptOtherDirtyDraft)
+        val prompt = outcome as RecordDraftPolicy.SaveExitOutcome.PromptOtherDirtyDraft
+        assertEquals(RecordDraftPolicy.TYPE_EXPENSE, prompt.otherType)
+        assertFalse(prompt.remainingStoredDrafts.containsKey(RecordDraftPolicy.TYPE_INCOME))
+        assertEquals(dirtyExpense, prompt.remainingStoredDrafts[RecordDraftPolicy.TYPE_EXPENSE])
+
+        // 若用户选择切回继续编辑支出，支出草稿完整恢复
+        val switched = RecordDraftPolicy.switchType(
+            currentType = RecordDraftPolicy.TYPE_INCOME,
+            targetType = prompt.otherType,
+            currentDraft = RecordDraftPolicy.emptyDraft(RecordDraftPolicy.TYPE_INCOME),
+            storedDrafts = prompt.remainingStoredDrafts,
+            preserveCurrentDraft = false,
+            restoreTargetDraft = true
+        )
+        assertEquals(RecordDraftPolicy.TYPE_EXPENSE, switched.activeType)
+        assertEquals(dirtyExpense, switched.activeDraft)
+
+        // 若无其他脏草稿，则直接退出
+        val cleanExit = RecordDraftPolicy.evaluateSaveAndExit(
+            savedType = RecordDraftPolicy.TYPE_EXPENSE,
+            storedDrafts = mapOf(RecordDraftPolicy.TYPE_INCOME to RecordDraftPolicy.TypeDraft())
+        )
+        assertEquals(RecordDraftPolicy.SaveExitOutcome.ExitImmediately, cleanExit)
     }
 
     @Test
@@ -162,7 +217,6 @@ class RecordDraftPolicyTest {
         assertTrue(RecordDraftPolicy.isDirty(clean.copy(tagsText = "报销")))
         assertTrue(RecordDraftPolicy.isDirty(clean.copy(receiptUris = listOf("content://img/1"))))
 
-        // 当前页干净，但另一收支类型页有未保存草稿时，退出也应识别为脏状态
         val storedWithDirtyExpense = mapOf(
             RecordDraftPolicy.TYPE_EXPENSE to clean.copy(amountText = "25")
         )
@@ -183,7 +237,7 @@ class RecordDraftPolicyTest {
     }
 
     @Test
-    fun encodeAndDecodeDraftStoreRoundTripsLosslesslyForRotation() {
+    fun encodeAndDecodeDraftStoreRoundTripsAccountAndDateLosslesslyForRotation() {
         val original = mapOf(
             RecordDraftPolicy.TYPE_EXPENSE to RecordDraftPolicy.TypeDraft(
                 amountText = "18.50",
@@ -193,7 +247,9 @@ class RecordDraftPolicyTest {
                 categoryName = "餐饮",
                 categoryLabel = "餐饮",
                 targetLedgerId = -1L,
-                panelVisible = true
+                panelVisible = true,
+                accountIndex = 3,
+                dateMillis = 1_766_880_000_000L
             ),
             RecordDraftPolicy.TYPE_TRANSFER to RecordDraftPolicy.TypeDraft(
                 amountText = "300",
@@ -203,7 +259,9 @@ class RecordDraftPolicyTest {
                 categoryName = null,
                 categoryLabel = "转入：储蓄卡",
                 targetLedgerId = 7L,
-                panelVisible = true
+                panelVisible = true,
+                accountIndex = 2,
+                dateMillis = 1_766_966_400_000L
             )
         )
 
