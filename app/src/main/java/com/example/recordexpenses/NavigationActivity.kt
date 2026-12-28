@@ -9,6 +9,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.os.BundleCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.fragment.app.Fragment
@@ -93,8 +94,11 @@ class NavigationActivity : AppCompatActivity() {
 
         if (savedInstanceState != null) {
             // 旋转重建：恢复选中 tab；容器内 Fragment 由 FragmentManager 自动还原，不重新 replace
-            currentTab = savedInstanceState.getSerializable(KEY_CURRENT_TAB) as? NavTab
-                    ?: NavTab.DETAILS
+            currentTab = BundleCompat.getSerializable(
+                    savedInstanceState,
+                    KEY_CURRENT_TAB,
+                    NavTab::class.java
+            ) ?: NavTab.DETAILS
             if (supportFragmentManager.findFragmentById(R.id.container) == null) {
                 selectTab(currentTab)
             }
