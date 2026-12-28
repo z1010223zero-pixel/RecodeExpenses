@@ -330,4 +330,8 @@
     <string name="amount_hidden_mask">****</string>
     <string name="bill_summary_year">年收入 %1$s  ·  年支出 %2$s</string>
     <string name="bill_summary_total">累计收入 %1$s  ·  累计支出 %2$s</string>
+    <string name="record_discard_draft_title">放弃未保存的草稿？</string>
+    <string name="record_discard_draft_message">当前有尚未保存的记账内容，退出后草稿将会丢失。</string>
+    <string name="record_discard_keep_editing">继续编辑</string>
+    <string name="record_discard_confirm">放弃退出</string>
 </resources>
