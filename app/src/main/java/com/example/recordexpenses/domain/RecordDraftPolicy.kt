@@ -43,6 +43,16 @@ object RecordDraftPolicy {
         ) : SaveExitOutcome()
     }
 
+    /**
+     * 账单已成功入库但票据持久化失败时的重建安全重试状态（仅依赖已落库 expenseId，支持跨旋转/进程重建恢复，绝不重复入账）。
+     */
+    data class PendingReceiptRetry(
+        val expenseId: Long,
+        val uris: List<String>,
+        val successMessage: String,
+        val finishAfterSave: Boolean
+    )
+
     fun emptyDraft(
         type: Int,
         transferDefaultLabel: String = "",
@@ -253,6 +263,45 @@ object RecordDraftPolicy {
             )
         }
         return result
+    }
+
+    /** 无损编码待重试票据状态，用于 onSaveInstanceState 跨旋转/进程重建恢复原 expenseId 重试。 */
+    fun encodePendingReceiptRetry(retry: PendingReceiptRetry?): String {
+        if (retry == null || retry.expenseId <= 0L || retry.uris.isEmpty()) {
+            return ""
+        }
+        val sb = StringBuilder()
+        appendToken(sb, retry.expenseId.toString())
+        appendToken(sb, retry.successMessage)
+        appendToken(sb, if (retry.finishAfterSave) "1" else "0")
+        appendToken(sb, retry.uris.size.toString())
+        for (uri in retry.uris) {
+            appendToken(sb, uri)
+        }
+        return sb.toString()
+    }
+
+    fun decodePendingReceiptRetry(encoded: String?): PendingReceiptRetry? {
+        if (encoded.isNullOrEmpty()) {
+            return null
+        }
+        val reader = TokenReader(encoded)
+        val expenseId = reader.next()?.toLongOrNull() ?: return null
+        if (expenseId <= 0L) return null
+        val successMessage = reader.next() ?: return null
+        val finishAfterSave = reader.next() == "1"
+        val uriCount = reader.next()?.toIntOrNull() ?: return null
+        if (uriCount <= 0 || uriCount > 32) return null
+        val uris = ArrayList<String>(uriCount)
+        repeat(uriCount) {
+            uris.add(reader.next() ?: return null)
+        }
+        return PendingReceiptRetry(
+            expenseId = expenseId,
+            uris = uris,
+            successMessage = successMessage,
+            finishAfterSave = finishAfterSave
+        )
     }
 
     private const val NULL_SENTINEL = "\u0000NULL"
