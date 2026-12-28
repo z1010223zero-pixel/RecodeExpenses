@@ -98,9 +98,11 @@ class RecordActivity : ComponentActivity() {
     private var lastSavedExpense: Expense? = null
     private var savedCount = 0
 
-    // 旋转恢复与 AI 跨类型回填用：分类/账本异步加载完成后按名称/ID 回填选中项
+    // 旋转恢复与 AI 跨类型回填用：分类/账本异步加载完成后按名称/ID 回填选中项（按代次防乱序竞态）
     private var pendingSelectedCategoryName: String? = null
     private var pendingTargetLedgerId = -1L
+    private val categoryLoadCoordinator = RecordDraftPolicy.CategoryLoadCoordinator()
+    private var transferLoadGeneration = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -473,8 +475,10 @@ class RecordActivity : ComponentActivity() {
         pendingSelectedCategoryName = restored.categoryName
         pendingTargetLedgerId = restored.targetLedgerId
         if (type == RecordDraftPolicy.TYPE_TRANSFER) {
+            categoryLoadCoordinator.invalidate()
             loadTransferTargets()
         } else {
+            transferLoadGeneration++
             loadCategories()
         }
     }
@@ -505,7 +509,11 @@ class RecordActivity : ComponentActivity() {
     }
 
     private fun loadTransferTargets() {
+        val requestGen = ++transferLoadGeneration
         viewModel?.loadTransferTargets({ targets ->
+            if (requestGen != transferLoadGeneration || currentType != RecordDraftPolicy.TYPE_TRANSFER) {
+                return@loadTransferTargets
+            }
             transferTargets = targets
             val pendingId = pendingTargetLedgerId
             if (pendingId >= 0) {
@@ -513,24 +521,38 @@ class RecordActivity : ComponentActivity() {
                 pendingTargetLedgerId = -1L
             }
         }, { error ->
+            if (requestGen != transferLoadGeneration || currentType != RecordDraftPolicy.TYPE_TRANSFER) {
+                return@loadTransferTargets
+            }
             Log.e(TAG, "loadTransferTargets failed", error)
             Toast.makeText(this, "账本加载失败，请重试", Toast.LENGTH_SHORT).show()
         })
     }
 
     private fun loadCategories() {
-        viewModel?.loadCategories(currentType, { loaded ->
-            categories = loaded
-            val pendingName = pendingSelectedCategoryName
-            if (pendingName != null) {
-                val matched = loaded.firstOrNull { it.name == pendingName }
-                selectedCategory = matched
-                if (matched != null && selectedCategoryLabel.isEmpty()) {
-                    selectedCategoryLabel = matched.name
-                }
-                pendingSelectedCategoryName = null
+        val request = categoryLoadCoordinator.nextRequest(currentType)
+        viewModel?.loadCategories(request.type, { loaded ->
+            val outcome = categoryLoadCoordinator.onLoaded(
+                request = request,
+                activeType = currentType,
+                loaded = loaded,
+                currentCategories = categories,
+                currentSelected = selectedCategory,
+                currentLabel = selectedCategoryLabel,
+                pendingCategoryName = pendingSelectedCategoryName,
+                nameOf = { it.name }
+            )
+            if (!outcome.applied) {
+                return@loadCategories
             }
+            categories = outcome.categories
+            selectedCategory = outcome.selectedCategory
+            selectedCategoryLabel = outcome.selectedCategoryLabel
+            pendingSelectedCategoryName = outcome.pendingCategoryName
         }, { error ->
+            if (request.generation != categoryLoadCoordinator.currentGeneration() || request.type != currentType) {
+                return@loadCategories
+            }
             Log.e(TAG, "loadCategories failed", error)
             Toast.makeText(this, "分类加载失败，请重试", Toast.LENGTH_SHORT).show()
         })
@@ -560,8 +582,12 @@ class RecordActivity : ComponentActivity() {
         if (currentType == 2) {
             return
         }
-        viewModel?.recommendCategory(note, currentType, { recommended ->
-            if (recommended.isNullOrEmpty()) {
+        val requestedType = currentType
+        val requestedGen = categoryLoadCoordinator.currentGeneration()
+        viewModel?.recommendCategory(note, requestedType, { recommended ->
+            if (recommended.isNullOrEmpty() || currentType != requestedType ||
+                requestedGen != categoryLoadCoordinator.currentGeneration()
+            ) {
                 return@recommendCategory
             }
             val match = categories.firstOrNull { it.name == recommended }

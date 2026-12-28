@@ -272,4 +272,110 @@ class RecordDraftPolicyTest {
         assertTrue(RecordDraftPolicy.decodeDraftStore(null).isEmpty())
         assertTrue(RecordDraftPolicy.decodeDraftStore("corrupted:data").isEmpty())
     }
+
+    @Test
+    fun outOfOrderCategoryLoadsPreserveSelectedCategoryAcrossRapidTypeSwitches() {
+        val expenseCategories = listOf("餐饮", "交通", "购物")
+        val incomeCategories = listOf("工资", "兼职", "理财")
+        val coordinator = RecordDraftPolicy.CategoryLoadCoordinator()
+
+        var currentType = RecordDraftPolicy.TYPE_EXPENSE
+        var draftStore = emptyMap<Int, RecordDraftPolicy.TypeDraft>()
+        var categories = expenseCategories
+        var selectedCategory: String? = "餐饮"
+        var selectedLabel = "餐饮"
+        var pendingCategoryName: String? = null
+        var amountText = "28.50"
+
+        fun switchFormType(targetType: Int): RecordDraftPolicy.CategoryLoadRequest? {
+            val currentDraft = RecordDraftPolicy.TypeDraft(
+                amountText = amountText,
+                categoryName = selectedCategory ?: pendingCategoryName,
+                categoryLabel = selectedLabel,
+                panelVisible = true
+            )
+            val result = RecordDraftPolicy.switchType(
+                currentType = currentType,
+                targetType = targetType,
+                currentDraft = currentDraft,
+                storedDrafts = draftStore,
+                transferDefaultLabel = "选择转入账本"
+            )
+            if (!result.changed) return null
+            draftStore = result.storedDrafts
+            currentType = result.activeType
+            amountText = result.activeDraft.amountText
+            selectedCategory = null
+            selectedLabel = result.activeDraft.categoryLabel
+            pendingCategoryName = result.activeDraft.categoryName
+            return if (targetType == RecordDraftPolicy.TYPE_TRANSFER) {
+                coordinator.invalidate()
+                null
+            } else {
+                coordinator.nextRequest(currentType)
+            }
+        }
+
+        fun deliver(req: RecordDraftPolicy.CategoryLoadRequest, loaded: List<String>): Boolean {
+            val outcome = coordinator.onLoaded(
+                request = req,
+                activeType = currentType,
+                loaded = loaded,
+                currentCategories = categories,
+                currentSelected = selectedCategory,
+                currentLabel = selectedLabel,
+                pendingCategoryName = pendingCategoryName,
+                nameOf = { it }
+            )
+            if (!outcome.applied) return false
+            categories = outcome.categories
+            selectedCategory = outcome.selectedCategory
+            selectedLabel = outcome.selectedCategoryLabel
+            pendingCategoryName = outcome.pendingCategoryName
+            return true
+        }
+
+        // 场景 1：支出(餐饮) → 收入(查询1未返回) → 快速切回支出(查询2)
+        // 查询1(收入列表)迟到但早于查询2到达：必须被忽略且保留 pendingCategoryName="餐饮"
+        val reqIncome1 = requireNotNull(switchFormType(RecordDraftPolicy.TYPE_INCOME))
+        val reqExpense2 = requireNotNull(switchFormType(RecordDraftPolicy.TYPE_EXPENSE))
+        assertEquals("餐饮", pendingCategoryName)
+
+        assertFalse("过期的收入列表回调必须被丢弃", deliver(reqIncome1, incomeCategories))
+        assertEquals("丢弃过期回调后待恢复分类名不可被清空", "餐饮", pendingCategoryName)
+        assertNull(selectedCategory)
+
+        assertTrue("最新支出列表到达后应恢复原分类", deliver(reqExpense2, expenseCategories))
+        assertEquals("餐饮", selectedCategory)
+        assertEquals("餐饮", selectedLabel)
+        assertNull(pendingCategoryName)
+        assertEquals(expenseCategories, categories)
+
+        // 场景 2：切到收入选「兼职」→ 快速切到支出(查询3) → 立刻切回收入(查询4)
+        // 查询4(收入)先完成，查询3(支出)后迟到：不得覆盖已恢复的「兼职」或列表
+        val reqIncomeSetup = requireNotNull(switchFormType(RecordDraftPolicy.TYPE_INCOME))
+        assertTrue(deliver(reqIncomeSetup, incomeCategories))
+        selectedCategory = "兼职"
+        selectedLabel = "兼职"
+        amountText = "1200"
+
+        val reqExpense3 = requireNotNull(switchFormType(RecordDraftPolicy.TYPE_EXPENSE))
+        val reqIncome4 = requireNotNull(switchFormType(RecordDraftPolicy.TYPE_INCOME))
+
+        assertTrue(deliver(reqIncome4, incomeCategories))
+        assertEquals("兼职", selectedCategory)
+        assertEquals(incomeCategories, categories)
+
+        assertFalse("迟到的支出列表回调不得覆盖当前收入分类", deliver(reqExpense3, expenseCategories))
+        assertEquals("兼职", selectedCategory)
+        assertEquals("兼职", selectedLabel)
+        assertEquals(incomeCategories, categories)
+
+        // 场景 3：切到转账会作废未完成的分类查询，迟到回调不得污染状态
+        val reqExpense5 = requireNotNull(switchFormType(RecordDraftPolicy.TYPE_EXPENSE))
+        assertNull(switchFormType(RecordDraftPolicy.TYPE_TRANSFER))
+        assertFalse(deliver(reqExpense5, expenseCategories))
+        assertEquals(RecordDraftPolicy.TYPE_TRANSFER, currentType)
+        assertNull(selectedCategory)
+    }
 }
