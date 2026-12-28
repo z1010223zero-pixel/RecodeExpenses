@@ -147,15 +147,14 @@ object AppUpdater {
             }
         }
 
-        val expectedSha256: String? = release.checksumsDownloadUrl?.let { checksumUrl ->
+        val checksumsText: String? = release.checksumsDownloadUrl?.takeIf { it.isNotBlank() }?.let { checksumUrl ->
             try {
-                val text = fetchTextHttps(
+                fetchTextHttps(
                     url = checksumUrl,
                     maxBytes = MAX_CHECKSUM_BYTES,
                     acceptHeader = "text/plain,*/*",
                     userAgent = "RecordExpenses/$currentVersion"
                 )
-                AppUpdatePolicy.parseSha256ForFile(text, release.apkFileName)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -163,10 +162,33 @@ object AppUpdater {
             }
         }
 
-        // 若本地缓存已有完整且校验通过的同版本 APK，直接复用
-        if (targetFile.isFile && targetFile.length() > 0L && expectedSha256 != null) {
+        // fail-closed：未获取到有效校验清单或缺少目标包 SHA-256 条目时，绝不进入可安装状态
+        val preCheck = AppUpdatePolicy.resolveExpectedSha256(
+            checksumsUrl = release.checksumsDownloadUrl,
+            checksumsText = checksumsText,
+            apkFileName = release.apkFileName
+        )
+        if (preCheck is AppUpdatePolicy.IntegrityCheckResult.Rejected) {
+            targetFile.delete()
+            tempFile.delete()
+            return@withContext DownloadResult.Failed(preCheck.userMessage)
+        }
+        val expectedSha256 = (preCheck as AppUpdatePolicy.IntegrityCheckResult.Verified).sha256
+
+        // 若本地缓存已有完整、APK 结构合法且 SHA-256 校验通过的同版本 APK，直接复用
+        if (targetFile.isFile && targetFile.length() > 0L) {
             val cachedHash = runCatching { sha256OfFile(targetFile) }.getOrNull()
-            if (cachedHash != null && cachedHash.equals(expectedSha256, ignoreCase = true)) {
+            val cachedValid = AppUpdatePolicy.verifyDownloadedArtifact(
+                checksumsUrl = release.checksumsDownloadUrl,
+                checksumsText = checksumsText,
+                apkFileName = release.apkFileName,
+                actualSha256 = cachedHash,
+                downloadedBytes = targetFile.length(),
+                hasValidApkStructure = AppUpdatePolicy.isValidApkArchive(targetFile)
+            )
+            if (cachedValid is AppUpdatePolicy.IntegrityCheckResult.Verified &&
+                cachedValid.sha256.equals(expectedSha256, ignoreCase = true)
+            ) {
                 val size = targetFile.length()
                 onProgress(size, size)
                 return@withContext DownloadResult.Ready(targetFile, verifiedSha256 = true)
@@ -231,9 +253,17 @@ object AppUpdater {
             }
 
             val actualSha256 = bytesToHex(digest.digest())
-            if (expectedSha256 != null && !actualSha256.equals(expectedSha256, ignoreCase = true)) {
+            val verification = AppUpdatePolicy.verifyDownloadedArtifact(
+                checksumsUrl = release.checksumsDownloadUrl,
+                checksumsText = checksumsText,
+                apkFileName = release.apkFileName,
+                actualSha256 = actualSha256,
+                downloadedBytes = downloaded,
+                hasValidApkStructure = AppUpdatePolicy.isValidApkArchive(tempFile)
+            )
+            if (verification is AppUpdatePolicy.IntegrityCheckResult.Rejected) {
                 tempFile.delete()
-                return@withContext DownloadResult.Failed("安装包 SHA-256 校验未通过，已取消安装")
+                return@withContext DownloadResult.Failed(verification.userMessage)
             }
 
             if (targetFile.exists()) {
@@ -244,7 +274,7 @@ object AppUpdater {
                 tempFile.delete()
             }
             onProgress(downloaded, if (totalBytes > 0L) totalBytes else downloaded)
-            DownloadResult.Ready(targetFile, verifiedSha256 = expectedSha256 != null)
+            DownloadResult.Ready(targetFile, verifiedSha256 = true)
         } catch (e: CancellationException) {
             tempFile.delete()
             throw e

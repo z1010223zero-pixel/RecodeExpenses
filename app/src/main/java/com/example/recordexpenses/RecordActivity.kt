@@ -87,14 +87,9 @@ class RecordActivity : ComponentActivity() {
     private var accountPickerVisible by mutableStateOf(false)
     private var pendingOtherDirtyType by mutableIntStateOf(-1)
 
-    // 票据保存失败时的安全重试状态（账单已入账，仅重调 saveReceipts，绝不重复入账）
-    private data class PendingReceiptRetry(
-        val expense: Expense,
-        val uris: List<String>,
-        val successMessage: String,
-        val finishAfterSave: Boolean
-    )
-    private var pendingReceiptRetry by mutableStateOf<PendingReceiptRetry?>(null)
+    // 票据保存失败时的安全重试状态（账单已入库，仅按原 expenseId 重调 saveReceipts，跨旋转/进程重建不丢失且绝不重复入账）
+    private var pendingReceiptRetry by mutableStateOf<RecordDraftPolicy.PendingReceiptRetry?>(null)
+    private var pendingRetryExpense: Expense? = null
 
     // 各收支类型独立草稿缓存（支出/收入/转账互不干扰，避免切 tab 串标签/附件或误清空）
     private var draftStore: Map<Int, RecordDraftPolicy.TypeDraft> = emptyMap()
@@ -257,6 +252,10 @@ class RecordActivity : ComponentActivity() {
         outState.putBoolean(KEY_PANEL_VISIBLE, panelVisible)
         outState.putString(KEY_STORED_DRAFTS, RecordDraftPolicy.encodeDraftStore(draftStore))
         outState.putInt(KEY_PENDING_OTHER_DIRTY_TYPE, pendingOtherDirtyType)
+        outState.putString(
+            KEY_PENDING_RECEIPT_RETRY,
+            RecordDraftPolicy.encodePendingReceiptRetry(pendingReceiptRetry)
+        )
     }
 
     private fun restoreFormState(state: Bundle) {
@@ -273,6 +272,13 @@ class RecordActivity : ComponentActivity() {
         pendingTargetLedgerId = state.getLong(KEY_TARGET_LEDGER, -1L)
         draftStore = RecordDraftPolicy.decodeDraftStore(state.getString(KEY_STORED_DRAFTS))
         pendingOtherDirtyType = state.getInt(KEY_PENDING_OTHER_DIRTY_TYPE, -1)
+        pendingReceiptRetry = RecordDraftPolicy.decodePendingReceiptRetry(
+            state.getString(KEY_PENDING_RECEIPT_RETRY)
+        )
+        if (pendingReceiptRetry != null) {
+            // 账单已在重建前入库成功，确保返回主页时仍通知刷新流水
+            if (savedCount == 0) savedCount = 1
+        }
         if (currentType == 2) {
             loadTransferTargets()
         } else {
@@ -563,6 +569,11 @@ class RecordActivity : ComponentActivity() {
     }
 
     private fun saveCurrentExpense(finishAfterSave: Boolean) {
+        if (pendingReceiptRetry != null) {
+            // 账单已成功入库，当前仅待重试票据附件，严禁再次触发主账单入库
+            Toast.makeText(this, R.string.record_receipt_retry_title, Toast.LENGTH_SHORT).show()
+            return
+        }
         if (currentType == 2) {
             saveCurrentTransfer(finishAfterSave)
             return
@@ -649,12 +660,13 @@ class RecordActivity : ComponentActivity() {
                 })
     }
 
-    /** 账单已成功入账后持久化票据；失败时弹出可安全重试弹窗，绝不重复入账或静默丢弃。 */
+    /** 账单已成功入账后持久化票据；失败时弹出可安全重试弹窗（跨旋转保留原 expenseId），绝不重复入账或静默丢弃。 */
     private fun handleReceiptsAfterSave(
-        saved: Expense,
+        saved: Expense?,
         pendingReceipts: List<String>,
         successMessage: String,
-        finishAfterSave: Boolean
+        finishAfterSave: Boolean,
+        expenseIdOverride: Long = saved?.id ?: -1L
     ) {
         QuickRecordWidgetProvider.updateAllWidgets(applicationContext)
         CloudSyncWorker.enqueueImmediateIfEnabled(applicationContext)
@@ -662,37 +674,54 @@ class RecordActivity : ComponentActivity() {
             completeAfterSave(saved, successMessage, finishAfterSave)
             return
         }
-        if (saved.id <= 0L) {
-            pendingReceiptRetry = PendingReceiptRetry(saved, pendingReceipts, successMessage, finishAfterSave)
+        if (expenseIdOverride <= 0L) {
+            Toast.makeText(this, R.string.record_receipt_retry_title, Toast.LENGTH_SHORT).show()
+            completeAfterSave(saved, successMessage, finishAfterSave)
             return
         }
         viewModel?.saveReceipts(
-            saved.id,
+            expenseIdOverride,
             pendingReceipts,
             {
                 pendingReceiptRetry = null
+                pendingRetryExpense = null
                 completeAfterSave(saved, successMessage, finishAfterSave)
             },
             { error ->
-                Log.e(TAG, "saveReceipts failed for expenseId=${saved.id}", error)
-                pendingReceiptRetry = PendingReceiptRetry(saved, pendingReceipts, successMessage, finishAfterSave)
+                Log.e(TAG, "saveReceipts failed for expenseId=$expenseIdOverride", error)
+                pendingRetryExpense = saved
+                pendingReceiptRetry = RecordDraftPolicy.PendingReceiptRetry(
+                    expenseId = expenseIdOverride,
+                    uris = pendingReceipts,
+                    successMessage = successMessage,
+                    finishAfterSave = finishAfterSave
+                )
             }
         )
     }
 
     private fun retryPendingReceipts() {
         val retry = pendingReceiptRetry ?: return
+        val saved = pendingRetryExpense
         pendingReceiptRetry = null
-        handleReceiptsAfterSave(retry.expense, retry.uris, retry.successMessage, retry.finishAfterSave)
+        handleReceiptsAfterSave(
+            saved = saved,
+            pendingReceipts = retry.uris,
+            successMessage = retry.successMessage,
+            finishAfterSave = retry.finishAfterSave,
+            expenseIdOverride = retry.expenseId
+        )
     }
 
     private fun skipPendingReceipts() {
         val retry = pendingReceiptRetry ?: return
+        val saved = pendingRetryExpense
         pendingReceiptRetry = null
-        completeAfterSave(retry.expense, retry.successMessage, retry.finishAfterSave)
+        pendingRetryExpense = null
+        completeAfterSave(saved, retry.successMessage, retry.finishAfterSave)
     }
 
-    private fun completeAfterSave(saved: Expense, successMessage: String, finishAfterSave: Boolean) {
+    private fun completeAfterSave(saved: Expense?, successMessage: String, finishAfterSave: Boolean) {
         if (finishAfterSave) {
             Toast.makeText(this, successMessage, Toast.LENGTH_SHORT).show()
             when (val outcome = RecordDraftPolicy.evaluateSaveAndExit(currentType, draftStore)) {
@@ -708,7 +737,11 @@ class RecordActivity : ComponentActivity() {
             }
         } else {
             resetFormForNextEntry()
-            showUndoSnackbar(saved, successMessage)
+            if (saved != null) {
+                showUndoSnackbar(saved, successMessage)
+            } else {
+                Toast.makeText(this, successMessage, Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
@@ -893,5 +926,6 @@ class RecordActivity : ComponentActivity() {
         private const val KEY_PANEL_VISIBLE = "record_panel_visible"
         private const val KEY_STORED_DRAFTS = "record_stored_drafts"
         private const val KEY_PENDING_OTHER_DIRTY_TYPE = "record_pending_other_dirty_type"
+        private const val KEY_PENDING_RECEIPT_RETRY = "record_pending_receipt_retry"
     }
 }

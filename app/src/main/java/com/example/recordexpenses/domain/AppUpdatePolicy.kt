@@ -1,7 +1,10 @@
 package com.example.recordexpenses.domain
 
 import org.json.JSONArray
+import java.io.File
+import java.io.FileInputStream
 import java.util.Locale
+import java.util.zip.ZipInputStream
 
 /**
  * 应用内在线更新纯 JVM 领域策略：
@@ -18,6 +21,23 @@ object AppUpdatePolicy {
         Regex("""^[vV]?(\d+)\.(\d+)(?:\.(\d+))?(?:-([A-Za-z]+)[.\-]?(\d*))?(?:\+.*)?$""")
     private val SHA256_LINE_REGEX =
         Regex("""^([0-9a-fA-F]{64})\s+\*?(.+)$""")
+    private val HEX64_REGEX = Regex("""^[0-9a-fA-F]{64}$""")
+
+    enum class IntegrityFailureReason {
+        CHECKSUM_URL_MISSING,
+        CHECKSUM_FETCH_FAILED,
+        CHECKSUM_ENTRY_MISSING,
+        CHECKSUM_MISMATCH,
+        INVALID_APK_CONTENT
+    }
+
+    sealed class IntegrityCheckResult {
+        data class Verified(val sha256: String) : IntegrityCheckResult()
+        data class Rejected(
+            val reason: IntegrityFailureReason,
+            val userMessage: String
+        ) : IntegrityCheckResult()
+    }
 
     data class SemanticVersion(
         val major: Int,
@@ -178,6 +198,95 @@ object AppUpdatePolicy {
             }
         }
         return null
+    }
+
+    /**
+     * 校验下载前所需的发布完整性资料（fail-closed：缺少清单、拉取失败或清单无对应条目均拒绝进入可安装状态）。
+     */
+    fun resolveExpectedSha256(
+        checksumsUrl: String?,
+        checksumsText: String?,
+        apkFileName: String
+    ): IntegrityCheckResult {
+        if (checksumsUrl.isNullOrBlank()) {
+            return IntegrityCheckResult.Rejected(
+                IntegrityFailureReason.CHECKSUM_URL_MISSING,
+                "该发布版本缺少 SHA256SUMS.txt 校验清单，无法确认安装包完整性，已取消安装。"
+            )
+        }
+        if (checksumsText == null) {
+            return IntegrityCheckResult.Rejected(
+                IntegrityFailureReason.CHECKSUM_FETCH_FAILED,
+                "无法获取校验清单（SHA256SUMS.txt），请检查网络后重试。"
+            )
+        }
+        val expected = parseSha256ForFile(checksumsText, apkFileName)
+            ?: return IntegrityCheckResult.Rejected(
+                IntegrityFailureReason.CHECKSUM_ENTRY_MISSING,
+                "校验清单中未找到目标安装包（$apkFileName）的 SHA-256 记录，已取消安装。"
+            )
+        return IntegrityCheckResult.Verified(expected)
+    }
+
+    /**
+     * 校验已下载安装包与发布完整性清单是否一致：
+     * 仅当校验清单有效、下载非空、APK 压缩结构有效且 SHA-256 精确匹配时才返回 [IntegrityCheckResult.Verified]。
+     */
+    fun verifyDownloadedArtifact(
+        checksumsUrl: String?,
+        checksumsText: String?,
+        apkFileName: String,
+        actualSha256: String?,
+        downloadedBytes: Long,
+        hasValidApkStructure: Boolean
+    ): IntegrityCheckResult {
+        val expectedResult = resolveExpectedSha256(checksumsUrl, checksumsText, apkFileName)
+        if (expectedResult is IntegrityCheckResult.Rejected) {
+            return expectedResult
+        }
+        val expectedSha256 = (expectedResult as IntegrityCheckResult.Verified).sha256
+        if (downloadedBytes <= 0L || !hasValidApkStructure) {
+            return IntegrityCheckResult.Rejected(
+                IntegrityFailureReason.INVALID_APK_CONTENT,
+                "下载文件为空或不是有效的 Android 安装包（APK），已删除临时文件并取消安装。"
+            )
+        }
+        val actual = actualSha256?.trim().orEmpty()
+        if (!HEX64_REGEX.matches(actual) || !actual.equals(expectedSha256, ignoreCase = true)) {
+            return IntegrityCheckResult.Rejected(
+                IntegrityFailureReason.CHECKSUM_MISMATCH,
+                "安装包 SHA-256 校验不匹配，文件可能已损坏，已删除临时文件并取消安装。"
+            )
+        }
+        return IntegrityCheckResult.Verified(expectedSha256)
+    }
+
+    /**
+     * 检查文件是否为合法 APK 压缩包（ZIP 魔数 + 含 AndroidManifest.xml 条目），
+     * 防止错误页或截断文件进入可安装状态；系统签名校验仍由 Android PackageInstaller 强制执行。
+     */
+    fun isValidApkArchive(file: File): Boolean {
+        if (!file.isFile || file.length() < 4L) return false
+        return try {
+            FileInputStream(file).use { fis ->
+                val magic = ByteArray(4)
+                if (fis.read(magic) != 4) return false
+                if (magic[0] != 'P'.code.toByte() || magic[1] != 'K'.code.toByte()) return false
+            }
+            var hasManifest = false
+            ZipInputStream(FileInputStream(file)).use { zis ->
+                while (true) {
+                    val entry = zis.nextEntry ?: break
+                    if (entry.name == "AndroidManifest.xml") {
+                        hasManifest = true
+                        break
+                    }
+                }
+            }
+            hasManifest
+        } catch (_: Exception) {
+            false
+        }
     }
 
     fun shouldAutoCheck(
