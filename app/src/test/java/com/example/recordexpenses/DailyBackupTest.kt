@@ -1,10 +1,13 @@
 package com.example.recordexpenses
 
+import com.example.recordexpenses.sync.BackupMetadataStore
 import com.example.recordexpenses.sync.BackupRunOutcome
 import com.example.recordexpenses.sync.BackupTransitionOutcome
 import com.example.recordexpenses.sync.BackupTransitionPhase
 import com.example.recordexpenses.sync.DailyBackup
 import com.example.recordexpenses.sync.DailyBackupCoordinator
+import com.example.recordexpenses.sync.DurableBackupStateFile
+import com.example.recordexpenses.sync.SplitBackupStore
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.File
@@ -1112,6 +1115,195 @@ class DailyBackupTest {
             assertFalse(staleRebk.exists())
             assertFalse(FileBackedBackupStore(prefsFile).isEnabled())
             assertFalse(FileBackedBackupStore(prefsFile).isCleanupPending())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    /**
+     * 模拟 Android SharedPreferencesImpl 全量 mMap 刷盘语义的元数据存储：
+     * 任何单键写入（putStatus / putLast / commitSnapshotMeta / 外部键）都会把整个内存 map 全量持久化到磁盘，
+     * 用于验证即使 SharedPreferences 内存存在脏值并被后续无关成功写入刷盘，独立权威状态文件仍完全不受影响。
+     */
+    private class FullMapSharedPrefsMetadataStore(private val xmlFile: File) : BackupMetadataStore {
+        private val memMap = Properties()
+
+        init {
+            if (xmlFile.isFile) {
+                FileInputStream(xmlFile).use { memMap.load(it) }
+            }
+        }
+
+        @Synchronized
+        private fun flushFullMap(): Boolean {
+            val parent = xmlFile.parentFile ?: return false
+            if (!parent.exists() && !parent.mkdirs()) return false
+            val tmp = File(parent, xmlFile.name + ".tmp")
+            return try {
+                FileOutputStream(tmp).use { out ->
+                    memMap.store(out, "simulated-shared-prefs-full-map")
+                    out.fd.sync()
+                }
+                Files.move(tmp.toPath(), xmlFile.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+                true
+            } catch (_: Exception) {
+                tmp.delete()
+                false
+            }
+        }
+
+        /** 模拟内存中残留未确认的旧 SharedPreferences 脏值（尚未刷盘，但会被后续无关写入带盘）。 */
+        @Synchronized
+        fun injectDirtyMemoryKey(key: String, value: String) {
+            memMap.setProperty(key, value)
+        }
+
+        @Synchronized override fun getLegacyEnabled(): Boolean = memMap.getProperty("enabled", "false").toBoolean()
+        @Synchronized override fun getLegacyCleanupPending(): Boolean = memMap.getProperty("cleanup_pending", "false").toBoolean()
+        @Synchronized override fun getString(key: String): String? = memMap.getProperty(key)
+        @Synchronized override fun getInt(key: String, defaultValue: Int): Int =
+            memMap.getProperty(key)?.toIntOrNull() ?: defaultValue
+        @Synchronized override fun putStatus(message: String) {
+            memMap.setProperty("status", message)
+            flushFullMap()
+        }
+        @Synchronized override fun putLast(timestamp: String) {
+            memMap.setProperty("last", timestamp)
+            flushFullMap()
+        }
+        @Synchronized override fun commitSnapshotMeta(count: Int, manual: Boolean, id: String, day: String): Boolean {
+            memMap.setProperty("count", count.toString())
+            if (manual) memMap.setProperty("manual", id) else memMap.setProperty("day", day)
+            return flushFullMap()
+        }
+    }
+
+    @Test fun failedStateTransitionFollowedByUnrelatedMetadataFlushCannotActivateOnColdStart() {
+        val root = Files.createTempDirectory("daily-backup-cold-start-isolation").toFile()
+        val outbox = File(root, "outbox").apply { mkdirs() }
+        val stateFile = File(root, "daily-backup-state.properties")
+        val prefsXml = File(root, "private_drive_daily.xml")
+        try {
+            // === A. 失败启用 -> 后续无关元数据成功刷盘（含全量 mMap 脏键） -> 全新冷启动与启动调度 ===
+            assertTrue(DurableBackupStateFile(stateFile).commit(enabled = false, cleanupPending = false))
+
+            val failStateWrite = AtomicBoolean(true)
+            fun newSplitStore(): Pair<SplitBackupStore, FullMapSharedPrefsMetadataStore> {
+                val meta = FullMapSharedPrefsMetadataStore(prefsXml)
+                val durable = DurableBackupStateFile(stateFile) { target, props ->
+                    if (failStateWrite.get()) false else DurableBackupStateFile.writeAtomically(target, props)
+                }
+                return SplitBackupStore(durable, meta) to meta
+            }
+
+            val (store1, meta1) = newSplitStore()
+            val coordinator1 = DailyBackupCoordinator(
+                cleanupExecutor = { it.run() },
+                transitionExecutor = { it.run() }
+            )
+            val scheduleCalls1 = AtomicInteger(0)
+            assertFalse(coordinator1.enable(store1, scheduleWork = { scheduleCalls1.incrementAndGet() }))
+            assertEquals(0, scheduleCalls1.get())
+            assertEquals(BackupTransitionPhase.ENABLE_FAILED, coordinator1.effectiveState(store1).phase)
+
+            // 模拟无关元数据成功写入（例如授权失败状态、时间戳、快照元数据，且 SharedPreferences 内存残留脏 enabled=true 被全量带盘）
+            meta1.injectDirtyMemoryKey("enabled", "true")
+            store1.putStatus("授权未完成 10")
+            store1.putLast("2026-12-28 08:00")
+            assertTrue(store1.commitSnapshotMeta(5, false, "run-1", "20261228"))
+            // 确认 SharedPreferences 模拟文件确实已被无关写入把脏 enabled=true 刷入磁盘
+            assertTrue(FullMapSharedPrefsMetadataStore(prefsXml).getLegacyEnabled())
+
+            // 全新冷启动：全新 Store + 全新 Coordinator + 模拟 Application.onCreate 启动调度
+            val (coldStore1, _) = newSplitStore()
+            val coldCoordinator1 = DailyBackupCoordinator(
+                cleanupExecutor = { it.run() },
+                transitionExecutor = { it.run() }
+            )
+            val coldState1 = coldCoordinator1.effectiveState(coldStore1)
+            assertFalse("未确认的启用绝不能被无关元数据写入带入冷启动有效状态", coldState1.confirmedEnabled)
+            assertFalse(coldState1.workerAllowed)
+            assertEquals(BackupTransitionPhase.IDLE, coldState1.phase)
+
+            var bootScheduled = 0
+            if (coldCoordinator1.effectiveState(coldStore1).workerAllowed) {
+                bootScheduled++
+            }
+            assertEquals("冷启动不得调度未确认启用的备份任务", 0, bootScheduled)
+
+            val coldUploads = AtomicInteger(0)
+            assertEquals(
+                BackupRunOutcome.SUCCESS,
+                coldCoordinator1.runWork(
+                    store = coldStore1,
+                    outboxDir = outbox,
+                    day = "20261229",
+                    manual = false,
+                    runId = UUID.randomUUID(),
+                    runAttemptCount = 0,
+                    isStopped = { false },
+                    stampStatusTime = { "12-29 12:00" },
+                    stampLastTime = { "2026-12-29 12:00" },
+                    writeSnapshot = { error("must not write on cold start after failed enable") },
+                    uploadFile = { coldUploads.incrementAndGet() }
+                )
+            )
+            assertEquals(0, coldUploads.get())
+
+            // 恢复写盘能力后正式启用 -> 后续冷启动可正常生效并调度
+            failStateWrite.set(false)
+            assertTrue(coldCoordinator1.enable(coldStore1, scheduleWork = { bootScheduled++ }))
+            assertEquals(1, bootScheduled)
+
+            val (coldStoreAfterEnable, _) = newSplitStore()
+            val coldCoordinatorAfterEnable = DailyBackupCoordinator(
+                cleanupExecutor = { it.run() },
+                transitionExecutor = { it.run() }
+            )
+            assertTrue(coldCoordinatorAfterEnable.effectiveState(coldStoreAfterEnable).confirmedEnabled)
+            assertTrue(coldCoordinatorAfterEnable.effectiveState(coldStoreAfterEnable).workerAllowed)
+
+            // === B. 失败停用 -> 后续无关元数据成功刷盘 -> 全新冷启动 -> 重试停用并完成清理 ===
+            val staleRebk = File(outbox, "RecordExpenses-20261229-stale.rebk").apply { writeText("stale") }
+            failStateWrite.set(true)
+            val (store2, meta2) = newSplitStore()
+            val coordinator2 = DailyBackupCoordinator(
+                cleanupExecutor = { it.run() },
+                transitionExecutor = { it.run() }
+            )
+            val cancelCalls = AtomicInteger(0)
+            assertFalse(coordinator2.disable(store2, outbox) { cancelCalls.incrementAndGet() })
+            assertEquals(1, cancelCalls.get())
+            assertEquals(BackupTransitionPhase.DISABLE_FAILED, coordinator2.effectiveState(store2).phase)
+            assertFalse(coordinator2.effectiveState(store2).workerAllowed)
+
+            // 即使 SharedPreferences 内存残留脏 enabled=false/cleanup_pending=true 并被无关写入刷盘，独立权威文件仍保持确认态
+            meta2.injectDirtyMemoryKey("enabled", "false")
+            meta2.injectDirtyMemoryKey("cleanup_pending", "true")
+            store2.putStatus("网络波动")
+
+            val (coldStore2, _) = newSplitStore()
+            val coldCoordinator2 = DailyBackupCoordinator(
+                cleanupExecutor = { it.run() },
+                transitionExecutor = { it.run() }
+            )
+            assertTrue("权威状态文件未被无关元数据写入篡改", coldCoordinator2.effectiveState(coldStore2).confirmedEnabled)
+            assertFalse(coldStore2.isCleanupPending())
+
+            // 恢复写盘能力后重试停用 -> 原子落盘停用与待清理、清理旧快照、后续冷启动保持停用
+            failStateWrite.set(false)
+            assertTrue(coldCoordinator2.disable(coldStore2, outbox) { cancelCalls.incrementAndGet() })
+            assertEquals(2, cancelCalls.get())
+            assertFalse(staleRebk.exists())
+
+            val (coldStoreFinal, _) = newSplitStore()
+            val coldCoordinatorFinal = DailyBackupCoordinator(
+                cleanupExecutor = { it.run() },
+                transitionExecutor = { it.run() }
+            )
+            assertFalse(coldCoordinatorFinal.effectiveState(coldStoreFinal).confirmedEnabled)
+            assertFalse(coldCoordinatorFinal.effectiveState(coldStoreFinal).workerAllowed)
+            assertFalse(coldStoreFinal.isCleanupPending())
         } finally {
             root.deleteRecursively()
         }
