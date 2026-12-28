@@ -87,9 +87,10 @@ class RecordActivity : ComponentActivity() {
     private var accountPickerVisible by mutableStateOf(false)
     private var pendingOtherDirtyType by mutableIntStateOf(-1)
 
-    // 票据保存失败时的安全重试状态（账单已入库，仅按原 expenseId 重调 saveReceipts，跨旋转/进程重建不丢失且绝不重复入账）
-    private var pendingReceiptRetry by mutableStateOf<RecordDraftPolicy.PendingReceiptRetry?>(null)
+    // 票据写入及失败重试状态机（账单入库后即持有原 expenseId，覆盖首次写入/重试中旋转重建窗口，绝不重复入账）
+    private var receiptSaveSession by mutableStateOf(RecordDraftPolicy.ReceiptSaveSession())
     private var pendingRetryExpense: Expense? = null
+    private var isSubmittingExpense = false
 
     // 各收支类型独立草稿缓存（支出/收入/转账互不干扰，避免切 tab 串标签/附件或误清空）
     private var draftStore: Map<Int, RecordDraftPolicy.TypeDraft> = emptyMap()
@@ -142,7 +143,11 @@ class RecordActivity : ComponentActivity() {
                             discardDialogVisible = discardDialogVisible,
                             accountPickerVisible = accountPickerVisible,
                             accountOptions = ACCOUNT_OPTIONS,
-                            receiptRetryCount = pendingReceiptRetry?.uris?.size ?: 0,
+                            receiptRetryCount = if (receiptSaveSession.showRetryDialog) {
+                                receiptSaveSession.pending?.uris?.size ?: 0
+                            } else {
+                                0
+                            },
                             otherDirtyDraftTypeLabel = typeLabelOrNull(pendingOtherDirtyType),
                             onTypeSwitch = { targetType -> switchType(targetType) },
                             onCancel = ::requestCancel,
@@ -254,7 +259,7 @@ class RecordActivity : ComponentActivity() {
         outState.putInt(KEY_PENDING_OTHER_DIRTY_TYPE, pendingOtherDirtyType)
         outState.putString(
             KEY_PENDING_RECEIPT_RETRY,
-            RecordDraftPolicy.encodePendingReceiptRetry(pendingReceiptRetry)
+            receiptSaveSession.saveToBundleString()
         )
     }
 
@@ -272,10 +277,10 @@ class RecordActivity : ComponentActivity() {
         pendingTargetLedgerId = state.getLong(KEY_TARGET_LEDGER, -1L)
         draftStore = RecordDraftPolicy.decodeDraftStore(state.getString(KEY_STORED_DRAFTS))
         pendingOtherDirtyType = state.getInt(KEY_PENDING_OTHER_DIRTY_TYPE, -1)
-        pendingReceiptRetry = RecordDraftPolicy.decodePendingReceiptRetry(
+        receiptSaveSession = RecordDraftPolicy.ReceiptSaveSession.restoreFromBundleString(
             state.getString(KEY_PENDING_RECEIPT_RETRY)
         )
-        if (pendingReceiptRetry != null) {
+        if (!receiptSaveSession.canSubmitNewExpense()) {
             // 账单已在重建前入库成功，确保返回主页时仍通知刷新流水
             if (savedCount == 0) savedCount = 1
         }
@@ -569,9 +574,14 @@ class RecordActivity : ComponentActivity() {
     }
 
     private fun saveCurrentExpense(finishAfterSave: Boolean) {
-        if (pendingReceiptRetry != null) {
-            // 账单已成功入库，当前仅待重试票据附件，严禁再次触发主账单入库
-            Toast.makeText(this, R.string.record_receipt_retry_title, Toast.LENGTH_SHORT).show()
+        if (isSubmittingExpense) {
+            return
+        }
+        if (!receiptSaveSession.canSubmitNewExpense()) {
+            // 账单已成功入库（票据正在写入或待重试），严禁再次触发主账单入库
+            if (!receiptSaveSession.inFlight) {
+                Toast.makeText(this, R.string.record_receipt_retry_title, Toast.LENGTH_SHORT).show()
+            }
             return
         }
         if (currentType == 2) {
@@ -601,8 +611,10 @@ class RecordActivity : ComponentActivity() {
         val pendingReceipts = ArrayList(receiptUris)
         val accountName = ACCOUNT_OPTIONS[accountIndex]
         val successMsg = getString(R.string.record_saved_snackbar, category.name)
+        isSubmittingExpense = true
         viewModel?.save(currentType, amount, category.name, occurredAt, noteText, tagsText, accountName,
                 { result ->
+                    isSubmittingExpense = false
                     if (result is SaveResult.Success) {
                         val saved = result.expense
                         lastSavedExpense = saved
@@ -616,6 +628,7 @@ class RecordActivity : ComponentActivity() {
                     }
                 },
                 { error ->
+                    isSubmittingExpense = false
                     Log.e(TAG, "saveExpense failed", error)
                     Toast.makeText(this, "保存失败，请重试", Toast.LENGTH_SHORT).show()
                 })
@@ -641,8 +654,10 @@ class RecordActivity : ComponentActivity() {
         val pendingReceipts = ArrayList(receiptUris)
         val accountName = ACCOUNT_OPTIONS[accountIndex]
         val successMsg = getString(R.string.transfer_saved_toast)
+        isSubmittingExpense = true
         viewModel?.saveTransfer(target.id, amount, occurredAt, noteText, accountName, tagsText,
                 { result ->
+                    isSubmittingExpense = false
                     if (result is SaveResult.Success) {
                         val saved = result.expense
                         lastSavedExpense = saved
@@ -655,12 +670,13 @@ class RecordActivity : ComponentActivity() {
                     }
                 },
                 { error ->
+                    isSubmittingExpense = false
                     Log.e(TAG, "saveTransfer failed", error)
                     Toast.makeText(this, "转账失败，请重试", Toast.LENGTH_SHORT).show()
                 })
     }
 
-    /** 账单已成功入账后持久化票据；失败时弹出可安全重试弹窗（跨旋转保留原 expenseId），绝不重复入账或静默丢弃。 */
+    /** 账单已成功入账后持久化票据；写入开始前即锁定原 expenseId（覆盖首次写与重试中重建窗口），绝不重复入账。 */
     private fun handleReceiptsAfterSave(
         saved: Expense?,
         pendingReceipts: List<String>,
@@ -679,44 +695,50 @@ class RecordActivity : ComponentActivity() {
             completeAfterSave(saved, successMessage, finishAfterSave)
             return
         }
+        pendingRetryExpense = saved
+        receiptSaveSession = receiptSaveSession.beginFirstWrite(
+            expenseId = expenseIdOverride,
+            uris = pendingReceipts,
+            successMessage = successMessage,
+            finishAfterSave = finishAfterSave
+        )
+        dispatchReceiptSave(saved, expenseIdOverride, pendingReceipts, successMessage, finishAfterSave)
+    }
+
+    private fun dispatchReceiptSave(
+        saved: Expense?,
+        expenseId: Long,
+        uris: List<String>,
+        successMessage: String,
+        finishAfterSave: Boolean
+    ) {
         viewModel?.saveReceipts(
-            expenseIdOverride,
-            pendingReceipts,
+            expenseId,
+            uris,
             {
-                pendingReceiptRetry = null
+                receiptSaveSession = receiptSaveSession.onWriteSucceeded()
                 pendingRetryExpense = null
                 completeAfterSave(saved, successMessage, finishAfterSave)
             },
             { error ->
-                Log.e(TAG, "saveReceipts failed for expenseId=$expenseIdOverride", error)
-                pendingRetryExpense = saved
-                pendingReceiptRetry = RecordDraftPolicy.PendingReceiptRetry(
-                    expenseId = expenseIdOverride,
-                    uris = pendingReceipts,
-                    successMessage = successMessage,
-                    finishAfterSave = finishAfterSave
-                )
+                Log.e(TAG, "saveReceipts failed for expenseId=$expenseId", error)
+                receiptSaveSession = receiptSaveSession.onWriteFailed()
             }
         )
     }
 
     private fun retryPendingReceipts() {
-        val retry = pendingReceiptRetry ?: return
+        val retry = receiptSaveSession.pending ?: return
+        if (receiptSaveSession.inFlight) return
         val saved = pendingRetryExpense
-        pendingReceiptRetry = null
-        handleReceiptsAfterSave(
-            saved = saved,
-            pendingReceipts = retry.uris,
-            successMessage = retry.successMessage,
-            finishAfterSave = retry.finishAfterSave,
-            expenseIdOverride = retry.expenseId
-        )
+        receiptSaveSession = receiptSaveSession.beginRetry()
+        dispatchReceiptSave(saved, retry.expenseId, retry.uris, retry.successMessage, retry.finishAfterSave)
     }
 
     private fun skipPendingReceipts() {
-        val retry = pendingReceiptRetry ?: return
+        val retry = receiptSaveSession.pending ?: return
         val saved = pendingRetryExpense
-        pendingReceiptRetry = null
+        receiptSaveSession = receiptSaveSession.onSkip()
         pendingRetryExpense = null
         completeAfterSave(saved, retry.successMessage, retry.finishAfterSave)
     }

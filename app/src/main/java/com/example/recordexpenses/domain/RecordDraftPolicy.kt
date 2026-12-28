@@ -265,6 +265,62 @@ object RecordDraftPolicy {
         return result
     }
 
+    /**
+     * 票据持久化与重试状态机（Issue #35）：
+     * 账单入库后立即持有原 expenseId（含首次写入与每次重试进行中窗口），
+     * 直到票据写入成功或用户明确跳过前绝不清空，避免旋转/进程重建后误触保存导致重复入账。
+     */
+    data class ReceiptSaveSession(
+        val pending: PendingReceiptRetry? = null,
+        val inFlight: Boolean = false
+    ) {
+        val showRetryDialog: Boolean
+            get() = pending != null && !inFlight
+
+        fun canSubmitNewExpense(): Boolean = pending == null
+
+        fun beginFirstWrite(
+            expenseId: Long,
+            uris: List<String>,
+            successMessage: String,
+            finishAfterSave: Boolean
+        ): ReceiptSaveSession {
+            if (expenseId <= 0L || uris.isEmpty()) return this
+            return ReceiptSaveSession(
+                pending = PendingReceiptRetry(
+                    expenseId = expenseId,
+                    uris = ArrayList(uris),
+                    successMessage = successMessage,
+                    finishAfterSave = finishAfterSave
+                ),
+                inFlight = true
+            )
+        }
+
+        fun beginRetry(): ReceiptSaveSession {
+            val current = pending ?: return this
+            return ReceiptSaveSession(pending = current, inFlight = true)
+        }
+
+        fun onWriteFailed(): ReceiptSaveSession {
+            val current = pending ?: return ReceiptSaveSession()
+            return ReceiptSaveSession(pending = current, inFlight = false)
+        }
+
+        fun onWriteSucceeded(): ReceiptSaveSession = ReceiptSaveSession()
+
+        fun onSkip(): ReceiptSaveSession = ReceiptSaveSession()
+
+        fun saveToBundleString(): String = encodePendingReceiptRetry(pending)
+
+        companion object {
+            fun restoreFromBundleString(encoded: String?): ReceiptSaveSession {
+                val restored = decodePendingReceiptRetry(encoded)
+                return ReceiptSaveSession(pending = restored, inFlight = false)
+            }
+        }
+    }
+
     /** 无损编码待重试票据状态，用于 onSaveInstanceState 跨旋转/进程重建恢复原 expenseId 重试。 */
     fun encodePendingReceiptRetry(retry: PendingReceiptRetry?): String {
         if (retry == null || retry.expenseId <= 0L || retry.uris.isEmpty()) {

@@ -25,7 +25,10 @@ class TransactionRepository internal constructor(
     fun listExpenseImages(id: Long): List<ExpenseImage> = images.getByExpenseId(id)
 
     fun saveExpenseImages(id: Long, uris: List<String>?) {
-        if (!uris.isNullOrEmpty()) runner.runInTransaction { attach(id, uris) }
+        if (!uris.isNullOrEmpty()) runner.runInTransaction {
+            images.deleteByExpenseId(id)
+            attach(id, uris)
+        }
     }
 
     internal fun attach(id: Long, uris: List<String>) {
