@@ -186,11 +186,7 @@ fun AppUpdateDialog(
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            text = if (state.verifiedSha256) {
-                                "SHA-256 完整性校验已通过。点击下方按钮进行同签名覆盖安装，原有账单与设置不会丢失。"
-                            } else {
-                                "安装包已下载完成。点击下方按钮进行同签名覆盖安装，原有账单与设置不会丢失。"
-                            },
+                            text = "SHA-256 与安装包完整性校验已通过。点击下方按钮将唤起系统安装器并保留系统签名校验，覆盖升级后原有账单与设置不会丢失。",
                             style = MaterialTheme.typography.bodyMedium,
                             lineHeight = 20.sp
                         )

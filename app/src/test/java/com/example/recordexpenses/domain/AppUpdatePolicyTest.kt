@@ -6,6 +6,11 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
+import java.io.FileOutputStream
+import java.security.MessageDigest
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 class AppUpdatePolicyTest {
 
@@ -142,5 +147,104 @@ class AppUpdatePolicyTest {
         assertEquals("512 B", AppUpdatePolicy.formatFileSize(512L))
         assertEquals("10 KB", AppUpdatePolicy.formatFileSize(10 * 1024L))
         assertEquals("18.5 MB", AppUpdatePolicy.formatFileSize((18.5 * 1024 * 1024).toLong()))
+    }
+
+    @Test
+    fun verifyDownloadedArtifact_enforcesFailClosedIntegrityPolicy() {
+        val apkName = "RecordExpenses-v1.3.0-rc9-release.apk"
+        val checksumsUrl = "https://example.test/releases/v1.3.0-rc9/SHA256SUMS.txt"
+
+        // 1) 构造合成合法 APK（含 AndroidManifest.xml）并计算真实 SHA-256
+        val validApk = File.createTempFile("synthetic-valid-", ".apk")
+        val corruptApk = File.createTempFile("synthetic-corrupt-", ".apk")
+        try {
+            ZipOutputStream(FileOutputStream(validApk)).use { zos ->
+                zos.putNextEntry(ZipEntry("AndroidManifest.xml"))
+                zos.write("synthetic-manifest".toByteArray())
+                zos.closeEntry()
+            }
+            corruptApk.writeText("<html>502 Bad Gateway</html>")
+
+            val validSha = sha256Hex(validApk)
+            val corruptSha = sha256Hex(corruptApk)
+            val manifest = "$validSha  $apkName\n"
+
+            assertTrue(AppUpdatePolicy.isValidApkArchive(validApk))
+            assertFalse(AppUpdatePolicy.isValidApkArchive(corruptApk))
+
+            // 场景 A：有效包 + 匹配校验清单 -> Verified
+            val ok = AppUpdatePolicy.verifyDownloadedArtifact(
+                checksumsUrl = checksumsUrl,
+                checksumsText = manifest,
+                apkFileName = apkName,
+                actualSha256 = validSha,
+                downloadedBytes = validApk.length(),
+                hasValidApkStructure = AppUpdatePolicy.isValidApkArchive(validApk)
+            )
+            assertEquals(AppUpdatePolicy.IntegrityCheckResult.Verified(validSha), ok)
+
+            // 场景 B：校验资料不可用（无 URL / 拉取失败 / 清单无对应条目）-> Rejected
+            val noUrl = AppUpdatePolicy.verifyDownloadedArtifact(
+                checksumsUrl = null,
+                checksumsText = null,
+                apkFileName = apkName,
+                actualSha256 = validSha,
+                downloadedBytes = validApk.length(),
+                hasValidApkStructure = true
+            ) as AppUpdatePolicy.IntegrityCheckResult.Rejected
+            assertEquals(AppUpdatePolicy.IntegrityFailureReason.CHECKSUM_URL_MISSING, noUrl.reason)
+            assertTrue(noUrl.userMessage.isNotBlank())
+
+            val fetchFailed = AppUpdatePolicy.verifyDownloadedArtifact(
+                checksumsUrl = checksumsUrl,
+                checksumsText = null,
+                apkFileName = apkName,
+                actualSha256 = validSha,
+                downloadedBytes = validApk.length(),
+                hasValidApkStructure = true
+            ) as AppUpdatePolicy.IntegrityCheckResult.Rejected
+            assertEquals(AppUpdatePolicy.IntegrityFailureReason.CHECKSUM_FETCH_FAILED, fetchFailed.reason)
+
+            val entryMissing = AppUpdatePolicy.verifyDownloadedArtifact(
+                checksumsUrl = checksumsUrl,
+                checksumsText = "$validSha  other-file.apk\n",
+                apkFileName = apkName,
+                actualSha256 = validSha,
+                downloadedBytes = validApk.length(),
+                hasValidApkStructure = true
+            ) as AppUpdatePolicy.IntegrityCheckResult.Rejected
+            assertEquals(AppUpdatePolicy.IntegrityFailureReason.CHECKSUM_ENTRY_MISSING, entryMissing.reason)
+
+            // 场景 C：SHA-256 不匹配 -> Rejected(CHECKSUM_MISMATCH)
+            val mismatch = AppUpdatePolicy.verifyDownloadedArtifact(
+                checksumsUrl = checksumsUrl,
+                checksumsText = manifest,
+                apkFileName = apkName,
+                actualSha256 = "f".repeat(64),
+                downloadedBytes = validApk.length(),
+                hasValidApkStructure = true
+            ) as AppUpdatePolicy.IntegrityCheckResult.Rejected
+            assertEquals(AppUpdatePolicy.IntegrityFailureReason.CHECKSUM_MISMATCH, mismatch.reason)
+
+            // 场景 D：内容验证失败（即便哈希匹配错误 HTML 页，APK 结构校验仍拒绝）-> Rejected(INVALID_APK_CONTENT)
+            val badContent = AppUpdatePolicy.verifyDownloadedArtifact(
+                checksumsUrl = checksumsUrl,
+                checksumsText = "$corruptSha  $apkName\n",
+                apkFileName = apkName,
+                actualSha256 = corruptSha,
+                downloadedBytes = corruptApk.length(),
+                hasValidApkStructure = AppUpdatePolicy.isValidApkArchive(corruptApk)
+            ) as AppUpdatePolicy.IntegrityCheckResult.Rejected
+            assertEquals(AppUpdatePolicy.IntegrityFailureReason.INVALID_APK_CONTENT, badContent.reason)
+        } finally {
+            validApk.delete()
+            corruptApk.delete()
+        }
+    }
+
+    private fun sha256Hex(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        digest.update(file.readBytes())
+        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 }
