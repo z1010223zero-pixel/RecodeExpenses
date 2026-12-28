@@ -265,6 +265,78 @@ object RecordDraftPolicy {
         return result
     }
 
+    /** 分类异步查询代次凭证（Issue #34）：关联请求类型与递增代次，屏蔽乱序迟到回调。 */
+    data class CategoryLoadRequest(
+        val generation: Long,
+        val type: Int
+    )
+
+    data class CategoryLoadOutcome<T>(
+        val applied: Boolean,
+        val categories: List<T>,
+        val selectedCategory: T?,
+        val selectedCategoryLabel: String,
+        val pendingCategoryName: String?
+    )
+
+    /**
+     * 分类异步加载与恢复协调器：
+     * 快速切类型（如 支出→收入→支出）时，仅接受匹配当前类型且代次最新的列表回调；
+     * 迟到的旧类型回调直接丢弃，既不覆盖当前列表，也不清除待恢复的分类名。
+     */
+    class CategoryLoadCoordinator {
+        private var generation: Long = 0L
+
+        fun currentGeneration(): Long = generation
+
+        fun nextRequest(type: Int): CategoryLoadRequest {
+            generation++
+            return CategoryLoadRequest(generation = generation, type = type)
+        }
+
+        fun invalidate() {
+            generation++
+        }
+
+        fun <T> onLoaded(
+            request: CategoryLoadRequest,
+            activeType: Int,
+            loaded: List<T>,
+            currentCategories: List<T>,
+            currentSelected: T?,
+            currentLabel: String,
+            pendingCategoryName: String?,
+            nameOf: (T) -> String
+        ): CategoryLoadOutcome<T> {
+            if (request.generation != generation || request.type != activeType) {
+                return CategoryLoadOutcome(
+                    applied = false,
+                    categories = currentCategories,
+                    selectedCategory = currentSelected,
+                    selectedCategoryLabel = currentLabel,
+                    pendingCategoryName = pendingCategoryName
+                )
+            }
+            val matched = if (pendingCategoryName != null) {
+                loaded.firstOrNull { nameOf(it) == pendingCategoryName }
+            } else {
+                currentSelected
+            }
+            val nextLabel = if (matched != null && currentLabel.isEmpty()) {
+                nameOf(matched)
+            } else {
+                currentLabel
+            }
+            return CategoryLoadOutcome(
+                applied = true,
+                categories = loaded,
+                selectedCategory = matched,
+                selectedCategoryLabel = nextLabel,
+                pendingCategoryName = null
+            )
+        }
+    }
+
     /**
      * 票据持久化与重试状态机（Issue #35）：
      * 账单入库后立即持有原 expenseId（含首次写入与每次重试进行中窗口），
