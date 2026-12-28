@@ -85,6 +85,7 @@ class RecordActivity : ComponentActivity() {
     private var transferPickerVisible by mutableStateOf(false)
     private var discardDialogVisible by mutableStateOf(false)
     private var accountPickerVisible by mutableStateOf(false)
+    private var pendingOtherDirtyType by mutableIntStateOf(-1)
 
     // 票据保存失败时的安全重试状态（账单已入账，仅重调 saveReceipts，绝不重复入账）
     private data class PendingReceiptRetry(
@@ -147,6 +148,7 @@ class RecordActivity : ComponentActivity() {
                             accountPickerVisible = accountPickerVisible,
                             accountOptions = ACCOUNT_OPTIONS,
                             receiptRetryCount = pendingReceiptRetry?.uris?.size ?: 0,
+                            otherDirtyDraftTypeLabel = typeLabelOrNull(pendingOtherDirtyType),
                             onTypeSwitch = { targetType -> switchType(targetType) },
                             onCancel = ::requestCancel,
                             onDiscardConfirm = {
@@ -161,6 +163,12 @@ class RecordActivity : ComponentActivity() {
                             onAccountPickerDismiss = { accountPickerVisible = false },
                             onReceiptRetryConfirm = ::retryPendingReceipts,
                             onReceiptRetrySkip = ::skipPendingReceipts,
+                            onOtherDraftSwitch = ::switchToPendingOtherDraft,
+                            onOtherDraftDiscardExit = {
+                                pendingOtherDirtyType = -1
+                                draftStore = emptyMap()
+                                finishWithResult()
+                            },
                             onCategoryClick = ::onCategoryClick,
                             onSelectedCategoryClick = ::showTransferTargetPicker,
                             onPanelBack = ::hideAmountPanel,
@@ -248,6 +256,7 @@ class RecordActivity : ComponentActivity() {
         outState.putLong(KEY_TARGET_LEDGER, selectedTargetLedger?.id ?: -1L)
         outState.putBoolean(KEY_PANEL_VISIBLE, panelVisible)
         outState.putString(KEY_STORED_DRAFTS, RecordDraftPolicy.encodeDraftStore(draftStore))
+        outState.putInt(KEY_PENDING_OTHER_DIRTY_TYPE, pendingOtherDirtyType)
     }
 
     private fun restoreFormState(state: Bundle) {
@@ -263,6 +272,7 @@ class RecordActivity : ComponentActivity() {
         pendingSelectedCategoryName = state.getString(KEY_CATEGORY)
         pendingTargetLedgerId = state.getLong(KEY_TARGET_LEDGER, -1L)
         draftStore = RecordDraftPolicy.decodeDraftStore(state.getString(KEY_STORED_DRAFTS))
+        pendingOtherDirtyType = state.getInt(KEY_PENDING_OTHER_DIRTY_TYPE, -1)
         if (currentType == 2) {
             loadTransferTargets()
         } else {
@@ -411,7 +421,9 @@ class RecordActivity : ComponentActivity() {
             categoryName = selectedCategory?.name ?: pendingSelectedCategoryName,
             categoryLabel = selectedCategoryLabel,
             targetLedgerId = selectedTargetLedger?.id ?: pendingTargetLedgerId,
-            panelVisible = panelVisible
+            panelVisible = panelVisible,
+            accountIndex = accountIndex,
+            dateMillis = selectedDateMillis
         )
     }
 
@@ -420,12 +432,14 @@ class RecordActivity : ComponentActivity() {
         preserveCurrentDraft: Boolean = true,
         restoreTargetDraft: Boolean = true
     ) {
+        val nowMillis = System.currentTimeMillis()
         val result = RecordDraftPolicy.switchType(
             currentType = currentType,
             targetType = type,
             currentDraft = captureCurrentDraft(),
             storedDrafts = draftStore,
             transferDefaultLabel = getString(R.string.transfer_target_hint),
+            defaultDateMillis = nowMillis,
             preserveCurrentDraft = preserveCurrentDraft,
             restoreTargetDraft = restoreTargetDraft
         )
@@ -439,6 +453,8 @@ class RecordActivity : ComponentActivity() {
         noteText = restored.noteText
         tagsText = restored.tagsText
         receiptUris = restored.receiptUris
+        accountIndex = restored.accountIndex.coerceIn(0, ACCOUNT_OPTIONS.lastIndex)
+        selectedDateMillis = if (restored.dateMillis > 0L) restored.dateMillis else nowMillis
         selectedCategory = null
         selectedTargetLedger = null
         selectedCategoryLabel = restored.categoryLabel
@@ -449,6 +465,23 @@ class RecordActivity : ComponentActivity() {
             loadTransferTargets()
         } else {
             loadCategories()
+        }
+    }
+
+    private fun typeLabelOrNull(type: Int): String? {
+        return when (type) {
+            RecordDraftPolicy.TYPE_EXPENSE -> getString(R.string.expense)
+            RecordDraftPolicy.TYPE_INCOME -> getString(R.string.income)
+            RecordDraftPolicy.TYPE_TRANSFER -> getString(R.string.transfer)
+            else -> null
+        }
+    }
+
+    private fun switchToPendingOtherDraft() {
+        val target = pendingOtherDirtyType
+        pendingOtherDirtyType = -1
+        if (target >= 0) {
+            switchType(target, preserveCurrentDraft = false, restoreTargetDraft = true)
         }
     }
 
@@ -662,7 +695,17 @@ class RecordActivity : ComponentActivity() {
     private fun completeAfterSave(saved: Expense, successMessage: String, finishAfterSave: Boolean) {
         if (finishAfterSave) {
             Toast.makeText(this, successMessage, Toast.LENGTH_SHORT).show()
-            finishWithResult()
+            when (val outcome = RecordDraftPolicy.evaluateSaveAndExit(currentType, draftStore)) {
+                is RecordDraftPolicy.SaveExitOutcome.ExitImmediately -> {
+                    draftStore = draftStore - currentType
+                    finishWithResult()
+                }
+                is RecordDraftPolicy.SaveExitOutcome.PromptOtherDirtyDraft -> {
+                    draftStore = outcome.remainingStoredDrafts
+                    resetFormForNextEntry()
+                    pendingOtherDirtyType = outcome.otherType
+                }
+            }
         } else {
             resetFormForNextEntry()
             showUndoSnackbar(saved, successMessage)
@@ -849,5 +892,6 @@ class RecordActivity : ComponentActivity() {
         private const val KEY_TARGET_LEDGER = "record_target_ledger"
         private const val KEY_PANEL_VISIBLE = "record_panel_visible"
         private const val KEY_STORED_DRAFTS = "record_stored_drafts"
+        private const val KEY_PENDING_OTHER_DIRTY_TYPE = "record_pending_other_dirty_type"
     }
 }

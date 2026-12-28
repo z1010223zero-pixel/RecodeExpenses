@@ -2,16 +2,18 @@ package com.example.recordexpenses.domain
 
 /**
  * 记账页草稿安全与分类型隔离策略（纯领域逻辑，便于 JVM 回归测试与旋转状态持久化）：
- * 1. 同类型重选为严格 no-op，所有草稿字段保持不变；
- * 2. 切换不同类型时按类型（支出/收入/转账）独立保存与恢复草稿，严禁跨类型串联标签或票据附件；
- * 3. 统一判定脏草稿（金额 > 0、备注/标签非空或已选票据），用于退出前确认与支付通知预填保护；
- * 4. 提供无第三方依赖、对换行/特殊字符 100% 无损的序列化编解码，支撑屏幕旋转恢复。
+ * 1. 同类型重选为严格 no-op，所有草稿字段（含金额、备注、分类、标签、票据、支付账户、记账日期）保持不变；
+ * 2. 切换不同类型时按类型（支出/收入/转账）独立保存与恢复完整草稿，严禁跨类型串联标签、附件、账户或日期；
+ * 3. 统一判定脏草稿（金额 > 0、备注/标签非空或已选票据），用于退出前确认、保存并退出时保护其他类型草稿、以及支付通知预填保护；
+ * 4. 提供无第三方依赖、对换行/特殊字符 100% 无损的 v2 序列化编解码，支撑屏幕旋转恢复。
  */
 object RecordDraftPolicy {
 
     const val TYPE_EXPENSE = 0
     const val TYPE_INCOME = 1
     const val TYPE_TRANSFER = 2
+
+    private const val STORE_FORMAT_V2 = "v2"
 
     data class TypeDraft(
         val amountText: String = "0",
@@ -21,7 +23,9 @@ object RecordDraftPolicy {
         val categoryName: String? = null,
         val categoryLabel: String = "",
         val targetLedgerId: Long = -1L,
-        val panelVisible: Boolean = false
+        val panelVisible: Boolean = false,
+        val accountIndex: Int = 0,
+        val dateMillis: Long = -1L
     )
 
     data class SwitchResult(
@@ -31,14 +35,31 @@ object RecordDraftPolicy {
         val storedDrafts: Map<Int, TypeDraft>
     )
 
-    fun emptyDraft(type: Int, transferDefaultLabel: String = ""): TypeDraft {
+    sealed class SaveExitOutcome {
+        object ExitImmediately : SaveExitOutcome()
+        data class PromptOtherDirtyDraft(
+            val otherType: Int,
+            val remainingStoredDrafts: Map<Int, TypeDraft>
+        ) : SaveExitOutcome()
+    }
+
+    fun emptyDraft(
+        type: Int,
+        transferDefaultLabel: String = "",
+        defaultDateMillis: Long = -1L
+    ): TypeDraft {
         return if (type == TYPE_TRANSFER) {
             TypeDraft(
                 categoryLabel = transferDefaultLabel,
-                panelVisible = true
+                panelVisible = true,
+                accountIndex = 0,
+                dateMillis = defaultDateMillis
             )
         } else {
-            TypeDraft()
+            TypeDraft(
+                accountIndex = 0,
+                dateMillis = defaultDateMillis
+            )
         }
     }
 
@@ -60,6 +81,19 @@ object RecordDraftPolicy {
                 draft.receiptUris.isNotEmpty()
     }
 
+    /** 返回其他收支类型中第一个存在未保存脏草稿的类型编号（按支出→收入→转账顺序），无则返回 null。 */
+    fun firstOtherDirtyDraftType(
+        currentType: Int,
+        storedDrafts: Map<Int, TypeDraft>
+    ): Int? {
+        return storedDrafts.entries
+            .asSequence()
+            .filter { (type, draft) -> type != currentType && isDirty(draft) }
+            .map { it.key }
+            .sorted()
+            .firstOrNull()
+    }
+
     /** 判断当前活动草稿或任意已暂存的其他类型草稿中是否存在未保存内容。 */
     fun hasAnyDirtyDraft(
         currentType: Int,
@@ -69,14 +103,33 @@ object RecordDraftPolicy {
         if (isDirty(currentDraft)) {
             return true
         }
-        return storedDrafts.any { (type, draft) -> type != currentType && isDirty(draft) }
+        return firstOtherDirtyDraftType(currentType, storedDrafts) != null
+    }
+
+    /**
+     * 保存当前类型并准备退出时的草稿保护判定：
+     * - 移除当前已保存类型的缓存；
+     * - 若其他类型仍存在未保存的脏草稿，禁止静默退出，返回 [SaveExitOutcome.PromptOtherDirtyDraft]；
+     * - 否则返回 [SaveExitOutcome.ExitImmediately]。
+     */
+    fun evaluateSaveAndExit(
+        savedType: Int,
+        storedDrafts: Map<Int, TypeDraft>
+    ): SaveExitOutcome {
+        val remaining = storedDrafts - savedType
+        val otherDirty = firstOtherDirtyDraftType(savedType, remaining)
+        return if (otherDirty != null) {
+            SaveExitOutcome.PromptOtherDirtyDraft(otherDirty, remaining)
+        } else {
+            SaveExitOutcome.ExitImmediately
+        }
     }
 
     /**
      * 执行收支类型切换：
      * - [targetType] == [currentType]：严格 no-op，返回 [SwitchResult.changed] = false，不改动任何字段；
      * - [targetType] != [currentType]：若 [preserveCurrentDraft] 为 true，则把当前草稿存入 [storedDrafts]，
-     *   然后恢复目标类型的独立草稿（无记录时返回干净的默认草稿，杜绝跨类型串标签/附件）。
+     *   然后恢复目标类型的独立草稿（无记录时返回干净的默认草稿，杜绝跨类型串标签/附件/账户/日期）。
      */
     fun switchType(
         currentType: Int,
@@ -84,6 +137,7 @@ object RecordDraftPolicy {
         currentDraft: TypeDraft,
         storedDrafts: Map<Int, TypeDraft>,
         transferDefaultLabel: String = "",
+        defaultDateMillis: Long = -1L,
         preserveCurrentDraft: Boolean = true,
         restoreTargetDraft: Boolean = true
     ): SwitchResult {
@@ -100,10 +154,10 @@ object RecordDraftPolicy {
             nextStore[currentType] = currentDraft
         }
         val nextDraft = if (restoreTargetDraft) {
-            nextStore.remove(targetType) ?: emptyDraft(targetType, transferDefaultLabel)
+            nextStore.remove(targetType) ?: emptyDraft(targetType, transferDefaultLabel, defaultDateMillis)
         } else {
             nextStore.remove(targetType)
-            emptyDraft(targetType, transferDefaultLabel)
+            emptyDraft(targetType, transferDefaultLabel, defaultDateMillis)
         }
         return SwitchResult(
             changed = true,
@@ -114,14 +168,14 @@ object RecordDraftPolicy {
     }
 
     /**
-     * 长度前缀无损编码，用于 onSaveInstanceState 跨旋转保存各类型独立草稿。
-     * 格式：<count>;(<type>:<amount>:<note>:<tags>:<catName>:<catLabel>:<ledgerId>:<panel>:<uriCount>:<uri0>...)
+     * 长度前缀无损编码（v2），用于 onSaveInstanceState 跨旋转保存各类型独立草稿（含账户与日期）。
      */
     fun encodeDraftStore(storedDrafts: Map<Int, TypeDraft>): String {
         if (storedDrafts.isEmpty()) {
             return ""
         }
         val sb = StringBuilder()
+        appendToken(sb, STORE_FORMAT_V2)
         appendToken(sb, storedDrafts.size.toString())
         for ((type, draft) in storedDrafts.entries.sortedBy { it.key }) {
             appendToken(sb, type.toString())
@@ -132,6 +186,8 @@ object RecordDraftPolicy {
             appendToken(sb, draft.categoryLabel)
             appendToken(sb, draft.targetLedgerId.toString())
             appendToken(sb, if (draft.panelVisible) "1" else "0")
+            appendToken(sb, draft.accountIndex.toString())
+            appendToken(sb, draft.dateMillis.toString())
             appendToken(sb, draft.receiptUris.size.toString())
             for (uri in draft.receiptUris) {
                 appendToken(sb, uri)
@@ -145,7 +201,13 @@ object RecordDraftPolicy {
             return emptyMap()
         }
         val reader = TokenReader(encoded)
-        val count = reader.next()?.toIntOrNull() ?: return emptyMap()
+        val firstToken = reader.next() ?: return emptyMap()
+        val isV2 = firstToken == STORE_FORMAT_V2
+        val count = if (isV2) {
+            reader.next()?.toIntOrNull() ?: return emptyMap()
+        } else {
+            firstToken.toIntOrNull() ?: return emptyMap()
+        }
         if (count <= 0 || count > 16) {
             return emptyMap()
         }
@@ -159,6 +221,16 @@ object RecordDraftPolicy {
             val categoryLabel = reader.next() ?: return emptyMap()
             val targetLedgerId = reader.next()?.toLongOrNull() ?: -1L
             val panelVisible = reader.next() == "1"
+            val accountIndex = if (isV2) {
+                reader.next()?.toIntOrNull() ?: return emptyMap()
+            } else {
+                0
+            }
+            val dateMillis = if (isV2) {
+                reader.next()?.toLongOrNull() ?: return emptyMap()
+            } else {
+                -1L
+            }
             val uriCount = reader.next()?.toIntOrNull() ?: return emptyMap()
             if (uriCount < 0 || uriCount > 32) {
                 return emptyMap()
@@ -175,7 +247,9 @@ object RecordDraftPolicy {
                 categoryName = if (rawCatName == NULL_SENTINEL) null else rawCatName,
                 categoryLabel = categoryLabel,
                 targetLedgerId = targetLedgerId,
-                panelVisible = panelVisible
+                panelVisible = panelVisible,
+                accountIndex = accountIndex,
+                dateMillis = dateMillis
             )
         }
         return result

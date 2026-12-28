@@ -339,4 +339,8 @@
     <string name="record_receipt_retry_action">重试保存票据</string>
     <string name="record_receipt_skip_action">暂不重试</string>
     <string name="record_account_picker_title">选择支付账户</string>
+    <string name="record_other_draft_title">尚有其他未保存草稿</string>
+    <string name="record_other_draft_message">当前账单已保存，但「%1$s」中仍有未保存的草稿。是否切回继续编辑？</string>
+    <string name="record_other_draft_switch">切回继续编辑</string>
+    <string name="record_other_draft_discard_exit">放弃并退出</string>
 </resources>
