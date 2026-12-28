@@ -34,25 +34,39 @@ object CloudSyncPolicy {
         val authorizationHeader: String
     )
 
-    /** 规整 WebDAV 远端文件完整 URL。 */
+    /**
+     * 将逻辑远端路径按 `/` 拆分并逐段进行 RFC 3986 百分号编码（保留 `/` 作为目录分隔符）。
+     * 契约：`remotePath` 视为未编码的原始逻辑路径；`endpoint` 视为调用方提供的合法基础 URL，不做二次编码。
+     */
+    private fun encodeWebDavPathSegments(remotePath: String): List<String> {
+        val cleanPath = remotePath.trim().trim('/')
+            .ifEmpty { DEFAULT_REMOTE_PATH }
+        return cleanPath.split('/')
+            .filter { it.isNotEmpty() }
+            .map { uriEncodeSegment(it) }
+    }
+
+    /**
+     * 规整 WebDAV 远端文件完整 URL。
+     * `endpoint` 按已编码基础 URL 保留，仅去除末尾斜杠；`remotePath` 按原始逻辑路径逐段编码，避免二次编码。
+     */
     @JvmStatic
     fun resolveWebDavFileUrl(endpoint: String, remotePath: String): String {
         val base = endpoint.trim().trimEnd('/')
-        val cleanPath = remotePath.trim().trimStart('/')
-            .ifEmpty { DEFAULT_REMOTE_PATH }
-        return "$base/$cleanPath"
+        val encodedPath = encodeWebDavPathSegments(remotePath).joinToString("/")
+        return "$base/$encodedPath"
     }
 
     /**
      * 推导 WebDAV 远端文件所在各级父目录 URL（用于上传前发送 MKCOL 确保目录存在）。
+     * 与 [resolveWebDavFileUrl] 共用同一套逐段编码逻辑，确保 MKCOL/GET/PUT 指向同一远端资源路径。
      * 例如 endpoint = "https://dav.jianguoyun.com/dav", remotePath = "RecordExpenses/backup/sync.zip"
      * 返回 ["https://dav.jianguoyun.com/dav/RecordExpenses/", "https://dav.jianguoyun.com/dav/RecordExpenses/backup/"]
      */
     @JvmStatic
     fun resolveWebDavParentDirectoryUrls(endpoint: String, remotePath: String): List<String> {
         val base = endpoint.trim().trimEnd('/')
-        val cleanPath = remotePath.trim().trimStart('/')
-        val segments = cleanPath.split('/').filter { it.isNotEmpty() }
+        val segments = encodeWebDavPathSegments(remotePath)
         if (segments.size <= 1) {
             return emptyList()
         }
