@@ -2,6 +2,7 @@ package com.example.recordexpenses
 
 import com.example.recordexpenses.sync.BackupRunOutcome
 import com.example.recordexpenses.sync.BackupTransitionOutcome
+import com.example.recordexpenses.sync.BackupTransitionPhase
 import com.example.recordexpenses.sync.DailyBackup
 import com.example.recordexpenses.sync.DailyBackupCoordinator
 import org.junit.Assert.*
@@ -826,6 +827,291 @@ class DailyBackupTest {
             val finalStore = FileBackedBackupStore(prefsFile)
             assertTrue(finalStore.isEnabled())
             assertEquals("已授权，等待备份", finalStore.getString("status"))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    /**
+     * 模拟 Android SharedPreferencesImpl 的真实失败行为：
+     * commitToMemory() 先修改本进程内存映射，随后 writeToFile() 失败返回 false 且不回滚内存值。
+     */
+    private class SharedPrefsDirtyMemoryStore(
+        private val prefsFile: File,
+        val failEnable: AtomicBoolean = AtomicBoolean(false),
+        val failDisable: AtomicBoolean = AtomicBoolean(false)
+    ) : DailyBackupCoordinator.Store {
+        private val disk = FileBackedBackupStore(prefsFile)
+        @Volatile private var memEnabled: Boolean = disk.isEnabled()
+        @Volatile private var memCleanupPending: Boolean = disk.isCleanupPending()
+        private val memStrings = mutableMapOf<String, String>().apply {
+            disk.getString("status")?.let { put("status", it) }
+            disk.getString("last")?.let { put("last", it) }
+            disk.getString("day")?.let { put("day", it) }
+            disk.getString("manual")?.let { put("manual", it) }
+        }
+
+        @Synchronized override fun isEnabled(): Boolean = memEnabled
+        @Synchronized override fun isCleanupPending(): Boolean = memCleanupPending
+
+        @Synchronized override fun commitEnabled(initialStatus: String): Boolean {
+            // 先改内存（模拟 SharedPreferencesImpl.commitToMemory）
+            memEnabled = true
+            memStrings["status"] = initialStatus
+            if (failEnable.get()) return false
+            return disk.commitEnabled(initialStatus)
+        }
+
+        @Synchronized override fun commitDisabled(status: String): Boolean {
+            // 先改内存（模拟 SharedPreferencesImpl.commitToMemory）
+            memEnabled = false
+            memCleanupPending = true
+            memStrings["status"] = status
+            if (failDisable.get()) return false
+            return disk.commitDisabled(status)
+        }
+
+        @Synchronized override fun commitCleanupPending(pending: Boolean): Boolean {
+            memCleanupPending = pending
+            return disk.commitCleanupPending(pending)
+        }
+
+        @Synchronized override fun getString(key: String): String? = memStrings[key] ?: disk.getString(key)
+        @Synchronized override fun getInt(key: String, defaultValue: Int): Int = disk.getInt(key, defaultValue)
+        @Synchronized override fun putStatus(message: String) {
+            memStrings["status"] = message
+            disk.putStatus(message)
+        }
+        @Synchronized override fun putLast(timestamp: String) {
+            memStrings["last"] = timestamp
+            disk.putLast(timestamp)
+        }
+        @Synchronized override fun commitSnapshotMeta(count: Int, manual: Boolean, id: String, day: String): Boolean {
+            if (manual) memStrings["manual"] = id else memStrings["day"] = day
+            return disk.commitSnapshotMeta(count, manual, id, day)
+        }
+    }
+
+    @Test fun uiDisableRequestEnqueuesAndBlocksImmediatelyWhilePriorCommitIsBlockedOnLatch() {
+        val root = Files.createTempDirectory("daily-backup-commit-latch-contention").toFile()
+        val dir = File(root, "outbox").apply { mkdirs() }
+        val prefsFile = File(root, "backup.properties")
+        val transitionExec = Executors.newSingleThreadExecutor()
+        val releaseCommit = CountDownLatch(1)
+        try {
+            FileBackedBackupStore(prefsFile).apply {
+                commitDisabled("已暂停")
+                commitCleanupPending(false)
+            }
+            val staleRebk = File(dir, "RecordExpenses-20261228-stale.rebk").apply { writeText("stale") }
+            val commitEntered = CountDownLatch(1)
+            val backing = FileBackedBackupStore(prefsFile)
+            val blockingStore = object : DailyBackupCoordinator.Store by backing {
+                override fun commitEnabled(initialStatus: String): Boolean {
+                    commitEntered.countDown()
+                    assertTrue("commit latch timed out", releaseCommit.await(5, TimeUnit.SECONDS))
+                    return backing.commitEnabled(initialStatus)
+                }
+            }
+
+            val coordinator = DailyBackupCoordinator(
+                cleanupExecutor = { it.run() },
+                transitionExecutor = transitionExec
+            )
+            val enableDone = CountDownLatch(1)
+            val disableDone = CountDownLatch(1)
+            val enableOutcome = CopyOnWriteArrayList<BackupTransitionOutcome>()
+            val disableOutcome = CopyOnWriteArrayList<BackupTransitionOutcome>()
+            val scheduleCalls = AtomicInteger(0)
+            val cancelCalls = AtomicInteger(0)
+
+            // 1. 发起启用，后台线程进入 commitEnabled 并阻塞在合成门闩上
+            coordinator.requestEnable(
+                store = blockingStore,
+                scheduleWork = { scheduleCalls.incrementAndGet() },
+                onResult = {
+                    enableOutcome.add(it)
+                    enableDone.countDown()
+                }
+            )
+            assertTrue("background transition must enter commitEnabled", commitEntered.await(5, TimeUnit.SECONDS))
+
+            // 2. 在前一次提交仍阻塞于门闩时，发起 UI 停用请求：必须在释放门闩前立即入队返回，且停用阻断即时生效
+            val uiReturnedBeforeRelease = CountDownLatch(1)
+            coordinator.requestDisable(
+                store = blockingStore,
+                outboxDir = dir,
+                cancelWork = { cancelCalls.incrementAndGet() },
+                onResult = {
+                    disableOutcome.add(it)
+                    disableDone.countDown()
+                }
+            )
+            uiReturnedBeforeRelease.countDown()
+            assertEquals(0L, uiReturnedBeforeRelease.count)
+            val midState = coordinator.effectiveState(blockingStore)
+            assertEquals(BackupTransitionPhase.DISABLING, midState.phase)
+            assertFalse("停用阻断必须在慢提交释放前即时生效", midState.workerAllowed)
+
+            // 在慢提交尚未释放时触发 Worker：必须立刻被阻断，0 写入 0 上传
+            val uploadsWhileBlocked = AtomicInteger(0)
+            assertEquals(
+                BackupRunOutcome.SUCCESS,
+                coordinator.runWork(
+                    store = blockingStore,
+                    outboxDir = dir,
+                    day = "20261229",
+                    manual = false,
+                    runId = UUID.randomUUID(),
+                    runAttemptCount = 0,
+                    isStopped = { false },
+                    stampStatusTime = { "12-29 11:00" },
+                    stampLastTime = { "2026-12-29 11:00" },
+                    writeSnapshot = { error("must be blocked while disable is queued") },
+                    uploadFile = { uploadsWhileBlocked.incrementAndGet() }
+                )
+            )
+            assertEquals(0, uploadsWhileBlocked.get())
+
+            // 3. 释放门闩：被覆盖的启用返回 SUPERSEDED 且不调度，随后排队的停用提交完成并清理旧文件
+            releaseCommit.countDown()
+            assertTrue(enableDone.await(5, TimeUnit.SECONDS))
+            assertTrue(disableDone.await(5, TimeUnit.SECONDS))
+
+            assertEquals(listOf(BackupTransitionOutcome.SUPERSEDED), enableOutcome)
+            assertEquals(listOf(BackupTransitionOutcome.COMMITTED), disableOutcome)
+            assertEquals("被停用覆盖的启用不得触发调度", 0, scheduleCalls.get())
+            assertEquals(1, cancelCalls.get())
+            val finalState = coordinator.effectiveState(blockingStore)
+            assertFalse(finalState.confirmedEnabled)
+            assertFalse(finalState.workerAllowed)
+            assertEquals(BackupTransitionPhase.IDLE, finalState.phase)
+            assertFalse(staleRebk.exists())
+            assertFalse(FileBackedBackupStore(prefsFile).isEnabled())
+            assertFalse(FileBackedBackupStore(prefsFile).isCleanupPending())
+        } finally {
+            releaseCommit.countDown()
+            transitionExec.shutdownNow()
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun sharedPrefsDirtyMemoryOnFailedCommitCannotStartBackupOrHideRetryEntryAndRecovers() {
+        val root = Files.createTempDirectory("daily-backup-dirty-mem").toFile()
+        val dir = File(root, "outbox").apply { mkdirs() }
+        val prefsFile = File(root, "backup.properties")
+        try {
+            FileBackedBackupStore(prefsFile).apply {
+                commitDisabled("已暂停")
+                commitCleanupPending(false)
+            }
+            val failEnable = AtomicBoolean(true)
+            val failDisable = AtomicBoolean(false)
+            val dirtyStore = SharedPrefsDirtyMemoryStore(prefsFile, failEnable = failEnable, failDisable = failDisable)
+            val coordinator = DailyBackupCoordinator(
+                cleanupExecutor = { it.run() },
+                transitionExecutor = { it.run() }
+            )
+
+            // === A. 启用提交失败（模拟 SharedPreferences 内存已变为 true，但磁盘仍为 false） ===
+            val scheduleCalls = AtomicInteger(0)
+            assertFalse(coordinator.enable(dirtyStore, scheduleWork = { scheduleCalls.incrementAndGet() }))
+            assertTrue("验证前置条件：模拟 SharedPreferences 内存已被脏写为 true", dirtyStore.isEnabled())
+            assertFalse("磁盘持久状态仍为 false", FileBackedBackupStore(prefsFile).isEnabled())
+
+            val afterEnableFail = coordinator.effectiveState(dirtyStore)
+            assertFalse("已确认持久状态不得受脏内存污染", afterEnableFail.confirmedEnabled)
+            assertFalse("未确认启用不得允许 Worker 执行", afterEnableFail.workerAllowed)
+            assertEquals(BackupTransitionPhase.ENABLE_FAILED, afterEnableFail.phase)
+            assertEquals(0, scheduleCalls.get())
+
+            val uploadsAfterEnableFail = AtomicInteger(0)
+            coordinator.runWork(
+                store = dirtyStore,
+                outboxDir = dir,
+                day = "20261229",
+                manual = false,
+                runId = UUID.randomUUID(),
+                runAttemptCount = 0,
+                isStopped = { false },
+                stampStatusTime = { "12-29 11:10" },
+                stampLastTime = { "2026-12-29 11:10" },
+                writeSnapshot = { error("dirty memory must not allow backup write") },
+                uploadFile = { uploadsAfterEnableFail.incrementAndGet() }
+            )
+            assertEquals(0, uploadsAfterEnableFail.get())
+
+            // 磁盘恢复后重试启用 -> 正常确认并上传
+            failEnable.set(false)
+            assertTrue(coordinator.enable(dirtyStore, scheduleWork = { scheduleCalls.incrementAndGet() }))
+            assertEquals(1, scheduleCalls.get())
+            val afterEnableRecovery = coordinator.effectiveState(dirtyStore)
+            assertTrue(afterEnableRecovery.confirmedEnabled)
+            assertTrue(afterEnableRecovery.workerAllowed)
+            assertEquals(BackupTransitionPhase.IDLE, afterEnableRecovery.phase)
+
+            val uploadedNames = CopyOnWriteArrayList<String>()
+            assertEquals(
+                BackupRunOutcome.SUCCESS,
+                coordinator.runWork(
+                    store = dirtyStore,
+                    outboxDir = dir,
+                    day = "20261229",
+                    manual = false,
+                    runId = UUID.randomUUID(),
+                    runAttemptCount = 0,
+                    isStopped = { false },
+                    stampStatusTime = { "12-29 11:12" },
+                    stampLastTime = { "2026-12-29 11:12" },
+                    writeSnapshot = { tmp -> tmp.writeText("fresh"); 3 },
+                    uploadFile = { f -> uploadedNames.add(f.name) }
+                )
+            )
+            assertEquals(1, uploadedNames.size)
+
+            // === B. 停用提交失败（模拟 SharedPreferences 内存已变为 false/cleanup_pending=true，但磁盘仍为 true） ===
+            val staleRebk = File(dir, "RecordExpenses-20261229-stale.rebk").apply { writeText("stale") }
+            failDisable.set(true)
+            val cancelCalls = AtomicInteger(0)
+            assertFalse(coordinator.disable(dirtyStore, dir) { cancelCalls.incrementAndGet() })
+            assertFalse("验证前置条件：模拟 SharedPreferences 内存已被脏写为 false", dirtyStore.isEnabled())
+            assertTrue("磁盘持久状态仍为 true", FileBackedBackupStore(prefsFile).isEnabled())
+            assertEquals(1, cancelCalls.get())
+
+            val afterDisableFail = coordinator.effectiveState(dirtyStore)
+            assertTrue("已确认持久状态仍为 true，UI 不得隐藏「暂停自动备份」重试入口", afterDisableFail.confirmedEnabled)
+            assertFalse("停用失败态必须保守阻断 Worker 与手动备份", afterDisableFail.workerAllowed)
+            assertEquals(BackupTransitionPhase.DISABLE_FAILED, afterDisableFail.phase)
+
+            // 保守阻断 Worker：0 写入、0 上传，且不误触发已确认禁用清理
+            val uploadsAfterDisableFail = AtomicInteger(0)
+            coordinator.runWork(
+                store = dirtyStore,
+                outboxDir = dir,
+                day = "20261230",
+                manual = false,
+                runId = UUID.randomUUID(),
+                runAttemptCount = 0,
+                isStopped = { false },
+                stampStatusTime = { "12-30 11:15" },
+                stampLastTime = { "2026-12-30 11:15" },
+                writeSnapshot = { error("must stay blocked after disable commit failure") },
+                uploadFile = { uploadsAfterDisableFail.incrementAndGet() }
+            )
+            assertEquals(0, uploadsAfterDisableFail.get())
+            assertTrue(FileBackedBackupStore(prefsFile).isEnabled())
+
+            // 磁盘恢复后重试停用 -> 确认落盘、清理旧文件、恢复 IDLE
+            failDisable.set(false)
+            assertTrue(coordinator.disable(dirtyStore, dir) { cancelCalls.incrementAndGet() })
+            assertEquals(2, cancelCalls.get())
+            val afterDisableRecovery = coordinator.effectiveState(dirtyStore)
+            assertFalse(afterDisableRecovery.confirmedEnabled)
+            assertFalse(afterDisableRecovery.workerAllowed)
+            assertEquals(BackupTransitionPhase.IDLE, afterDisableRecovery.phase)
+            assertFalse(staleRebk.exists())
+            assertFalse(FileBackedBackupStore(prefsFile).isEnabled())
+            assertFalse(FileBackedBackupStore(prefsFile).isCleanupPending())
         } finally {
             root.deleteRecursively()
         }

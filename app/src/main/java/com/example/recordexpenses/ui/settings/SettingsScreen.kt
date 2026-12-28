@@ -1081,12 +1081,24 @@ private fun DriveBackupCard(hasPassword: Boolean) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val prefs = remember { DailyBackup.prefs(ctx) }
     var revision by remember { mutableStateOf(0) }
+    var effectiveState by remember { mutableStateOf(DailyBackup.effectiveState(ctx)) }
     androidx.compose.runtime.DisposableEffect(prefs) {
         val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> revision++ }
+        val stateListener: (com.example.recordexpenses.sync.DailyBackupEffectiveState) -> Unit = { next ->
+            androidx.core.content.ContextCompat.getMainExecutor(ctx).execute {
+                effectiveState = next
+                revision++
+            }
+        }
         prefs.registerOnSharedPreferenceChangeListener(listener)
-        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+        DailyBackup.coordinator.addStateListener(stateListener)
+        effectiveState = DailyBackup.effectiveState(ctx)
+        onDispose {
+            prefs.unregisterOnSharedPreferenceChangeListener(listener)
+            DailyBackup.coordinator.removeStateListener(stateListener)
+        }
     }
-    val enabled = remember(revision) { prefs.getBoolean("enabled", false) }
+    val enabled = effectiveState.confirmedEnabled
     var transitionFeedback by remember { mutableStateOf<String?>(null) }
     val client = remember { com.google.android.gms.auth.api.identity.Identity.getAuthorizationClient(ctx) }
     fun activate() {
@@ -1125,10 +1137,22 @@ private fun DriveBackupCard(hasPassword: Boolean) {
                 }.addOnFailureListener { fail(it) }
             })
         )
-        Text(transitionFeedback ?: prefs.getString("status", "未开启").orEmpty(), style = MaterialTheme.typography.bodySmall)
+        val statusText = remember(revision, transitionFeedback, effectiveState) {
+            transitionFeedback ?: when (effectiveState.phase) {
+                com.example.recordexpenses.sync.BackupTransitionPhase.ENABLING -> "正在保存开启状态..."
+                com.example.recordexpenses.sync.BackupTransitionPhase.DISABLING -> "正在保存暂停状态..."
+                com.example.recordexpenses.sync.BackupTransitionPhase.ENABLE_FAILED -> "开启状态保存失败，未启动自动备份，请点击重试"
+                com.example.recordexpenses.sync.BackupTransitionPhase.DISABLE_FAILED -> "暂停状态保存失败，已阻断上传，请点击重试"
+                com.example.recordexpenses.sync.BackupTransitionPhase.IDLE -> prefs.getString("status", "未开启").orEmpty()
+            }
+        }
+        Text(statusText, style = MaterialTheme.typography.bodySmall)
         if (enabled) {
-            SettingsRow(title = "立即新增备份", subtitle = "上次成功 " + prefs.getString("last", "暂无"),
-                onClick = { DailyBackup.manual(ctx) })
+            SettingsRow(
+                title = "立即新增备份",
+                subtitle = if (effectiveState.workerAllowed) "上次成功 " + prefs.getString("last", "暂无") else "状态未确认，暂不可触发",
+                onClick = if (effectiveState.workerAllowed) ({ DailyBackup.manual(ctx) }) else null
+            )
             SettingsRow(title = "暂停自动备份", subtitle = "云端历史不会删除", onClick = {
                 transitionFeedback = "正在保存暂停状态..."
                 DailyBackup.disableAsync(ctx) { outcome ->
