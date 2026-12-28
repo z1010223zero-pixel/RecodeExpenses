@@ -2,6 +2,7 @@ package com.example.recordexpenses.sync
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.core.content.ContextCompat
 import androidx.work.*
 import com.example.recordexpenses.BackupArchiveManager
 import com.example.recordexpenses.ProfileStore
@@ -18,11 +19,20 @@ internal enum class BackupRunOutcome {
     FAILURE
 }
 
+internal enum class BackupTransitionOutcome {
+    COMMITTED,
+    SUPERSEDED,
+    FAILED
+}
+
 internal class DailyBackupCoordinator(
     private val cleanupExecutor: Executor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "daily-backup-cleanup").apply { isDaemon = true }
     },
-    private val outboxCleaner: (File) -> Boolean = Companion::cleanOutboxFiles
+    private val outboxCleaner: (File) -> Boolean = Companion::cleanOutboxFiles,
+    private val transitionExecutor: Executor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "daily-backup-state").apply { isDaemon = true }
+    }
 ) {
     interface Store {
         fun isEnabled(): Boolean
@@ -41,36 +51,136 @@ internal class DailyBackupCoordinator(
     private val workLock = Any()
     private var generation: Long = 0L
     private var activeRuns: Int = 0
+    // 停用请求已发起但尚未完成持久化提交时置为 true，阻断当前进程内的后续写入/上传直至确认提交或重新启用成功
+    private var disableUnconfirmed: Boolean = false
 
-    fun enable(store: Store, initialStatus: String = "已授权，等待备份") {
-        synchronized(stateLock) {
+    fun enable(
+        store: Store,
+        initialStatus: String = "已授权，等待备份",
+        scheduleWork: () -> Unit = {}
+    ): Boolean {
+        val targetGen = synchronized(stateLock) {
             generation++
+            generation
+        }
+        return executeEnableTransition(store, initialStatus, targetGen, beforeCommit = {}, scheduleWork = scheduleWork) ==
+            BackupTransitionOutcome.COMMITTED
+    }
+
+    fun requestEnable(
+        store: Store,
+        initialStatus: String = "已授权，等待备份",
+        beforeCommit: () -> Unit = {},
+        scheduleWork: () -> Unit = {},
+        onResult: (BackupTransitionOutcome) -> Unit = {}
+    ) {
+        val targetGen = synchronized(stateLock) {
+            generation++
+            generation
+        }
+        transitionExecutor.execute {
+            val outcome = executeEnableTransition(store, initialStatus, targetGen, beforeCommit, scheduleWork)
+            onResult(outcome)
+        }
+    }
+
+    private fun executeEnableTransition(
+        store: Store,
+        initialStatus: String,
+        targetGen: Long,
+        beforeCommit: () -> Unit,
+        scheduleWork: () -> Unit
+    ): BackupTransitionOutcome {
+        val outcome = synchronized(stateLock) {
+            if (generation != targetGen) return BackupTransitionOutcome.SUPERSEDED
+            beforeCommit()
             // 保留已持久化的 cleanupPending，确保停用后若清理未完成即重启再启用，
             // 新一轮 Worker 会在扫描上传前先清除旧待传文件，避免误传历史残留快照。
-            store.commitEnabled(initialStatus)
+            val ok = try {
+                store.commitEnabled(initialStatus)
+            } catch (_: Exception) {
+                false
+            }
+            if (ok) {
+                disableUnconfirmed = false
+                BackupTransitionOutcome.COMMITTED
+            } else {
+                BackupTransitionOutcome.FAILED
+            }
         }
+        // 仅在持久化提交确认成功且未被更新代际覆盖时，才执行后续 WorkManager 调度
+        if (outcome == BackupTransitionOutcome.COMMITTED && synchronized(stateLock) { generation == targetGen }) {
+            scheduleWork()
+        }
+        return outcome
     }
 
     fun disable(
         store: Store,
         outboxDir: File,
         cancelWork: () -> Unit
+    ): Boolean {
+        val targetGen = synchronized(stateLock) {
+            generation++
+            disableUnconfirmed = true
+            generation
+        }
+        return executeDisableTransition(store, outboxDir, targetGen, cancelWork) ==
+            BackupTransitionOutcome.COMMITTED
+    }
+
+    fun requestDisable(
+        store: Store,
+        outboxDir: File,
+        cancelWork: () -> Unit,
+        onResult: (BackupTransitionOutcome) -> Unit = {}
     ) {
-        val targetGen: Long
+        // 先在内存中立即递增代际并置位阻断标志（零磁盘 I/O，不阻塞 UI），确保运行中 Worker 立刻停止后续上传
+        val targetGen = synchronized(stateLock) {
+            generation++
+            disableUnconfirmed = true
+            generation
+        }
+        transitionExecutor.execute {
+            val outcome = executeDisableTransition(store, outboxDir, targetGen, cancelWork)
+            onResult(outcome)
+        }
+    }
+
+    private fun executeDisableTransition(
+        store: Store,
+        outboxDir: File,
+        targetGen: Long,
+        cancelWork: () -> Unit
+    ): BackupTransitionOutcome {
+        val outcome: BackupTransitionOutcome
         val shouldScheduleCleanup: Boolean
         synchronized(stateLock) {
-            generation++
-            targetGen = generation
+            if (generation != targetGen) return BackupTransitionOutcome.SUPERSEDED
             // 单次原子持久化 enabled=false、cleanup_pending=true 与状态，确保进程异常退出时状态一致
-            store.commitDisabled("已暂停")
-            shouldScheduleCleanup = (activeRuns == 0)
+            val committed = try {
+                store.commitDisabled("已暂停")
+            } catch (_: Exception) {
+                false
+            }
+            if (committed) {
+                disableUnconfirmed = false
+                shouldScheduleCleanup = (activeRuns == 0)
+                outcome = BackupTransitionOutcome.COMMITTED
+            } else {
+                // 持久化未获确认：保留 disableUnconfirmed=true 阻断本进程上传，不宣称已暂停
+                shouldScheduleCleanup = false
+                outcome = BackupTransitionOutcome.FAILED
+            }
         }
+        // 无论持久化是否成功，均安全取消 WorkManager 调度，允许用户稍后重试停用
         cancelWork()
-        if (shouldScheduleCleanup) {
+        if (outcome == BackupTransitionOutcome.COMMITTED && shouldScheduleCleanup) {
             cleanupExecutor.execute {
                 drainPendingCleanup(store, outboxDir, targetGen)
             }
         }
+        return outcome
     }
 
     private fun tryCleanOutbox(outboxDir: File): Boolean = try {
@@ -98,7 +208,7 @@ internal class DailyBackupCoordinator(
 
     private fun isRunActive(store: Store, runGen: Long, isStopped: () -> Boolean): Boolean =
         synchronized(stateLock) {
-            !isStopped() && store.isEnabled() && generation == runGen
+            !isStopped() && !disableUnconfirmed && store.isEnabled() && generation == runGen
         }
 
     fun runWork(
@@ -115,7 +225,7 @@ internal class DailyBackupCoordinator(
         uploadFile: (File) -> Unit
     ): BackupRunOutcome = synchronized(workLock) {
         val runGen = synchronized(stateLock) {
-            if (isStopped() || !store.isEnabled()) {
+            if (isStopped() || disableUnconfirmed || !store.isEnabled()) {
                 return@synchronized null
             }
             activeRuns++
@@ -140,7 +250,7 @@ internal class DailyBackupCoordinator(
 
         fun writeStatusIfActive(msg: String) {
             synchronized(stateLock) {
-                if (!isStopped() && store.isEnabled() && generation == runGen) {
+                if (!isStopped() && !disableUnconfirmed && store.isEnabled() && generation == runGen) {
                     store.putStatus(stampStatusTime() + " · " + msg)
                 }
             }
@@ -213,7 +323,7 @@ internal class DailyBackupCoordinator(
                 }
                 check(file.delete())
                 synchronized(stateLock) {
-                    if (!isStopped() && store.isEnabled() && generation == runGen) {
+                    if (!isStopped() && !disableUnconfirmed && store.isEnabled() && generation == runGen) {
                         store.putLast(stampLastTime())
                     }
                 }
@@ -341,8 +451,22 @@ internal object DailyBackup {
     internal fun store(c: Context): DailyBackupCoordinator.Store = SharedPrefsBackupStore(prefs(c))
     internal fun outboxDir(c: Context) = File(c.noBackupFilesDir, "drive-outbox")
 
-    fun enable(c: Context) {
-        coordinator.enable(store(c))
+    fun enable(c: Context): Boolean = coordinator.enable(store(c))
+
+    fun enableAsync(c: Context, onResult: (BackupTransitionOutcome) -> Unit = {}) {
+        val appCtx = c.applicationContext
+        val backupStore = store(appCtx)
+        val mainExecutor = ContextCompat.getMainExecutor(appCtx)
+        var wasEnabledBeforeCommit = false
+        coordinator.requestEnable(
+            store = backupStore,
+            beforeCommit = { wasEnabledBeforeCommit = backupStore.isEnabled() },
+            scheduleWork = {
+                schedule(appCtx)
+                if (!wasEnabledBeforeCommit) manual(appCtx)
+            },
+            onResult = { outcome -> mainExecutor.execute { onResult(outcome) } }
+        )
     }
 
     fun schedule(c: Context) {
@@ -359,10 +483,21 @@ internal object DailyBackup {
                 .setInputData(workDataOf("manual" to true))
                 .build())
     }
-    fun disable(c: Context) {
-        coordinator.disable(store(c), outboxDir(c)) {
-            listOf(PERIOD, MANUAL).forEach { WorkManager.getInstance(c).cancelUniqueWork(it) }
-        }
+    fun disable(c: Context): Boolean = coordinator.disable(store(c), outboxDir(c)) {
+        listOf(PERIOD, MANUAL).forEach { WorkManager.getInstance(c).cancelUniqueWork(it) }
+    }
+
+    fun disableAsync(c: Context, onResult: (BackupTransitionOutcome) -> Unit = {}) {
+        val appCtx = c.applicationContext
+        val mainExecutor = ContextCompat.getMainExecutor(appCtx)
+        coordinator.requestDisable(
+            store = store(appCtx),
+            outboxDir = outboxDir(appCtx),
+            cancelWork = {
+                listOf(PERIOD, MANUAL).forEach { WorkManager.getInstance(appCtx).cancelUniqueWork(it) }
+            },
+            onResult = { outcome -> mainExecutor.execute { onResult(outcome) } }
+        )
     }
     fun stamp(pattern: String) = SimpleDateFormat(pattern, Locale.US).format(Date())
     fun name(day: String, id: UUID) = "RecordExpenses-" + day + "-" + id + ".rebk"

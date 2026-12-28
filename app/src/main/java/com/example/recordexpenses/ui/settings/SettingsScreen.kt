@@ -1087,12 +1087,18 @@ private fun DriveBackupCard(hasPassword: Boolean) {
         onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
     val enabled = remember(revision) { prefs.getBoolean("enabled", false) }
+    var transitionFeedback by remember { mutableStateOf<String?>(null) }
     val client = remember { com.google.android.gms.auth.api.identity.Identity.getAuthorizationClient(ctx) }
     fun activate() {
-        val wasEnabled = prefs.getBoolean("enabled", false)
-        DailyBackup.enable(ctx)
-        DailyBackup.schedule(ctx)
-        if (!wasEnabled) DailyBackup.manual(ctx)
+        transitionFeedback = "正在保存开启状态..."
+        DailyBackup.enableAsync(ctx) { outcome ->
+            when (outcome) {
+                com.example.recordexpenses.sync.BackupTransitionOutcome.COMMITTED -> transitionFeedback = null
+                com.example.recordexpenses.sync.BackupTransitionOutcome.FAILED ->
+                    transitionFeedback = "开启状态保存失败，未启动自动备份，请点击重试"
+                com.example.recordexpenses.sync.BackupTransitionOutcome.SUPERSEDED -> Unit
+            }
+        }
     }
     fun fail(e: Exception) {
         val code = (e as? com.google.android.gms.common.api.ApiException)?.statusCode
@@ -1119,11 +1125,21 @@ private fun DriveBackupCard(hasPassword: Boolean) {
                 }.addOnFailureListener { fail(it) }
             })
         )
-        Text(prefs.getString("status", "未开启").orEmpty(), style = MaterialTheme.typography.bodySmall)
+        Text(transitionFeedback ?: prefs.getString("status", "未开启").orEmpty(), style = MaterialTheme.typography.bodySmall)
         if (enabled) {
             SettingsRow(title = "立即新增备份", subtitle = "上次成功 " + prefs.getString("last", "暂无"),
                 onClick = { DailyBackup.manual(ctx) })
-            SettingsRow(title = "暂停自动备份", subtitle = "云端历史不会删除", onClick = { DailyBackup.disable(ctx) })
+            SettingsRow(title = "暂停自动备份", subtitle = "云端历史不会删除", onClick = {
+                transitionFeedback = "正在保存暂停状态..."
+                DailyBackup.disableAsync(ctx) { outcome ->
+                    when (outcome) {
+                        com.example.recordexpenses.sync.BackupTransitionOutcome.COMMITTED -> transitionFeedback = null
+                        com.example.recordexpenses.sync.BackupTransitionOutcome.FAILED ->
+                            transitionFeedback = "暂停状态保存失败，已阻断上传，请点击重试"
+                        com.example.recordexpenses.sync.BackupTransitionOutcome.SUPERSEDED -> Unit
+                    }
+                }
+            })
         }
     }
 }
