@@ -126,7 +126,7 @@ class RecordViewModel(
         onResult: Consumer<SaveResult>,
         onError: Consumer<Throwable>
     ) {
-        saveTransfer(toLedgerId, amount, Date(), note, "", onResult, onError)
+        saveTransfer(toLedgerId, amount, Date(), note, "", "", onResult, onError)
     }
 
     fun saveTransfer(
@@ -135,6 +135,7 @@ class RecordViewModel(
         occurredAt: Date,
         note: String,
         accountName: String = "",
+        tags: String = "",
         onResult: Consumer<SaveResult>,
         onError: Consumer<Throwable>
     ) {
@@ -152,6 +153,7 @@ class RecordViewModel(
                         accountName.trim(), "manual", "confirmed", now, now
                     )
                     expense.setToLedgerId(toLedgerId)
+                    expense.setTags(tags.trim())
                     repository.insertExpense(expense)
                     SaveResult.Success(expense)
                 }

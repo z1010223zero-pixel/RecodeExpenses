@@ -115,10 +115,17 @@ fun RecordScreen(
         transferPickerVisible: Boolean,
         transferTargets: List<Ledger>,
         discardDialogVisible: Boolean = false,
+        accountPickerVisible: Boolean = false,
+        accountOptions: List<String> = emptyList(),
+        receiptRetryCount: Int = 0,
         onTypeSwitch: (Int) -> Unit,
         onCancel: () -> Unit,
         onDiscardConfirm: () -> Unit = {},
         onDiscardDismiss: () -> Unit = {},
+        onAccountPick: (Int) -> Unit = {},
+        onAccountPickerDismiss: () -> Unit = {},
+        onReceiptRetryConfirm: () -> Unit = {},
+        onReceiptRetrySkip: () -> Unit = {},
         onCategoryClick: (Category) -> Unit,
         onSelectedCategoryClick: () -> Unit,
         onPanelBack: () -> Unit,
@@ -522,6 +529,104 @@ fun RecordScreen(
                         Text(
                             stringResource(R.string.record_discard_confirm),
                             color = MaterialTheme.colorScheme.error,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+        )
+    }
+
+    if (accountPickerVisible && accountOptions.isNotEmpty()) {
+        AlertDialog(
+                onDismissRequest = onAccountPickerDismiss,
+                shape = RoundedCornerShape(24.dp),
+                containerColor = MaterialTheme.colorScheme.surface,
+                title = {
+                    Text(
+                        stringResource(R.string.record_account_picker_title),
+                        fontWeight = FontWeight.Bold
+                    )
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        accountOptions.forEachIndexed { index, option ->
+                            val selected = option == accountName
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { onAccountPick(index) }
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        option,
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                        fontSize = 15.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                    if (selected) {
+                                        Text(
+                                            "✓",
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = onAccountPickerDismiss) {
+                        Text(stringResource(R.string.cancel))
+                    }
+                }
+        )
+    }
+
+    if (receiptRetryCount > 0) {
+        AlertDialog(
+                onDismissRequest = onReceiptRetrySkip,
+                shape = RoundedCornerShape(24.dp),
+                containerColor = MaterialTheme.colorScheme.surface,
+                title = {
+                    Text(
+                        stringResource(R.string.record_receipt_retry_title),
+                        fontWeight = FontWeight.Bold
+                    )
+                },
+                text = {
+                    Text(
+                        stringResource(R.string.record_receipt_retry_message, receiptRetryCount),
+                        lineHeight = 20.sp
+                    )
+                },
+                dismissButton = {
+                    TextButton(onClick = onReceiptRetrySkip) {
+                        Text(stringResource(R.string.record_receipt_skip_action))
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = onReceiptRetryConfirm) {
+                        Text(
+                            stringResource(R.string.record_receipt_retry_action),
                             fontWeight = FontWeight.Bold
                         )
                     }

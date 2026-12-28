@@ -8,7 +8,7 @@ import androidx.compose.ui.graphics.Color
  * - 暗色模式：背景采用深邃夜空黑 #0E1015，卡片采用深岩灰 #181B23，保证夜间阅读层次清晰。
  */
 
-val md_light_primary = Color(0xFFD97706)          // 琥珀金主色（高可读性）
+val md_light_primary = Color(0xFFB45309)          // 琥珀深金主色（白字对比度 5.02:1，满足 WCAG AA）
 val md_light_onPrimary = Color(0xFFFFFFFF)
 val md_light_primaryContainer = Color(0xFFFFE566) // 明亮品牌暖黄容器
 val md_light_onPrimaryContainer = Color(0xFF1F1600)
