@@ -22,8 +22,10 @@ class SyncOpeningsTest {
         var legacyPrepared = false
         val checkpoints = mutableMapOf<String, String>()
         val ledgers = mutableListOf<Ledger>()
+        val expenses = mutableListOf<Expense>()
         val openingRows = mutableListOf<AssetOpening>()
         private var nextLedgerId = 1L
+        private var nextExpenseId = 1L
 
         override fun <T> runInTransaction(block: () -> T): T {
             txCount++
@@ -45,13 +47,26 @@ class SyncOpeningsTest {
             ledgers.add(ledger)
             return id
         }
+        override fun renameLedger(id: Long, name: String, updatedAt: String) {
+            val target = ledgers.first { it.id == id }
+            target.name = name
+            target.updatedAt = updatedAt
+        }
         override fun openings(): List<AssetOpening> = openingRows.toList()
         override fun deleteOpeningsByLedgerId(ledgerId: Long) { openingRows.removeAll { it.ledgerId == ledgerId } }
         override fun insertOpenings(rows: List<AssetOpening>) { openingRows.addAll(rows) }
-        override fun allExpenses(): List<Expense> = emptyList()
-        override fun insertExpense(expense: Expense): Long = 0L
-        override fun updateExpense(expense: Expense) {}
-        override fun deleteExpense(id: Long) {}
+        override fun allExpenses(): List<Expense> = expenses.toList()
+        override fun insertExpense(expense: Expense): Long {
+            val id = nextExpenseId++
+            expense.id = id
+            expenses.add(expense)
+            return id
+        }
+        override fun updateExpense(expense: Expense) {
+            val idx = expenses.indexOfFirst { it.id == expense.id }
+            if (idx >= 0) expenses[idx] = expense
+        }
+        override fun deleteExpense(id: Long) { expenses.removeAll { it.id == id } }
         override fun allExpenseImages(): List<ExpenseImage> = emptyList()
         override fun deleteExpenseImagesByExpenseId(expenseId: Long) {}
         override fun insertExpenseImages(images: List<ExpenseImage>) {}
@@ -339,6 +354,202 @@ class SyncOpeningsTest {
                 SyncMerge.hash(CloudSyncManager.encodeOpening(bEdit)),
                 bookA.prepare(emptyMap()).openingBases["个人账本"]
             )
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    private fun FakeSyncStore.addExpense(ledgerName: String, note: String, cents: Long = 1200L): Expense {
+        val ledgerId = ledgers.first { it.name == ledgerName }.id
+        val exp = Expense(ledgerId, "餐饮", cents / 100.0, 0, java.util.Date(1_767_000_000_000L), note, "微信", "manual", "confirmed", "", "")
+        exp.amountCents = cents
+        insertExpense(exp)
+        return exp
+    }
+
+    @Test
+    fun syncedLedgerRenamePropagatesWithoutDuplicatingOpeningOrResurrectingOldName() {
+        val dir = Files.createTempDirectory("sync-rename-basic").toFile()
+        try {
+            val stageA = File(dir, "stageA").apply { mkdirs() }
+            val stageB = File(dir, "stageB").apply { mkdirs() }
+            val imgA = File(dir, "imgA").apply { mkdirs() }
+            val imgB = File(dir, "imgB").apply { mkdirs() }
+            val storeA = FakeSyncStore()
+            val storeB = FakeSyncStore()
+            val bookA = SyncBook(storeA, imgA, "scope-ren")
+            val bookB = SyncBook(storeB, imgB, "scope-ren")
+            val password = "StrongPassw0rd!2026"
+            var cloudBytes: ByteArray? = null
+
+            val opening = Opening("现金", mapOf("现金" to 10000L, "银行卡" to 20000L))
+            storeA.setLedgerOpening("生活", opening)
+            storeA.addExpense("生活", "午饭", 2500L)
+            CloudSyncManager.reconcile(bookA, "scope-ren", password, cloudBytes, true, stageA) { cloudBytes = it }
+            CloudSyncManager.reconcile(bookB, "scope-ren", password, cloudBytes, true, stageB) { cloudBytes = it }
+
+            // A 改名「生活」->「日常」并推送
+            val lifeIdA = storeA.ledgers.single { it.name == "生活" }.id
+            storeA.renameLedger(lifeIdA, "日常", "2026-12-30 12:00:00")
+            CloudSyncManager.reconcile(bookA, "scope-ren", password, cloudBytes, true, stageA) { cloudBytes = it }
+            assertEquals(listOf("日常"), storeA.ledgers.map { it.name })
+            assertEquals(mapOf("日常" to opening), bookA.readOpenings())
+
+            // B 拉取并再次同步：不恢复「生活」，期初余额只计一次
+            val outcomeB = CloudSyncManager.reconcile(bookB, "scope-ren", password, cloudBytes, false, stageB) {
+                error("pull-only must not upload")
+            }
+            assertEquals(listOf("日常"), storeB.ledgers.map { it.name })
+            assertEquals(mapOf("日常" to opening), bookB.readOpenings())
+            assertEquals(1, storeB.expenses.size)
+            assertEquals(storeB.ledgers.single().id, storeB.expenses.single().ledgerId)
+            assertEquals(1, outcomeB.mergedExpenses)
+
+            // 再次双向同步应零变动
+            val resyncB = CloudSyncManager.reconcile(bookB, "scope-ren", password, cloudBytes, true, stageB) {
+                error("no changes to upload after clean rename sync")
+            }
+            assertEquals(0, resyncB.mergedExpenses)
+            assertEquals(listOf("日常"), storeB.ledgers.map { it.name })
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun remoteRenamePreservesUnsyncedLocalExpensesOnPullOnlyAndLaterPush() {
+        val dir = Files.createTempDirectory("sync-rename-unsynced").toFile()
+        try {
+            val stageA = File(dir, "stageA").apply { mkdirs() }
+            val stageB = File(dir, "stageB").apply { mkdirs() }
+            val imgA = File(dir, "imgA").apply { mkdirs() }
+            val imgB = File(dir, "imgB").apply { mkdirs() }
+            val storeA = FakeSyncStore()
+            val storeB = FakeSyncStore()
+            val bookA = SyncBook(storeA, imgA, "scope-ren2")
+            val bookB = SyncBook(storeB, imgB, "scope-ren2")
+            val password = "StrongPassw0rd!2026"
+            var cloudBytes: ByteArray? = null
+
+            val opening = Opening("现金", mapOf("现金" to 50000L))
+            storeA.setLedgerOpening("生活", opening)
+            storeA.addExpense("生活", "同步基准", 1000L)
+            CloudSyncManager.reconcile(bookA, "scope-ren2", password, cloudBytes, true, stageA) { cloudBytes = it }
+            CloudSyncManager.reconcile(bookB, "scope-ren2", password, cloudBytes, true, stageB) { cloudBytes = it }
+
+            // B 在本地新增未同步账单；同时 A 改名「生活」->「日常」并推送
+            storeB.addExpense("生活", "未同步晚饭", 3800L)
+            storeA.renameLedger(storeA.ledgers.single { it.name == "生活" }.id, "日常", "2026-12-30 12:00:00")
+            CloudSyncManager.reconcile(bookA, "scope-ren2", password, cloudBytes, true, stageA) { cloudBytes = it }
+
+            // B 先仅拉取：本地账本原地改名为「日常」，未同步晚饭完整保留且期初只计一次
+            CloudSyncManager.reconcile(bookB, "scope-ren2", password, cloudBytes, false, stageB) {
+                error("pull-only must not upload")
+            }
+            assertEquals(listOf("日常"), storeB.ledgers.map { it.name })
+            assertEquals(mapOf("日常" to opening), bookB.readOpenings())
+            assertEquals(setOf("同步基准", "未同步晚饭"), storeB.expenses.map { it.note }.toSet())
+            assertTrue(storeB.expenses.all { it.ledgerId == storeB.ledgers.single().id })
+
+            // B 随后双向推送，A 收到「未同步晚饭」且账本仍只有「日常」
+            CloudSyncManager.reconcile(bookB, "scope-ren2", password, cloudBytes, true, stageB) { cloudBytes = it }
+            CloudSyncManager.reconcile(bookA, "scope-ren2", password, cloudBytes, true, stageA) { cloudBytes = it }
+            assertEquals(listOf("日常"), storeA.ledgers.map { it.name })
+            assertEquals(mapOf("日常" to opening), bookA.readOpenings())
+            assertEquals(setOf("同步基准", "未同步晚饭"), storeA.expenses.map { it.note }.toSet())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun localRenameFollowedByPullOnlyDoesNotResurrectOldNameAndLaterPushSucceeds() {
+        val dir = Files.createTempDirectory("sync-rename-pull-first").toFile()
+        try {
+            val stageA = File(dir, "stageA").apply { mkdirs() }
+            val imgA = File(dir, "imgA").apply { mkdirs() }
+            val storeA = FakeSyncStore()
+            val bookA = SyncBook(storeA, imgA, "scope-ren3")
+            val password = "StrongPassw0rd!2026"
+            var cloudBytes: ByteArray? = null
+
+            val opening = Opening("现金", mapOf("现金" to 10000L))
+            storeA.setLedgerOpening("生活", opening)
+            storeA.addExpense("生活", "咖啡", 1800L)
+            CloudSyncManager.reconcile(bookA, "scope-ren3", password, cloudBytes, true, stageA) { cloudBytes = it }
+
+            storeA.renameLedger(storeA.ledgers.single { it.name == "生活" }.id, "日常", "2026-12-30 12:00:00")
+            // 先 pull-only，不得恢复「生活」
+            CloudSyncManager.reconcile(bookA, "scope-ren3", password, cloudBytes, false, stageA) {
+                error("pull-only must not upload")
+            }
+            assertEquals(listOf("日常"), storeA.ledgers.map { it.name })
+            assertEquals(mapOf("日常" to opening), bookA.readOpenings())
+
+            // 再双向同步：应将改名干净推送至云端
+            CloudSyncManager.reconcile(bookA, "scope-ren3", password, cloudBytes, true, stageA) { cloudBytes = it }
+            val payload = SyncArchive(stageA, imgA).unpackPayload(cloudBytes!!, password)
+            assertEquals(setOf("日常"), payload.openings.keys)
+            assertEquals(mapOf("日常" to opening), payload.openings)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun sameNameRecreationAndRemoteCollisionAndConcurrentRenameConflictAreHandledSafely() {
+        val dir = Files.createTempDirectory("sync-rename-ambiguity").toFile()
+        try {
+            val stageA = File(dir, "stageA").apply { mkdirs() }
+            val stageB = File(dir, "stageB").apply { mkdirs() }
+            val imgA = File(dir, "imgA").apply { mkdirs() }
+            val imgB = File(dir, "imgB").apply { mkdirs() }
+            val storeA = FakeSyncStore()
+            val storeB = FakeSyncStore()
+            val bookA = SyncBook(storeA, imgA, "scope-amb")
+            val bookB = SyncBook(storeB, imgB, "scope-amb")
+            val password = "StrongPassw0rd!2026"
+            var cloudBytes: ByteArray? = null
+
+            val base = Opening("现金", mapOf("现金" to 10000L))
+            storeA.setLedgerOpening("生活", base)
+            storeA.addExpense("生活", "午餐", 2000L)
+            CloudSyncManager.reconcile(bookA, "scope-amb", password, cloudBytes, true, stageA) { cloudBytes = it }
+            CloudSyncManager.reconcile(bookB, "scope-amb", password, cloudBytes, true, stageB) { cloudBytes = it }
+
+            // 1. 同名重建：A 改名「生活」->「日常」后又新建同名「生活」 -> 明确拒绝
+            val lifeIdA = storeA.ledgers.single { it.name == "生活" }.id
+            storeA.renameLedger(lifeIdA, "日常", "2026-12-30 12:00:00")
+            val recreatedId = storeA.insertLedger(Ledger("生活", 0, "2026-12-30 12:01:00", "2026-12-30 12:01:00"))
+            val recreatedErr = assertThrows(IllegalStateException::class.java) {
+                CloudSyncManager.reconcile(bookA, "scope-amb", password, cloudBytes, true, stageA) { cloudBytes = it }
+            }
+            assertTrue(recreatedErr.message.orEmpty().contains("身份歧义"))
+
+            // 清理重建账本，测试并发改名 + 两端同时修改期初余额 -> 冲突并归并到「日常」
+            storeA.ledgers.removeAll { it.id == recreatedId }
+            val aEdit = Opening("现金", mapOf("现金" to 15000L))
+            val bEdit = Opening("现金", mapOf("现金" to 25000L))
+            storeA.setLedgerOpening("日常", aEdit)
+            storeB.setLedgerOpening("生活", bEdit)
+            CloudSyncManager.reconcile(bookB, "scope-amb", password, cloudBytes, true, stageB) { cloudBytes = it }
+
+            val conflict = assertThrows(SyncConflict::class.java) {
+                CloudSyncManager.reconcile(bookA, "scope-amb", password, cloudBytes, true, stageA) { cloudBytes = it }
+            }
+            assertEquals(listOf("o:日常"), conflict.items.map { it.key })
+            CloudSyncManager.reconcile(
+                bookA, "scope-amb", password, cloudBytes, true, stageA,
+                ConflictDecision(conflict.token, mapOf("o:日常" to VersionChoice.LOCAL))
+            ) { cloudBytes = it }
+            assertEquals(mapOf("日常" to aEdit), bookA.readOpenings())
+
+            // 2. B 本地已存在同名「日常」时，拒绝静默合并云端改名
+            storeB.setLedgerOpening("日常", Opening("现金", mapOf("现金" to 999L)))
+            val collisionErr = assertThrows(IllegalStateException::class.java) {
+                CloudSyncManager.reconcile(bookB, "scope-amb", password, cloudBytes, false, stageB) { }
+            }
+            assertTrue(collisionErr.message.orEmpty().contains("已存在同名账本"))
         } finally {
             dir.deleteRecursively()
         }
