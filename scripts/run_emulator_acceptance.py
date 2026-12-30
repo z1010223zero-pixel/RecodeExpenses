@@ -134,60 +134,72 @@ def main() -> int:
     log("Waiting for emulator boot...")
     wait_boot()
 
-    # 1. Install baseline RC9 release APK
-    log("Installing baseline RC9 APK...")
+    # 1. Install baseline release APK
+    log("Installing baseline APK...")
     log(adb("install", base_apk).strip())
-    rc9_info = pkg_info()
-    log(f"RC9 pkg_info: {rc9_info}")
+    base_info = pkg_info()
+    log(f"Baseline pkg_info: {base_info}")
     launch()
-    snap("01-rc9-home")
+    snap("01-base-home")
 
-    # Seed one synthetic expense on RC9 (12.00) to verify data survives in-place upgrade
-    if wait_and_tap("RC9 FAB", desc="记账", timeout=10) or wait_and_tap("RC9 FAB fallback", desc="记一笔", timeout=4):
+    # Seed one synthetic expense on baseline (12.00) to verify data survives in-place upgrade
+    if wait_and_tap("Baseline FAB", desc="记账", timeout=10) or wait_and_tap("Baseline FAB fallback", desc="记一笔", timeout=4):
         time.sleep(1.0)
-        if wait_and_tap("RC9 category 餐饮", text="餐饮", timeout=8):
+        if wait_and_tap("Baseline category 餐饮", text="餐饮", timeout=8):
             time.sleep(0.5)
             for k in ("1", "2"):
-                wait_and_tap(f"RC9 key {k}", text=k, timeout=4)
-            wait_and_tap("RC9 done", text="完成", timeout=5)
+                wait_and_tap(f"Baseline key {k}", text=k, timeout=4)
+            wait_and_tap("Baseline done", text="完成", timeout=5)
             time.sleep(1.5)
-    seed_xml = snap("02-rc9-after-seed")
-    log(f"RC9 seeded entry visible (12.00): {'12.00' in seed_xml}")
+    seed_xml = snap("02-base-after-seed")
+    log(f"Baseline seeded entry visible (12.00): {'12.00' in seed_xml}")
 
-    # 2. In-place upgrade to candidate RC10 (NEVER uninstall, NEVER pm clear)
-    log("Upgrading in-place to candidate RC10 APK (adb install -r)...")
+    # Capture same-data baseline Bill & Charts for before/after visual comparison
+    if wait_and_tap("Baseline Open Bill", text="账单", timeout=6):
+        time.sleep(1.0)
+        snap("02b-base-bill")
+        adb("shell", "input", "keyevent", "4")
+        time.sleep(0.6)
+    if wait_and_tap("Baseline Open Charts", text="图表", timeout=6):
+        time.sleep(1.2)
+        snap("02c-base-charts")
+        wait_and_tap("Baseline Back to Details", text="明细", timeout=6)
+        time.sleep(0.6)
+
+    # 2. In-place upgrade to candidate APK (NEVER uninstall, NEVER pm clear)
+    log("Upgrading in-place to candidate APK (adb install -r)...")
     upgrade_out = adb("install", "-r", cand_apk).strip()
     log(f"Upgrade result: {upgrade_out}")
     assert "Success" in upgrade_out, f"Upgrade failed: {upgrade_out}"
-    rc10_info = pkg_info()
-    log(f"RC10 pkg_info: {rc10_info}")
-    assert rc9_info.get("firstInstallTime") == rc10_info.get("firstInstallTime"), (
-        f"firstInstallTime changed! {rc9_info} vs {rc10_info}"
+    cand_info = pkg_info()
+    log(f"Candidate pkg_info: {cand_info}")
+    assert base_info.get("firstInstallTime") == cand_info.get("firstInstallTime"), (
+        f"firstInstallTime changed! {base_info} vs {cand_info}"
     )
-    assert rc10_info.get("versionCode") != rc9_info.get("versionCode"), (
-        f"versionCode did not increase! {rc9_info} vs {rc10_info}"
+    assert cand_info.get("versionCode") != base_info.get("versionCode"), (
+        f"versionCode did not increase! {base_info} vs {cand_info}"
     )
 
     launch()
-    home_upgraded_xml = snap("03-rc10-home-light")
-    log(f"RC10 preserved RC9 entry (12.00): {'12.00' in home_upgraded_xml}")
+    home_upgraded_xml = snap("03-cand-home-light")
+    log(f"Candidate preserved baseline entry (12.00): {'12.00' in home_upgraded_xml}")
 
     # 3. Verify calculator expression 25.8 - 3 + 0.25 = 23.05, switch type, restore, save once, check monthly report
-    if not (wait_and_tap("RC10 FAB", desc="记账", timeout=10) or wait_and_tap("RC10 FAB fallback", desc="记一笔", timeout=4)):
+    if not (wait_and_tap("Candidate FAB", desc="记账", timeout=10) or wait_and_tap("Candidate FAB fallback", desc="记一笔", timeout=4)):
         size_out = adb("shell", "wm", "size")
         m = re.search(r"(\d+)x(\d+)", size_out)
         if m:
             w, h = map(int, m.groups())
             adb("shell", "input", "tap", str(w // 2), str(h - 140))
             time.sleep(1.2)
-    wait_and_tap("RC10 category 餐饮", text="餐饮", timeout=10)
+    wait_and_tap("Candidate category 餐饮", text="餐饮", timeout=10)
     time.sleep(0.5)
     for key_label in ("2", "5", ".", "8", "−", "3", "+", "0", ".", "2", "5"):
         if not wait_and_tap(f"key {key_label}", text=key_label, timeout=5):
             if key_label == "−":
                 wait_and_tap("key - fallback", text="-", timeout=4)
     time.sleep(0.5)
-    expr_xml = snap("04-rc10-calc-expr")
+    expr_xml = snap("04-cand-calc-expr")
     has_preview = "23.05" in expr_xml
     log(f"Calculator preview shows 23.05: {has_preview}")
 
@@ -196,7 +208,7 @@ def main() -> int:
     time.sleep(0.6)
     wait_and_tap("Switch back to Expense", text="支出", timeout=6)
     time.sleep(0.8)
-    restored_xml = snap("05-rc10-calc-restored")
+    restored_xml = snap("05-cand-calc-restored")
     has_restored = "23.05" in restored_xml
     log(f"Calculator draft restored after type switch (shows 23.05): {has_restored}")
 
@@ -205,12 +217,12 @@ def main() -> int:
     time.sleep(1.8)
 
     # Check Home contains 23.05 and open Monthly Report
-    home_after_save = dump_ui("05b-rc10-home-after-save")
+    home_after_save = dump_ui("05b-cand-home-after-save")
     log(f"Home occurrences of '23.05': {home_after_save.count('23.05')}")
     report_ok = False
     if wait_and_tap("Open Monthly Report", text="月报", timeout=6):
         time.sleep(1.0)
-        report_xml = snap("06-rc10-monthly-report")
+        report_xml = snap("06-cand-monthly-report")
         expected_total = "35.05" if "12.00" in seed_xml else "23.05"
         report_ok = (expected_total in report_xml) or ("23.05" in report_xml)
         log(f"Monthly report contains expected total ({expected_total} or 23.05): {report_ok}")
@@ -220,43 +232,54 @@ def main() -> int:
     # Calendar
     if wait_and_tap("Open Calendar", text="日历", timeout=6):
         time.sleep(0.8)
-        snap("07-rc10-calendar")
+        snap("07-cand-calendar")
         adb("shell", "input", "keyevent", "4")
         time.sleep(0.6)
 
     # Bill
     if wait_and_tap("Open Bill", text="账单", timeout=6):
         time.sleep(1.0)
-        snap("08-rc10-bill")
+        snap("08-cand-bill")
         adb("shell", "input", "keyevent", "4")
         time.sleep(0.6)
 
-    # Charts
+    # Charts + CategorySheet drill-down & sort toggle
+    drilldown_ok = False
     if wait_and_tap("Open Charts", text="图表", timeout=6):
         time.sleep(1.2)
-        snap("09-rc10-charts")
+        snap("09-cand-charts")
+        if wait_and_tap("Open CategorySheet 餐饮", text="餐饮", timeout=6):
+            time.sleep(0.8)
+            dd_xml = snap("09b-cand-charts-drilldown")
+            drilldown_ok = ("按时间" in dd_xml) and ("按金额" in dd_xml)
+            log(f"Charts drill-down has sort chips (按时间/按金额): {drilldown_ok}")
+            if wait_and_tap("Sort by amount", text="按金额", timeout=5):
+                time.sleep(0.6)
+                snap("09c-cand-charts-sorted")
+            adb("shell", "input", "keyevent", "4")
+            time.sleep(0.6)
 
     # Mine & Assets
     if wait_and_tap("Open Mine", text="我的", timeout=6):
         time.sleep(0.8)
         wait_and_tap("Expand Asset Details", text="账户明细", timeout=5)
         time.sleep(0.8)
-        snap("10-rc10-mine-assets")
+        snap("10-cand-mine-assets")
 
     # Dark Mode
     adb("shell", "cmd", "uimode", "night", "yes")
     time.sleep(1.5)
-    snap("12-rc10-mine-dark")
+    snap("12-cand-mine-dark")
     wait_and_tap("Open Details dark", text="明细", timeout=6)
     time.sleep(1.0)
-    snap("11-rc10-home-dark")
+    snap("11-cand-home-dark")
 
     # Narrow 360dp check
     adb("shell", "cmd", "uimode", "night", "no")
     adb("shell", "wm", "size", "720x1280")
     adb("shell", "wm", "density", "320")
     time.sleep(1.5)
-    snap("13-rc10-narrow-360dp")
+    snap("13-cand-narrow-360dp")
     adb("shell", "wm", "size", "reset")
     adb("shell", "wm", "density", "reset")
 
@@ -271,6 +294,8 @@ def main() -> int:
         raise RuntimeError("Fatal exception found in logcat!")
     if not has_preview or not has_restored:
         raise RuntimeError(f"Calculator assertion failed: preview={has_preview}, restored={has_restored}")
+    if not drilldown_ok:
+        raise RuntimeError("Charts CategorySheet drill-down sort assertion failed!")
     return 0
 
 

@@ -56,6 +56,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.recordexpenses.ExpenseRepository
 import com.example.recordexpenses.R
+import com.example.recordexpenses.StatsRepository
+import com.example.recordexpenses.ui.common.AccountBadge
 import com.example.recordexpenses.ui.common.CategoryBadge
 import com.example.recordexpenses.ui.common.resolveCategoryVisual
 import com.example.recordexpenses.ui.theme.AmountFontFamily
@@ -266,7 +268,7 @@ private fun SegmentedRow(
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceVariant,
-        modifier = modifier.height(42.dp)
+        modifier = modifier.height(38.dp)
     ) {
         Row(
             modifier = Modifier
@@ -328,7 +330,7 @@ private fun SummaryCard(currentType: Int, data: ExpenseRepository.ChartData) {
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "¥" + String.format("%,.2f", data.totalAmount),
+                        "¥" + String.format(java.util.Locale.CHINA, "%,.2f", data.totalAmount),
                         fontSize = 26.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = accentColor,
@@ -344,7 +346,7 @@ private fun SummaryCard(currentType: Int, data: ExpenseRepository.ChartData) {
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "¥" + String.format("%,.2f", data.averageAmount),
+                        "¥" + String.format(java.util.Locale.CHINA, "%,.2f", data.averageAmount),
                         fontSize = 20.sp,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
@@ -352,8 +354,51 @@ private fun SummaryCard(currentType: Int, data: ExpenseRepository.ChartData) {
                     )
                 }
             }
+            val totalCount = data.rankings.sumOf { it.records.size }
+            val topCategory = data.rankings.firstOrNull()
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        RoundedCornerShape(10.dp)
+                    )
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    "共 $totalCount 笔",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+                Text(
+                    "笔均 ¥" + formatAmountWithComma(data.averageAmount),
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontFamily = AmountFontFamily,
+                    maxLines = 1
+                )
+                if (topCategory != null) {
+                    Text(
+                        String.format(
+                            java.util.Locale.CHINA,
+                            "首位 %s %.0f%%",
+                            topCategory.category,
+                            topCategory.percentage
+                        ),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
             if (data.previousTotalAmount > 0) {
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(10.dp))
                 val change = com.example.recordexpenses.domain.MoneyMath.subtractExact(data.totalAmount, data.previousTotalAmount)
                 val percent = change / data.previousTotalAmount * 100
                 val isBadNews = if (currentType == ExpenseRepository.TYPE_INCOME) {
@@ -503,18 +548,36 @@ private fun TrendChartCard(currentType: Int, data: ExpenseRepository.ChartData) 
 
     ChartCardContainer {
         Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            var chartRef by remember { mutableStateOf<LineChart?>(null) }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(if (isExpense) "支出趋势" else "收入趋势", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                 Spacer(Modifier.weight(1f))
-                Text(selected?.let {
+                val selectionText = selected?.let {
                     val period = if (it.label.endsWith("月")) it.label else it.label + "日"
-                    "$period  ¥${formatAmountWithComma(it.amount)}"
-                } ?: "轻点折线查看金额", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    "$period · ${it.count}笔 · ¥${formatAmountWithComma(it.amount)}"
+                } ?: "轻点折线查看详情"
+                Text(
+                    selectionText,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(enabled = selected != null) {
+                            selected = null
+                            chartRef?.highlightValues(null)
+                        }
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                    fontSize = 12.sp,
+                    color = if (selected != null) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = if (selected != null) FontWeight.SemiBold else FontWeight.Normal,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
             AndroidView(
-                modifier = Modifier.fillMaxWidth().height(148.dp),
+                modifier = Modifier.fillMaxWidth().height(144.dp),
                 factory = { context ->
                     LineChart(context).apply {
+                        chartRef = this
                         description.isEnabled = false
                         setNoDataText("暂无账单")
                         setTouchEnabled(true)
@@ -629,7 +692,7 @@ private fun TopSpendDaysCard(data: ExpenseRepository.ChartData) {
                             )
                         }
                         Text(
-                            "¥" + String.format("%,.2f", day.amount),
+                            "¥" + String.format(java.util.Locale.CHINA, "%,.2f", day.amount),
                             fontFamily = AmountFontFamily,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
@@ -690,9 +753,37 @@ private fun RankingCard(currentType: Int, data: ExpenseRepository.ChartData) {
 private fun CategorySheet(item: ExpenseRepository.RankingItemModel, period: String, dismiss: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val date = remember { java.text.SimpleDateFormat("MM月dd日 HH:mm", java.util.Locale.CHINA) }
+    var sort by remember(item) { mutableStateOf(StatsRepository.RankingSort.TIME) }
+    val sorted = remember(item, sort) { StatsRepository.sortRecords(item.records, sort) }
+    val totalCents = remember(item) { item.records.sumOf { it.amountCents }.coerceAtLeast(0L) }
     ModalBottomSheet(onDismissRequest = dismiss) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
-            Text(period, color = colors.onSurfaceVariant, fontSize = 13.sp)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(period, Modifier.weight(1f), color = colors.onSurfaceVariant, fontSize = 13.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(
+                        StatsRepository.RankingSort.TIME to "按时间",
+                        StatsRepository.RankingSort.AMOUNT to "按金额"
+                    ).forEach { (option, label) ->
+                        val active = sort == option
+                        Surface(
+                            shape = CircleShape,
+                            color = if (active) colors.primaryContainer else colors.surfaceVariant,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable { sort = option }
+                        ) {
+                            Text(
+                                label,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                fontSize = 12.sp,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                                color = if (active) colors.onPrimaryContainer else colors.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
             Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("${item.category} · ${item.records.size} 笔", Modifier.weight(1f),
                     fontWeight = FontWeight.Bold, fontSize = 17.sp)
@@ -700,10 +791,12 @@ private fun CategorySheet(item: ExpenseRepository.RankingItemModel, period: Stri
                     fontFamily = AmountFontFamily, fontWeight = FontWeight.Bold)
             }
             LazyColumn(Modifier.heightIn(max = 420.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
-                items(item.records, key = { it.id }) { record ->
+                items(sorted, key = { it.id }) { record ->
                     HorizontalDivider(color = colors.outlineVariant)
-                    Row(Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                    Row(Modifier.fillMaxWidth().padding(vertical = 11.dp),
                         verticalAlignment = Alignment.CenterVertically) {
+                        AccountBadge(record.accountName.orEmpty())
+                        Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f).padding(end = 10.dp)) {
                             Text(record.note?.takeIf(String::isNotBlank) ?: item.category,
                                 fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -711,7 +804,21 @@ private fun CategorySheet(item: ExpenseRepository.RankingItemModel, period: Stri
                                 record.accountName?.takeIf(String::isNotBlank)).joinToString(" · "),
                                 fontSize = 12.sp, color = colors.onSurfaceVariant)
                         }
-                        Text("¥" + formatAmountWithComma(record.amount), fontFamily = AmountFontFamily)
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text("¥" + formatAmountWithComma(record.amount), fontFamily = AmountFontFamily,
+                                fontWeight = FontWeight.SemiBold)
+                            if (totalCents > 0) {
+                                Text(
+                                    String.format(
+                                        java.util.Locale.CHINA,
+                                        "%.1f%%",
+                                        record.amountCents * 100.0 / totalCents
+                                    ),
+                                    fontSize = 11.sp,
+                                    color = colors.onSurfaceVariant
+                                )
+                            }
+                        }
                     }
                 }
             }

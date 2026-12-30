@@ -74,18 +74,44 @@ fun BillScreen(
                     .background(MaterialTheme.colorScheme.background)
     ) {
         val colors = MaterialTheme.colorScheme
-        PageHeader(title = "账单", onBack = onBack) {
+        PageHeader(title = "账单", onBack = onBack)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             if (isMonthBill) {
-                TextButton(
-                    onClick = onPickYear,
-                    contentPadding = PaddingValues(horizontal = 6.dp)
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = colors.surfaceVariant,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(onClick = onPickYear)
                 ) {
-                    Text("${selectedYear}年", fontWeight = FontWeight.Bold, maxLines = 1)
-                    Icon(Icons.Outlined.ArrowDropDown, null)
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "${selectedYear}年",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = colors.onSurface,
+                            maxLines = 1
+                        )
+                        Icon(
+                            Icons.Outlined.ArrowDropDown,
+                            null,
+                            modifier = Modifier.size(18.dp),
+                            tint = colors.onSurfaceVariant
+                        )
+                    }
                 }
             }
+            Spacer(Modifier.weight(1f))
             Surface(shape = RoundedCornerShape(12.dp), color = colors.surfaceVariant) {
-                Row(Modifier.width(124.dp).height(38.dp).padding(3.dp)) {
+                Row(Modifier.width(136.dp).height(38.dp).padding(3.dp)) {
                     ModePill(stringResource(R.string.month_bill), isMonthBill, Modifier.weight(1f)) { onSwitchMode(true) }
                     ModePill(stringResource(R.string.year_bill), !isMonthBill, Modifier.weight(1f)) { onSwitchMode(false) }
                 }

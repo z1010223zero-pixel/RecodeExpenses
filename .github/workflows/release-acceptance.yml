@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       candidate_tag:
-        description: "Candidate release tag (e.g. v1.3.0-rc10)"
+        description: "Candidate release tag (e.g. v1.3.0-rc11)"
         required: true
-        default: "v1.3.0-rc10"
+        default: "v1.3.0-rc11"
       apk_source:
         description: "Where to download the candidate release APK"
         type: choice
@@ -18,7 +18,7 @@ on:
       baseline_tag:
         description: "Baseline release tag for in-place upgrade test"
         required: true
-        default: "v1.3.0-rc9"
+        default: "v1.3.0-rc10"
 
 permissions:
   contents: write
@@ -103,6 +103,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: rc10-emulator-acceptance-${{ inputs.apk_source }}
+          name: release-acceptance-${{ inputs.candidate_tag }}-${{ inputs.apk_source }}
           path: /tmp/acceptance/out/
           if-no-files-found: warn

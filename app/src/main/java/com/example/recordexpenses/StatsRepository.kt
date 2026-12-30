@@ -56,14 +56,34 @@ internal object StatsRepository {
         return ExpenseRepository.BillSummary(fromCents(income), fromCents(expense))
     }
 
-    private fun grouped(rows: List<Expense>, format: SimpleDateFormat): Map<String, Long> {
-        val sums = mutableMapOf<String, Long>()
+    enum class RankingSort { TIME, AMOUNT }
+
+    fun sortRecords(records: List<Expense>, sort: RankingSort): List<Expense> {
+        val comparator = when (sort) {
+            RankingSort.TIME -> compareByDescending<Expense> { it.date?.time ?: Long.MIN_VALUE }
+                .thenByDescending { it.id }
+            RankingSort.AMOUNT -> compareByDescending<Expense> { it.amountCents }
+                .thenByDescending { it.date?.time ?: Long.MIN_VALUE }
+                .thenByDescending { it.id }
+        }
+        return records.sortedWith(comparator)
+    }
+
+    private class BucketTotal(var cents: Long = 0L, var count: Int = 0)
+
+    private fun groupedBuckets(rows: List<Expense>, format: SimpleDateFormat): Map<String, BucketTotal> {
+        val buckets = mutableMapOf<String, BucketTotal>()
         for (row in rows) {
             val key = format.format(row.date ?: continue)
-            sums[key] = Math.addExact(sums[key] ?: 0L, row.amountCents)
+            val bucket = buckets.getOrPut(key) { BucketTotal() }
+            bucket.cents = Math.addExact(bucket.cents, row.amountCents)
+            bucket.count += 1
         }
-        return sums
+        return buckets
     }
+
+    private fun grouped(rows: List<Expense>, format: SimpleDateFormat): Map<String, Long> =
+        groupedBuckets(rows, format).mapValues { it.value.cents }
 
     @JvmStatic fun trendPoints(rows: List<Expense>, period: Int, range: ExpenseRepository.DateRange):
         List<ExpenseRepository.ChartPoint> {
@@ -71,7 +91,7 @@ internal object StatsRepository {
         val cursor = Calendar.getInstance(Locale.US).apply { time = range.start }
         val key = SimpleDateFormat(if (yearly) "yyyy-MM" else "yyyy-MM-dd", Locale.US)
         val label = SimpleDateFormat(if (yearly) "MM月" else "dd", Locale.getDefault())
-        val totals = grouped(rows, key)
+        val buckets = groupedBuckets(rows, key)
         val count = when (period) {
             ExpenseRepository.PERIOD_YEAR -> 12
             ExpenseRepository.PERIOD_WEEK -> 7
@@ -80,7 +100,12 @@ internal object StatsRepository {
         return List(count) {
             val date = cursor.time
             cursor.add(if (yearly) Calendar.MONTH else Calendar.DAY_OF_MONTH, 1)
-            ExpenseRepository.ChartPoint(label.format(date), fromCents(totals[key.format(date)] ?: 0L))
+            val bucket = buckets[key.format(date)]
+            ExpenseRepository.ChartPoint(
+                label.format(date),
+                fromCents(bucket?.cents ?: 0L),
+                bucket?.count ?: 0
+            )
         }
     }
 

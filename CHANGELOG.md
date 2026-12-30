@@ -1,5 +1,37 @@
 # RecordExpenses Changelog
 
+## v1.3.0-rc11 · 2026-12-30
+
+### English
+
+- **Charts Analytics & Category Drill-Down (`9dd6188`)**:
+  - Added per-bucket transaction `count` to `ChartPoint` (backward-compatible 2-arg constructor) and updated `ChartsScreen` trend point selection to display `period · N entries · ¥amount` with tap-to-clear highlighting.
+  - Added a compact single-row `SummaryCard` metric strip (`total count`, `average per entry`, `top category share`).
+  - Upgraded `CategorySheet` drill-down with `By Time / By Amount` sorting (`StatsRepository.sortRecords`), adaptive `AccountBadge`, and per-entry share percentage relative to the category total.
+  - Tightened vertical rhythm (`SegmentedRow` 38dp, trend chart 144dp) and enforced explicit `Locale.CHINA` formatting across remaining chart labels.
+- **Narrow-Screen Layout Fixes**:
+  - `BillScreen`: Kept the `账单` title single-line (`PageHeader`) and moved year selector + `Monthly / Annual` toggle into a compact row below to eliminate vertical wrapping on ~320dp screens.
+  - `DetailsScreen`: Tightened top-bar padding and icon button size (`36.dp`) so `个人账本` fits without truncating to `个...`.
+  - `RecordScreen`: Enabled horizontal scrolling on the auxiliary tool chip row (`Date / Receipt / Tag / Voice / AI`) so labels no longer truncate.
+- **Acceptance Harness**:
+  - Upgraded `scripts/run_emulator_acceptance.py` and `.github/workflows/release-acceptance.yml` to capture same-data before/after (`RC10 -> RC11`) screenshots across Home, Bill, Charts, and `CategorySheet` sort toggling.
+
+### 中文
+
+- **图表趋势笔数、概览指标与分类下钻增强（`9dd6188`）**：
+  - `ChartPoint` 新增分桶交易笔数 `count`（保留双参兼容构造），点击折线图点位显示 `日期 · N笔 · ¥金额`，点击状态胶囊可清除高亮选点。
+  - `SummaryCard` 新增单行紧凑指标条（`共 N 笔` / `笔均 ¥X` / `首位分类占比`）。
+  - `CategorySheet` 分类明细下钻新增 `按时间 / 按金额` 排序切换（`StatsRepository.sortRecords`）、`AccountBadge` 账户徽章与单笔占该分类百分比。
+  - 收紧 `SegmentedRow`（38dp）与折线图高度（144dp）以提升首屏利用率，并统一剩余 `String.format` 的 `Locale.CHINA` 参数。
+- **极窄屏（~320dp）布局修复**：
+  - `BillScreen`：标题「账单」固定单行，年份选择与「月账单/年账单」切换条下移至独立控制行，消除竖向折行。
+  - `DetailsScreen`：收紧顶部账本/月份间距与图标按钮宽度（`36.dp`），避免「个人账本」截断。
+  - `RecordScreen`：辅助工具胶囊行（日期/票据/标签/语音/AI）支持横向滚动，避免「今天」「语音」截断。
+- **验收脚本升级**：
+  - `scripts/run_emulator_acceptance.py` 与 `.github/workflows/release-acceptance.yml` 新增同数据前后对比截图（`RC10 -> RC11` 主页/账单/图表）及 `CategorySheet` 下钻排序断言。
+
+---
+
 ## v1.3.0-rc10 · 2026-12-30
 
 ### English

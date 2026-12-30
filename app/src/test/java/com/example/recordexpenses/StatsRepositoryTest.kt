@@ -68,9 +68,27 @@ class StatsRepositoryTest {
             val points = StatsRepository.trendPoints(listOf(row(31, 10), row(31, 20), row(32, 1)),
                 ExpenseRepository.PERIOD_WEEK, range)
             assertEquals(listOf(0.0, 0.0, 0.3, 0.01, 0.0, 0.0, 0.0), points.map { it.amount })
+            assertEquals(listOf(0, 0, 2, 1, 0, 0, 0), points.map { it.count })
         } finally {
             Locale.setDefault(previous)
         }
+    }
+
+    @Test fun rankingSortOrdersByTimeAndAmountWithDeterministicTieBreakers() {
+        val smallNew = row(5, 100).apply { id = 10L }
+        val bigOld = row(1, 900).apply { id = 1L }
+        val bigNewA = row(3, 900).apply { id = 2L }
+        val bigNewB = row(3, 900).apply { id = 5L }
+        val records = listOf(smallNew, bigOld, bigNewA, bigNewB)
+
+        assertEquals(
+            listOf(10L, 5L, 2L, 1L),
+            StatsRepository.sortRecords(records, StatsRepository.RankingSort.TIME).map { it.id }
+        )
+        assertEquals(
+            listOf(5L, 2L, 1L, 10L),
+            StatsRepository.sortRecords(records, StatsRepository.RankingSort.AMOUNT).map { it.id }
+        )
     }
 
     @Test fun overflowNeverWrapsIntoNegativeSpending() {

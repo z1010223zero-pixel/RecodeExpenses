@@ -1010,10 +1010,11 @@ private fun AmountPanel(
 
             Spacer(Modifier.height(8.dp))
 
-            // 五个辅助工具胶囊（日期时间 / 票据 / 标签 / 语音 / AI）
+            // 五个辅助工具胶囊（日期时间 / 票据 / 标签 / 语音 / AI，支持窄屏横向滚动防截断）
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 14.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
@@ -1021,35 +1022,35 @@ private fun AmountPanel(
                     icon = Icons.Outlined.DateRange,
                     label = formatRecordDateLabel(selectedDate),
                     active = false,
-                    modifier = Modifier.weight(1.25f),
+                    modifier = Modifier,
                     onClick = onPickDateTime
                 )
                 ActionMetaChip(
                     icon = Icons.Outlined.CameraAlt,
                     label = if (receiptCount == 0) "票据" else "票据($receiptCount)",
                     active = receiptCount > 0,
-                    modifier = Modifier.weight(0.95f),
+                    modifier = Modifier,
                     onClick = onReceiptClick
                 )
                 ActionMetaChip(
                     icon = Icons.Outlined.LocalOffer,
                     label = if (tagsText.isEmpty()) "标签" else "#$tagsText",
                     active = tagsText.isNotEmpty(),
-                    modifier = Modifier.weight(0.95f),
+                    modifier = Modifier,
                     onClick = onTagsClick
                 )
                 ActionMetaChip(
                     icon = Icons.Outlined.Mic,
                     label = "语音",
                     active = false,
-                    modifier = Modifier.weight(0.85f),
+                    modifier = Modifier,
                     onClick = onVoiceClick
                 )
                 ActionMetaChip(
                     icon = Icons.Outlined.AutoAwesome,
                     label = "AI",
                     active = false,
-                    modifier = Modifier.weight(0.8f),
+                    modifier = Modifier,
                     onClick = onAiClick
                 )
             }

@@ -1,7 +1,13 @@
 # RecodeExpenses 进展文档
 
 - 更新时间：2026-12-30
-- 当前版本：`1.3.0-rc10`（`versionCode = 12`）· Room Schema `v10` · 分支策略：`main` 受保护（工作分支 `ai-team/*` / `feature/*`）
+- 当前版本：`1.3.0-rc11`（`versionCode = 13`）· Room Schema `v10` · 分支策略：`main` 受保护（工作分支 `ai-team/*` / `feature/*`）
+
+## RC10 → RC11 更新摘要（2026-12-30）
+
+- **图表趋势笔数、概览指标条与分类下钻排序（`9dd6188`）**：`ChartPoint` 增加交易笔数 `count`（保留双参构造兼容），折线图点选显示 `日期 · N笔 · ¥金额` 且支持点击状态胶囊清除高亮；`SummaryCard` 增加单行紧凑指标条（笔数 / 笔均 / 首位分类占比）；`CategorySheet` 增加 `按时间 / 按金额` 排序切换、`AccountBadge` 与单笔占比；收紧 `SegmentedRow`（38dp）与折线图高度（144dp），统一显式 `Locale.CHINA`。
+- **极窄屏（~320dp）头部精细化**：`BillScreen` 标题「账单」单行不折行（年份选择与月/年切换下移为独立控制行）；`DetailsScreen` 收紧顶部间距与图标按钮宽度（`36.dp`），避免「个人账本」截断；`RecordScreen` 工具胶囊行支持横向滚动，避免「今天」「语音」截断。
+- **验收与测试**：新增 `StatsRepositoryTest` 分桶笔数与下钻排序单测（**52 套 / 297 项 JVM 单测全绿**、Lint **0 错误**）；`scripts/run_emulator_acceptance.py` 升级为 `RC10 -> RC11` 同数据前后对比截图与 `CategorySheet` 下钻排序断言。
 
 ## RC9 → RC10 更新摘要（2026-12-30）
 
