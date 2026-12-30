@@ -84,16 +84,45 @@ jobs:
       - name: Build debug APK
         run: ./gradlew --no-daemon -Dorg.gradle.jvmargs="-Xmx2400m" :app:assembleDebug
 
-      - name: Verify APK signature when signed
+      - name: Verify tag matches app/build.gradle versionName
+        if: github.ref_type == 'tag'
+        run: |
+          expected="${GITHUB_REF_NAME#v}"
+          actual="$(grep -oP 'versionName\s+"\K[^"]+' app/build.gradle | head -n 1)"
+          echo "Tag version: $expected | app/build.gradle versionName: $actual"
+          if [ "$expected" != "$actual" ]; then
+            echo "ERROR: Tag $GITHUB_REF_NAME does not match versionName '$actual'" >&2
+            exit 1
+          fi
+
+      - name: Verify APK signature, authoritative cert, and badging when signed
         if: steps.signing.outputs.signed == 'true'
         run: |
+          set -euo pipefail
           sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
           apksigner_bin="$(command -v apksigner || find -L "$sdk_root/build-tools" -maxdepth 2 -name apksigner | sort -V | tail -n 1)"
+          aapt2_bin="$(command -v aapt2 || find -L "$sdk_root/build-tools" -maxdepth 2 -name aapt2 | sort -V | tail -n 1)"
           if [ -z "$apksigner_bin" ]; then
             echo "apksigner not found" >&2
             exit 1
           fi
-          "$apksigner_bin" verify --verbose --print-certs app/build/outputs/apk/release/app-release.apk
+          cert_out="$("$apksigner_bin" verify --verbose --print-certs app/build/outputs/apk/release/app-release.apk)"
+          echo "$cert_out"
+          expected_cert="7de5d70c4322679acb03dddec35830beec6775d30b1195ed2cbba5f4dd6b47e4"
+          if ! echo "$cert_out" | tr '[:upper:]' '[:lower:]' | grep -q "$expected_cert"; then
+            echo "ERROR: Release APK is NOT signed with authoritative Shanghai cert ($expected_cert)!" >&2
+            exit 1
+          fi
+          if [ -n "$aapt2_bin" ]; then
+            badging_full="$("$aapt2_bin" dump badging app/build/outputs/apk/release/app-release.apk)"
+            badging="$(printf '%s\n' "$badging_full" | head -n 5)"
+            echo "$badging"
+            expected_ver="$(grep -oP 'versionName\s+"\K[^"]+' app/build.gradle | head -n 1)"
+            expected_code="$(grep -oP 'versionCode\s+\K[0-9]+' app/build.gradle | head -n 1)"
+            echo "$badging" | grep -q "name='com.example.recordexpenses'"
+            echo "$badging" | grep -q "versionCode='$expected_code'"
+            echo "$badging" | grep -q "versionName='$expected_ver'"
+          fi
 
       - name: Stage release artifacts and SHA256SUMS
         id: stage
@@ -115,7 +144,7 @@ jobs:
           fi
           cp app/build/outputs/bundle/release/app-release.aab "dist/RecordExpenses-${tag}-release.aab"
           cp app/build/outputs/apk/debug/app-debug.apk "dist/RecordExpenses-${tag}-debug.apk"
-          (cd dist && sha256sum RecordExpenses-* > SHA256SUMS.txt)
+          (cd dist && sha256sum RecordExpenses-* > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
           ls -lh dist/
 
       - name: Upload workflow release artifacts
@@ -137,7 +166,7 @@ jobs:
             echo "exists=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Publish GitHub Release
+      - name: Create Draft GitHub Release (manual publish after emulator acceptance)
         if: |
           steps.check_release.outputs.exists == 'false' &&
           (steps.signing.outputs.signed == 'true' || github.event_name == 'workflow_dispatch')
@@ -145,6 +174,12 @@ jobs:
         with:
           tag_name: ${{ steps.stage.outputs.tag }}
           name: "RecordExpenses ${{ steps.stage.outputs.tag }}"
+          draft: true
           prerelease: ${{ steps.stage.outputs.prerelease == 'true' }}
           generate_release_notes: true
           files: dist/*
+
+      - name: Record draft gate reminder
+        if: steps.check_release.outputs.exists == 'false'
+        run: |
+          echo "publish_draft: false (kept as draft until release-acceptance.yml passes)" >> "$GITHUB_STEP_SUMMARY"

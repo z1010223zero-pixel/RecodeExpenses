@@ -29,6 +29,13 @@ class RecordViewModel(
     private val recordTransaction: RecordTransactionUseCase
 ) : ViewModel() {
 
+    fun loadAccounts(onLoaded: (Long, List<String>) -> Unit, onError: Consumer<Throwable>) {
+        launchIo(onError, {
+            val id = repository.resolveWriteLedgerId()
+            id to repository.getAccountNames(id)
+        }) { (id, names) -> onLoaded(id, names) }
+    }
+
     fun loadCategories(
         type: Int,
         onLoaded: Consumer<List<Category>>,
@@ -137,10 +144,14 @@ class RecordViewModel(
         accountName: String = "",
         tags: String = "",
         onResult: Consumer<SaveResult>,
-        onError: Consumer<Throwable>
+        onError: Consumer<Throwable>,
+        expectedLedger: Long? = null
     ) {
         launchIo(onError, {
             val fromLedgerId = repository.resolveWriteLedgerId()
+            if (expectedLedger != null && expectedLedger != fromLedgerId) {
+                return@launchIo SaveResult.Invalid("账本已切换，请返回原账本重新转账")
+            }
             val exactAmount = MoneyMath.roundToCents(amount)
             when {
                 exactAmount <= 0 -> SaveResult.Invalid("请补充：金额")
@@ -182,10 +193,14 @@ class RecordViewModel(
         tags: String,
         accountName: String = "",
         onResult: Consumer<SaveResult>,
-        onError: Consumer<Throwable>
+        onError: Consumer<Throwable>,
+        expectedLedger: Long? = null
     ) {
         launchIo(onError, {
             val ledgerId = repository.resolveWriteLedgerId()
+            if (expectedLedger != null && ledgerId != expectedLedger) {
+                return@launchIo SaveResult.Invalid("账本已切换，请返回原账本重新记账")
+            }
             val draft = TransactionDraft.manual(
                 type, amount, categoryName, occurredAt, note, tags, accountName
             )

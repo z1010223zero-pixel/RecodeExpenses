@@ -1,7 +1,15 @@
 package com.example.recordexpenses.ui.bill
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.TextStyle
+import com.example.recordexpenses.domain.MoneyMath
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -18,11 +26,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import java.util.Locale
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowDropDown
-import androidx.compose.material.icons.outlined.DateRange
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -44,18 +52,19 @@ import com.example.recordexpenses.ui.common.PageHeader
 import com.example.recordexpenses.ui.theme.AmountFontFamily
 import com.example.recordexpenses.ui.theme.ExpenseRed
 import com.example.recordexpenses.ui.theme.IncomeGreen
-import java.util.Locale
+import com.example.recordexpenses.ui.details.formatAmountWithComma
 
-/**
- * 账单页（现代卡片升级版）：
- * 标题行 + 年份选择器、双栏收支结余大卡、分段胶囊切换、月/年度独立账单行卡片。
- */
 @Composable
 fun BillScreen(
         selectedYear: Int,
         isMonthBill: Boolean,
         rows: List<ExpenseRepository.BillRow>,
         summary: ExpenseRepository.BillSummary?,
+        hidden: Boolean,
+        failed: Boolean,
+        retry: () -> Unit,
+        onSelect: (ExpenseRepository.BillRow) -> Unit,
+        onBack: () -> Unit,
         onPickYear: () -> Unit,
         onSwitchMode: (Boolean) -> Unit
 ) {
@@ -64,249 +73,107 @@ fun BillScreen(
                     .fillMaxSize()
                     .background(MaterialTheme.colorScheme.background)
     ) {
-        PageHeader(title = stringResource(R.string.details_action_bill)) {
-            Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable(onClick = onPickYear)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+        val colors = MaterialTheme.colorScheme
+        PageHeader(title = "账单", onBack = onBack) {
+            if (isMonthBill) {
+                TextButton(
+                    onClick = onPickYear,
+                    contentPadding = PaddingValues(horizontal = 6.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.DateRange,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                            "${selectedYear}年",
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold
-                    )
-                    Icon(
-                        imageVector = Icons.Outlined.ArrowDropDown,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    Text("${selectedYear}年", fontWeight = FontWeight.Bold, maxLines = 1)
+                    Icon(Icons.Outlined.ArrowDropDown, null)
+                }
+            }
+            Surface(shape = RoundedCornerShape(12.dp), color = colors.surfaceVariant) {
+                Row(Modifier.width(124.dp).height(38.dp).padding(3.dp)) {
+                    ModePill(stringResource(R.string.month_bill), isMonthBill, Modifier.weight(1f)) { onSwitchMode(true) }
+                    ModePill(stringResource(R.string.year_bill), !isMonthBill, Modifier.weight(1f)) { onSwitchMode(false) }
                 }
             }
         }
-
-        // 年度/累计结余大卡
-        Surface(
-                shape = RoundedCornerShape(24.dp),
-                color = MaterialTheme.colorScheme.surface,
-                shadowElevation = 2.dp,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
-                modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-        ) {
-            Column(
-                    modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(20.dp)
-            ) {
-                Text(
-                        stringResource(if (isMonthBill) R.string.year_balance else R.string.total_balance),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium
-                )
-                Spacer(Modifier.height(4.dp))
-                val balance = summary?.balance ?: 0.0
-                val displayBalance = if (Math.abs(balance) < 0.005) 0.0 else balance
-                Text(
-                        (if (displayBalance >= 0) "+¥" else "-¥") + String.format(
-                                Locale.getDefault(), "%,.2f", Math.abs(displayBalance)),
-                        color = if (displayBalance >= 0) IncomeGreen else ExpenseRed,
-                        fontSize = 32.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontFamily = AmountFontFamily
-                )
-                Spacer(Modifier.height(14.dp))
-                if (summary != null) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.35f),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-                                Text(
-                                    stringResource(R.string.total_income),
-                                    fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(Modifier.height(3.dp))
-                                Text(
-                                    "+¥" + String.format(Locale.getDefault(), "%,.2f", summary.income),
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = IncomeGreen,
-                                    fontFamily = AmountFontFamily
-                                )
-                            }
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-                                Text(
-                                    stringResource(R.string.total_expense),
-                                    fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(Modifier.height(3.dp))
-                                Text(
-                                    "-¥" + String.format(Locale.getDefault(), "%,.2f", summary.expense),
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = ExpenseRed,
-                                    fontFamily = AmountFontFamily
-                                )
-                            }
-                        }
-                    }
-                }
+        if (summary == null) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                if (failed) TextButton(onClick = retry) { Text("加载失败，点击重试") }
+                else androidx.compose.material3.CircularProgressIndicator()
+            }
+            return@Column
+        }
+        val mask = stringResource(R.string.amount_hidden_mask)
+        fun amount(value: Double) = if (hidden) mask else formatAmountWithComma(value)
+        val ink = colors.onPrimaryContainer
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+            .background(colors.primaryContainer, RoundedCornerShape(18.dp)).padding(16.dp)) {
+            Text(if (isMonthBill) "${selectedYear} 年结余" else "历年累计结余",
+                color = ink, fontSize = 13.sp)
+            Text(amount(summary.balance), Modifier.horizontalScroll(rememberScrollState()),
+                color = ink, fontSize = 29.sp, fontFamily = AmountFontFamily, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(10.dp))
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                Text("收入  ${amount(summary.income)}", color = ink, fontSize = 14.sp)
+                Text("支出  ${amount(summary.expense)}", color = ink, fontSize = 14.sp)
             }
         }
-
-        Spacer(Modifier.height(14.dp))
-
-        // 月账单 / 年账单 分段切换器
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .height(44.dp)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                ModePill(
-                        stringResource(R.string.month_bill),
-                        selected = isMonthBill,
-                        modifier = Modifier.weight(1f)
-                ) { onSwitchMode(true) }
-                ModePill(
-                        stringResource(R.string.year_bill),
-                        selected = !isMonthBill,
-                        modifier = Modifier.weight(1f)
-                ) { onSwitchMode(false) }
-            }
-        }
-
-        Spacer(Modifier.height(12.dp))
-
         if (rows.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                        stringResource(R.string.details_empty_hint),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 13.sp
-                )
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(stringResource(R.string.details_empty_hint), color = colors.onSurfaceVariant)
             }
         } else {
-            LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(rows, key = { it.label }) { row ->
-                    val rowBalance = row.income - row.expense
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
-                        shadowElevation = 0.5.dp,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                                modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                                modifier = Modifier.width(64.dp)
-                            ) {
-                                Text(
-                                        row.label,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        textAlign = TextAlign.Center,
-                                        modifier = Modifier.padding(vertical = 8.dp)
-                                )
+            BillTable(rows, isMonthBill, hidden, onSelect)
+        }
+    }
+}
+
+@Composable
+private fun BillTable(
+    rows: List<ExpenseRepository.BillRow>,
+    monthly: Boolean,
+    hidden: Boolean,
+    onSelect: (ExpenseRepository.BillRow) -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    val mask = stringResource(R.string.amount_hidden_mask)
+    val cells = androidx.compose.runtime.remember(rows, hidden, mask, Locale.getDefault()) {
+        rows.map { row ->
+            listOf(row.income, row.expense, MoneyMath.subtractExact(row.income, row.expense))
+                .map { if (hidden) mask else formatAmountWithComma(it) }
+        }
+    }
+    val style = TextStyle(fontFamily = AmountFontFamily, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+    val measure = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val minColumn = androidx.compose.runtime.remember(cells, measure, density) {
+        val pixels = cells.maxOf { line -> line.maxOf { measure.measure(it, style).size.width } }
+        with(density) { pixels.toDp() + 12.dp }
+    }
+    BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        val labelWidth = if (monthly) 44.dp else 62.dp
+        val col = maxOf(minColumn, (maxWidth - labelWidth - 18.dp) / 3)
+        // Keep the headings aligned when large amounts require horizontal scrolling.
+        Column(Modifier.horizontalScroll(rememberScrollState()).width(labelWidth + col * 3 + 18.dp)) {
+            Row(Modifier.padding(vertical = 13.dp)) {
+                Text(if (monthly) "月份" else "年份", Modifier.width(labelWidth), fontSize = 12.sp, color = colors.onSurfaceVariant)
+                listOf("收入", "支出", "结余").forEach {
+                    Text(it, Modifier.width(col), textAlign = TextAlign.End, fontSize = 12.sp, color = colors.onSurfaceVariant)
+                }
+            }
+            LazyColumn(contentPadding = PaddingValues(bottom = 36.dp)) {
+                items(rows.size, key = { rows[it].label }) { index ->
+                    val row = rows[index]
+                    HorizontalDivider(color = colors.outlineVariant.copy(alpha = .55f))
+                    Row(Modifier.fillMaxWidth().clickable { onSelect(row) }.padding(vertical = 15.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text(row.label, Modifier.width(labelWidth), fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        cells[index].forEachIndexed { position, value ->
+                            val tint = when {
+                                hidden || position != 2 -> colors.onSurface
+                                row.income > row.expense -> IncomeGreen
+                                row.income < row.expense -> ExpenseRed
+                                else -> colors.onSurfaceVariant
                             }
-                            Spacer(Modifier.width(14.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                        stringResource(
-                                                R.string.details_income_amount,
-                                                String.format(Locale.getDefault(), "%,.2f", row.income)
-                                        ),
-                                        color = IncomeGreen,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontFamily = AmountFontFamily
-                                )
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                        stringResource(
-                                                R.string.details_expense_amount,
-                                                String.format(Locale.getDefault(), "%,.2f", row.expense)
-                                        ),
-                                        color = ExpenseRed,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontFamily = AmountFontFamily
-                                )
-                            }
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text(
-                                    "结余",
-                                    fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                    (if (rowBalance >= 0) "+¥" else "-¥") +
-                                            String.format(Locale.getDefault(), "%,.2f", Math.abs(rowBalance)),
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    fontFamily = AmountFontFamily,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
+                            Text(value, Modifier.width(col), style = style, textAlign = TextAlign.End, color = tint)
                         }
+                        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, if (monthly) "查看明细" else "查看月账单",
+                            Modifier.size(18.dp), tint = colors.onSurfaceVariant)
                     }
                 }
             }
@@ -334,9 +201,10 @@ private fun ModePill(label: String, selected: Boolean, modifier: Modifier, onCli
                     label,
                     color = if (selected) MaterialTheme.colorScheme.onSurface
                     else MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 14.sp,
+                    fontSize = 13.sp,
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                    textAlign = TextAlign.Center
+                    textAlign = TextAlign.Center,
+                    maxLines = 1
             )
         }
     }

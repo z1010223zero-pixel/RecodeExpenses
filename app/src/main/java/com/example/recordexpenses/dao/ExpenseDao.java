@@ -12,6 +12,17 @@ import java.util.List;
 
 @Dao
 public interface ExpenseDao {
+    @Query("SELECT name FROM asset_openings WHERE ledgerId = :ledgerId " +
+            "UNION SELECT accountName AS name FROM expenses WHERE ledgerId = :ledgerId " +
+            "AND accountName IS NOT NULL AND TRIM(accountName) != '' ORDER BY name")
+    List<String> getAccountNames(long ledgerId);
+
+    @Query("SELECT * FROM expenses WHERE (ledgerId = :ledger AND " +
+            "(accountName = :account OR (:isFallback AND TRIM(COALESCE(accountName, '')) = ''))) " +
+            "OR (:isFallback AND type = 2 AND toLedgerId = :ledger) " +
+            "ORDER BY date DESC, id DESC LIMIT 100")
+    List<Expense> recentForAccount(long ledger, String account, boolean isFallback);
+
     @Insert
     long insertExpense(Expense expense);
 

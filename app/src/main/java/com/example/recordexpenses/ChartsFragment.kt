@@ -24,6 +24,8 @@ class ChartsFragment : Fragment() {
     private var periodOffset by mutableIntStateOf(0)
     private var chartData by mutableStateOf<ExpenseRepository.ChartData?>(null)
     private var errorText by mutableStateOf<String?>(null)
+    private var generation = 0
+    private var hidden by mutableStateOf(true)
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -34,7 +36,9 @@ class ChartsFragment : Fragment() {
         viewModel = ViewModelProvider(requireActivity(), appContainer.viewModelFactory)
                 .get(ChartsViewModel::class.java)
 
-        if (savedInstanceState != null) {
+        if (savedInstanceState == null) {
+            periodOffset = arguments?.getInt(KEY_PERIOD_OFFSET, 0) ?: 0
+        } else {
             currentType = savedInstanceState.getInt(KEY_CURRENT_TYPE, ExpenseRepository.TYPE_EXPENSE)
             currentPeriod = savedInstanceState.getInt(KEY_CURRENT_PERIOD, ExpenseRepository.PERIOD_MONTH)
             periodOffset = savedInstanceState.getInt(KEY_PERIOD_OFFSET, 0)
@@ -49,6 +53,13 @@ class ChartsFragment : Fragment() {
                         periodOffset = periodOffset,
                         chartData = chartData,
                         errorText = errorText,
+                        hidden = hidden,
+                        onReveal = { hidden = false },
+                        onRetry = ::refresh,
+                        onCurrent = {
+                            periodOffset = 0
+                            refresh()
+                        },
                         onSwitchType = { type ->
                             if (currentType != type) {
                                 currentType = type
@@ -86,22 +97,29 @@ class ChartsFragment : Fragment() {
     }
 
     private fun refresh() {
+        val request = ++generation
+        chartData = null
+        errorText = null
         viewModel?.loadChart(currentType, currentPeriod, periodOffset,
                 { data ->
-                    chartData = data
-                    errorText = null
+                    if (request == generation) chartData = data
                 },
-                { error ->
-                    errorText = "图表加载失败：${error.message}"
+                {
+                    if (request == generation) errorText = "加载失败，点此重试"
                 })
     }
 
     override fun onResume() {
         super.onResume()
+        hidden = ProfileStore(requireContext()).isDetailsAmountHidden()
         refresh()
     }
 
     companion object {
+        fun forMonth(offset: Int) = ChartsFragment().apply {
+            arguments = Bundle().apply { putInt(KEY_PERIOD_OFFSET, offset) }
+        }
+
         private const val KEY_CURRENT_TYPE = "charts_current_type"
         private const val KEY_CURRENT_PERIOD = "charts_current_period"
         private const val KEY_PERIOD_OFFSET = "charts_period_offset"

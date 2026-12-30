@@ -2,6 +2,7 @@ package com.example.recordexpenses.ui
 
 import androidx.lifecycle.ViewModel
 import com.example.recordexpenses.ExpenseRepository
+import com.example.recordexpenses.StatsRepository
 import java.util.Calendar
 import java.util.function.Consumer
 
@@ -31,7 +32,7 @@ class BillViewModel(private val repository: ExpenseRepository) : ViewModel() {
             } else {
                 repository.getYearBillRows()
             }
-            BillBundle(rows, repository.getYearSummary(selectedYear))
+            BillBundle(rows, StatsRepository.billSummary(rows))
         }) { onResult.accept(it) }
     }
 }

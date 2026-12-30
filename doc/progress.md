@@ -1,7 +1,13 @@
 # RecodeExpenses 进展文档
 
 - 更新时间：2026-12-30
-- 当前版本：`1.3.0-rc9`（`versionCode = 11`）· Room Schema `v10` · 分支策略：`main` 受保护（工作分支 `ai-team/*`）
+- 当前版本：`1.3.0-rc10`（`versionCode = 12`）· Room Schema `v10` · 分支策略：`main` 受保护（工作分支 `ai-team/*` / `feature/*`）
+
+## RC9 → RC10 更新摘要（2026-12-30）
+
+- **首页总览、账单日历、消费月报与跨月搜索（`9290b09`、`9afe3ff`）**：重构首页头部指标区与快捷入口（账单、日历、预算、图表、月报），新增「全部 / 支出 / 收入」筛选栏实时重算单日小计与净额（严格排除转账）；新增可重试跨月全局搜索、`LedgerCalendar`（周一起始、未来日期防护、「记到这天」）、`MonthlyReport`（分精度汇总、每日柱图、峰值日与 Top 5 分类），以及长按明细「照此记一笔」（`RepeatEntry`）。
+- **年/月账单、图表下钻、账户期初与计算器键盘**：`BillScreen` 升级为可横滚表格视图并支持隐私掩码实时刷新与年/月跳转；`ChartsScreen` 支持折线图点选与分类明细下钻（`CategorySheet`）；新增 `AssetOverview` / `AssetOverviewStore`、深浅色自适应 `AccountBadge`、并发安全的期初余额编辑弹窗与账户流水抽屉；记账键盘升级为 `CalculationKeypad`（实时 `+`/`−` 算式与分类型草稿保持）与可搜索/新建账户的 `AccountPicker`。
+- **发布门禁与测试**：本地验证 **52 套 / 296 项 JVM 单测全绿（0 失败/0 跳过）**、Lint **0 错误**；`.github/workflows/release.yml` 增加 tag/versionName 一致性、上海权威证书、`aapt2` badging 强校验及 `draft` 候选预发布机制，并新增 `.github/workflows/release-acceptance.yml` 隔离模拟器升级与关键流程冒烟工作流。
 
 ## RC8 → RC9 更新摘要（2026-12-30）
 
@@ -19,7 +25,7 @@
 ## 当前基线总览（1.3.0-rc6）
 
 RC5 修复附件同步与回收站迁移。RC6 新增设置中的数据完整性检查、单图修复和同步基线确认，禁止跨账号搜索基线。
-- **构建与技术栈**：Java 17 + Kotlin 2.2.21，Jetpack Compose + Material 3（BOM `2024.12.01`），MPAndroidChart，Room `2.6.1`（`version = 9`），WorkManager `2.9.0`，Tink `1.24.0`，ML Kit 中文文字识别 `16.0.1`；AGP `8.13.2` + Gradle `8.13`，`minSdk 24` / `compileSdk 36.1` / `targetSdk 36`。
+- **构建与技术栈**：Java 17 + Kotlin 2.2.21，Jetpack Compose + Material 3（BOM `2024.12.01`），MPAndroidChart，Room `2.6.1`（`version = 10`），WorkManager `2.9.0`，Tink `1.24.0`，ML Kit 中文文字识别 `16.0.1`；AGP `8.13.2` + Gradle `8.13`，`minSdk 24` / `compileSdk 36.1` / `targetSdk 36`。
 - **架构分层**：`Activity/Fragment 宿主 + Compose Screen + ViewModel (viewModelScope / launchIo) + domain/*Policy / UseCase + Repository + Room`。
 - **数据模型（Room v9）**：`1→9` 迁移链完整。`expenses` 表以 `amountCents` 整数分持久化（`MIGRATION_8_9` 使用 `MoneyMath.toCents` 按 `HALF_UP` 十进制舍入回填旧数据，SQL 先按分聚合后再除以 `100.0`），新增 `sync_checkpoint` 表维护多端同步作用域基线与删除标记映射。
 - **质量与验收门禁**：`.github/workflows/android-ci.yml` 在 `push` / `pull_request` 自动运行 `:app:testDebugUnitTest` 与 `:app:assembleDebug`；`.github/workflows/android-migration-test.yml` 负责 PR 迁移与仪器化测试。商用验收状态与上线前清单详见 [商用验收记录](release-readiness.md)。

@@ -7,6 +7,43 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class StatsRepositoryTest {
+    @Test fun rankingBreakdownMatchesVisibleRecordsInNewestFirstOrder() {
+        val meal = row(3, 10).apply { category = "餐饮" }
+        val older = row(1, 20).apply { category = "餐饮" }
+        val records = listOf(meal, row(2, 8).apply { category = " " }, older, row(1, 2))
+        val items = StatsRepository.rankings(records, StatsRepository.totalCents(records), emptyList())
+        assertEquals(listOf("餐饮", "未分类"), items.map { it.category })
+        assertEquals(listOf(meal, older), items.first().records)
+        assertEquals(0.30, items.first().amount, 0.0)
+        assertEquals(75.0, items.first().percentage, 0.0)
+        assertEquals(100.0, items.sumOf { it.percentage }, 0.0)
+        assertEquals(4, items.sumOf { it.records.size })
+    }
+
+    @Test fun emptyAndZeroRankingsNeverYieldInvalidShares() {
+        assertTrue(StatsRepository.rankings(emptyList(), 0L, emptyList()).isEmpty())
+        val item = StatsRepository.rankings(listOf(row(1, 0)), 0L, emptyList()).single()
+        assertEquals(0.0, item.percentage, 0.0)
+    }
+
+    @Test fun annualBillIncludesAllListedYearsWithoutTransfers() {
+        val years = StatsRepository.yearRows(listOf(row(31, 10), row(32, 20), row(32, 45, 1), row(31, 99, 2)))
+        assertEquals(listOf(2025, 2024), years.map { it.year })
+        assertTrue(years.all { it.month == -1 })
+        val total = StatsRepository.billSummary(years)
+        assertEquals(0.30, total.expense, 0.0)
+        assertEquals(0.15, total.balance, 0.0)
+    }
+
+    @Test fun monthlyRowsKeepZeroBasedNavigationAndVisibleRange() {
+        val jan = ExpenseRepository.BillRow(2025, 0, 0.10, 0.35)
+        val dec = ExpenseRepository.BillRow(2025, 11, 0.20, 0.0)
+        assertEquals("1月", jan.label)
+        assertEquals("12月", dec.label)
+        assertEquals(-0.05, StatsRepository.billSummary(listOf(dec, jan)).balance, 0.0)
+        assertEquals(0.0, StatsRepository.billSummary(emptyList()).balance, 0.0)
+    }
+
     private fun row(day: Int, cents: Long, kind: Int = 0) = Expense().apply {
         date = GregorianCalendar(2024, 11, day).time
         type = kind

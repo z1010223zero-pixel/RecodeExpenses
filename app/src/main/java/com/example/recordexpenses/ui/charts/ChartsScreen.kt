@@ -2,6 +2,16 @@ package com.example.recordexpenses.ui.charts
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.style.TextOverflow
+import com.github.mikephil.charting.highlight.Highlight
+import com.github.mikephil.charting.listener.OnChartValueSelectedListener
+import com.example.recordexpenses.ui.details.formatAmountWithComma
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -93,6 +103,10 @@ fun ChartsScreen(
     periodOffset: Int = 0,
     chartData: ExpenseRepository.ChartData?,
     errorText: String?,
+    hidden: Boolean,
+    onReveal: () -> Unit,
+    onCurrent: () -> Unit,
+    onRetry: () -> Unit,
     onSwitchType: (Int) -> Unit,
     onSwitchPeriod: (Int) -> Unit,
     onPreviousPeriod: () -> Unit = {},
@@ -102,8 +116,8 @@ fun ChartsScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp)
     ) {
         item {
             Row(
@@ -135,7 +149,8 @@ fun ChartsScreen(
         }
         item {
             PeriodNavigatorBar(
-                periodLabel = chartData?.periodLabel?.ifEmpty { "当前周期" } ?: "加载中…",
+                periodLabel = chartData?.periodLabel ?: if (errorText != null) "暂无数据" else "加载中…",
+                onCurrent = onCurrent,
                 canGoNext = periodOffset < 0,
                 onPrevious = onPreviousPeriod,
                 onNext = onNextPeriod
@@ -146,7 +161,7 @@ fun ChartsScreen(
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.errorContainer,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().clickable(onClick = onRetry)
                 ) {
                     Text(
                         errorText,
@@ -157,16 +172,30 @@ fun ChartsScreen(
                 }
             }
         }
-        chartData?.let { data ->
+        if (hidden) {
+            item {
+                TextButton(onClick = onReveal, modifier = Modifier.fillMaxWidth()) {
+                    Text("金额已隐藏 · 临时查看图表")
+                }
+            }
+        } else chartData?.let { data ->
             item { SummaryCard(currentType, data) }
-            if (data.rankings.isNotEmpty()) {
-                item { PieChartCard(currentType, data) }
+            if (data.rankings.isEmpty()) {
+                item {
+                    Text("本期暂无" + if (currentType == ExpenseRepository.TYPE_EXPENSE) "支出" else "收入",
+                        Modifier.fillMaxWidth().padding(vertical = 40.dp), textAlign = TextAlign.Center,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            } else {
+                item { TrendChartCard(currentType, data) }
+                item { RankingCard(currentType, data) }
+                if (data.rankings.size > 1 && data.totalAmount > 0) {
+                    item { PieChartCard(currentType, data) }
+                }
+                if (currentType == ExpenseRepository.TYPE_EXPENSE) {
+                    item { TopSpendDaysCard(data) }
+                }
             }
-            item { TrendChartCard(currentType, data) }
-            if (currentType == ExpenseRepository.TYPE_EXPENSE) {
-                item { TopSpendDaysCard(data) }
-            }
-            item { RankingCard(currentType, data) }
         }
     }
 }
@@ -174,6 +203,7 @@ fun ChartsScreen(
 @Composable
 private fun PeriodNavigatorBar(
     periodLabel: String,
+    onCurrent: () -> Unit,
     canGoNext: Boolean,
     onPrevious: () -> Unit,
     onNext: () -> Unit
@@ -208,6 +238,7 @@ private fun PeriodNavigatorBar(
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface
             )
+            if (canGoNext) TextButton(onClick = onCurrent) { Text("回本期") }
             IconButton(
                 onClick = onNext,
                 enabled = canGoNext,
@@ -282,7 +313,7 @@ private fun SummaryCard(currentType: Int, data: ExpenseRepository.ChartData) {
     val accentColor = if (isExpense) ExpenseRed else IncomeGreen
 
     ChartCardContainer {
-        Column(Modifier.padding(20.dp)) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -290,7 +321,7 @@ private fun SummaryCard(currentType: Int, data: ExpenseRepository.ChartData) {
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        "本期总$typeLabel",
+                        "本期总$typeLabel · ${data.rankings.sumOf { it.records.size }} 笔",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -323,7 +354,7 @@ private fun SummaryCard(currentType: Int, data: ExpenseRepository.ChartData) {
             }
             if (data.previousTotalAmount > 0) {
                 Spacer(Modifier.height(12.dp))
-                val change = data.totalAmount - data.previousTotalAmount
+                val change = com.example.recordexpenses.domain.MoneyMath.subtractExact(data.totalAmount, data.previousTotalAmount)
                 val percent = change / data.previousTotalAmount * 100
                 val isBadNews = if (currentType == ExpenseRepository.TYPE_INCOME) {
                     change < 0
@@ -340,8 +371,9 @@ private fun SummaryCard(currentType: Int, data: ExpenseRepository.ChartData) {
                 ) {
                     Text(
                         String.format(
+                            java.util.Locale.CHINA,
                             "环比上期 %s ¥%,.2f（%+.1f%%）",
-                            if (change >= 0) "↑" else "↓",
+                            when { change > 0 -> "↑"; change < 0 -> "↓"; else -> "持平" },
                             Math.abs(change),
                             percent
                         ),
@@ -446,6 +478,7 @@ private fun TrendChartCard(currentType: Int, data: ExpenseRepository.ChartData) 
     val labelColor = MaterialTheme.colorScheme.onSurfaceVariant.toArgb()
     val gridColor = MaterialTheme.colorScheme.outlineVariant.toArgb()
 
+    var selected by remember(data) { mutableStateOf<ExpenseRepository.ChartPoint?>(null) }
     val lineData = remember(data.points, currentType) {
         val entries = data.points.mapIndexed { index, point ->
             Entry(index.toFloat(), point.amount.toFloat())
@@ -462,25 +495,24 @@ private fun TrendChartCard(currentType: Int, data: ExpenseRepository.ChartData) 
         dataSet.setDrawFilled(true)
         dataSet.fillColor = chartLineColor.toArgb()
         dataSet.fillAlpha = 35
-        dataSet.valueTextColor = labelColor
-        dataSet.valueTextSize = 9.5f
+        dataSet.setDrawValues(false)
+        dataSet.setDrawHorizontalHighlightIndicator(false)
         LineData(dataSet)
     }
     val labels = remember(data.points) { data.points.map { it.label } }
 
     ChartCardContainer {
-        Column(Modifier.padding(18.dp)) {
-            Text(
-                if (isExpense) "支出趋势" else "收入趋势",
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Spacer(Modifier.height(10.dp))
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(if (isExpense) "支出趋势" else "收入趋势", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                Spacer(Modifier.weight(1f))
+                Text(selected?.let {
+                    val period = if (it.label.endsWith("月")) it.label else it.label + "日"
+                    "$period  ¥${formatAmountWithComma(it.amount)}"
+                } ?: "轻点折线查看金额", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             AndroidView(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(220.dp),
+                modifier = Modifier.fillMaxWidth().height(148.dp),
                 factory = { context ->
                     LineChart(context).apply {
                         description.isEnabled = false
@@ -489,6 +521,9 @@ private fun TrendChartCard(currentType: Int, data: ExpenseRepository.ChartData) 
                         setDragEnabled(false)
                         setScaleEnabled(false)
                         setPinchZoom(false)
+                        isDoubleTapToZoomEnabled = false
+                        legend.isEnabled = false
+                        xAxis.setAvoidFirstLastClipping(true)
                         setDrawGridBackground(false)
                         setExtraOffsets(8f, 8f, 8f, 8f)
                         legend.verticalAlignment = Legend.LegendVerticalAlignment.TOP
@@ -507,6 +542,13 @@ private fun TrendChartCard(currentType: Int, data: ExpenseRepository.ChartData) 
                 },
                 update = { chart ->
                     if (chart.data !== lineData) {
+                        chart.highlightValues(null)
+                        chart.setOnChartValueSelectedListener(object : OnChartValueSelectedListener {
+                            override fun onValueSelected(e: Entry, h: Highlight) {
+                                selected = data.points.getOrNull(e.x.toInt())
+                            }
+                            override fun onNothingSelected() { selected = null }
+                        })
                         chart.data = lineData
                         chart.xAxis.valueFormatter = IndexAxisValueFormatter(labels)
                         chart.invalidate()
@@ -602,94 +644,74 @@ private fun TopSpendDaysCard(data: ExpenseRepository.ChartData) {
 
 @Composable
 private fun RankingCard(currentType: Int, data: ExpenseRepository.ChartData) {
+    var selected by remember(data) { mutableStateOf<ExpenseRepository.RankingItemModel?>(null) }
+    val colors = MaterialTheme.colorScheme
     ChartCardContainer {
-        Column(Modifier.padding(18.dp)) {
-            Text(
-                if (currentType == ExpenseRepository.TYPE_EXPENSE) "支出分类排行榜" else "收入分类排行榜",
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Spacer(Modifier.height(12.dp))
-            if (data.rankings.isEmpty()) {
-                Text(
-                    "暂无分类统计数据",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            } else {
-                data.rankings.forEachIndexed { index, item ->
-                    val style = resolveCategoryVisual(item.category, item.iconResId)
-                    val progress = (item.percentage / 100.0).toFloat().coerceIn(0.03f, 1f)
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 8.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            CategoryBadge(
-                                categoryName = item.category,
-                                iconResId = item.iconResId,
-                                size = 40.dp,
-                                iconSize = 20.dp
-                            )
-                            Spacer(Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        item.category,
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    Surface(
-                                        shape = RoundedCornerShape(6.dp),
-                                        color = style.containerColor
-                                    ) {
-                                        Text(
-                                            String.format("%.1f%%", item.percentage),
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = style.iconColor,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                        )
-                                    }
-                                    Spacer(Modifier.weight(1f))
-                                    Text(
-                                        "¥" + String.format("%,.2f", item.amount),
-                                        fontFamily = AmountFontFamily,
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                                Spacer(Modifier.height(7.dp))
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(6.dp)
-                                        .clip(CircleShape)
-                                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth(progress)
-                                            .fillMaxHeight()
-                                            .clip(CircleShape)
-                                            .background(style.iconColor)
-                                    )
-                                }
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(if (currentType == ExpenseRepository.TYPE_EXPENSE) "支出排行" else "收入排行",
+                    fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.weight(1f))
+                Text("点击分类查看明细", fontSize = 12.sp, color = colors.onSurfaceVariant)
+            }
+            data.rankings.forEach { item ->
+                val style = resolveCategoryVisual(item.category, item.iconResId)
+                Row(Modifier.fillMaxWidth().clickable { selected = item }.padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    CategoryBadge(categoryName = item.category, iconResId = item.iconResId,
+                        size = 34.dp, iconSize = 18.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(Modifier.weight(1f).padding(end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(item.category, Modifier.weight(1f, fill = false),
+                                    fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(String.format(java.util.Locale.CHINA, "  %.1f%%", item.percentage), fontSize = 12.sp,
+                                    color = colors.onSurfaceVariant)
                             }
+                            Text("¥" + formatAmountWithComma(item.amount), fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold, fontFamily = AmountFontFamily)
+                        }
+                        Spacer(Modifier.height(5.dp))
+                        Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(colors.surfaceVariant)) {
+                            Box(Modifier.fillMaxWidth((item.percentage / 100).toFloat().coerceIn(0f, 1f))
+                                .fillMaxHeight().background(style.iconColor))
                         }
                     }
-                    if (index != data.rankings.size - 1) {
-                        HorizontalDivider(
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                        )
+                }
+            }
+        }
+    }
+    selected?.let { CategorySheet(it, data.periodLabel) { selected = null } }
+}
+
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun CategorySheet(item: ExpenseRepository.RankingItemModel, period: String, dismiss: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val date = remember { java.text.SimpleDateFormat("MM月dd日 HH:mm", java.util.Locale.CHINA) }
+    ModalBottomSheet(onDismissRequest = dismiss) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
+            Text(period, color = colors.onSurfaceVariant, fontSize = 13.sp)
+            Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("${item.category} · ${item.records.size} 笔", Modifier.weight(1f),
+                    fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                Text("¥" + formatAmountWithComma(item.amount), fontSize = 20.sp,
+                    fontFamily = AmountFontFamily, fontWeight = FontWeight.Bold)
+            }
+            LazyColumn(Modifier.heightIn(max = 420.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
+                items(item.records, key = { it.id }) { record ->
+                    HorizontalDivider(color = colors.outlineVariant)
+                    Row(Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f).padding(end = 10.dp)) {
+                            Text(record.note?.takeIf(String::isNotBlank) ?: item.category,
+                                fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(listOfNotNull(record.date?.let { date.format(it) },
+                                record.accountName?.takeIf(String::isNotBlank)).joinToString(" · "),
+                                fontSize = 12.sp, color = colors.onSurfaceVariant)
+                        }
+                        Text("¥" + formatAmountWithComma(record.amount), fontFamily = AmountFontFamily)
                     }
                 }
             }

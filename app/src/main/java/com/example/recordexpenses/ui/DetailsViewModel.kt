@@ -7,6 +7,10 @@ import com.example.recordexpenses.model.Expense
 import java.util.function.Consumer
 
 class DetailsViewModel(private val repository: ExpenseRepository) : ViewModel() {
+    fun loadAccountNames(ledgerId: Long, loaded: (List<String>) -> Unit) {
+        launchIo(Consumer { android.util.Log.w("Details", "Account choices unavailable", it) },
+            { repository.getAccountNames(ledgerId) }) { loaded(it) }
+    }
 
     fun loadMonth(
         year: Int,

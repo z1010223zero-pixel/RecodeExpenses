@@ -23,7 +23,7 @@ import com.example.recordexpenses.ui.DetailsViewModel
 import com.example.recordexpenses.ui.details.DetailsScreen
 import com.example.recordexpenses.ui.details.ExpenseDetailUi
 import com.example.recordexpenses.ui.details.ExpenseEditorState
-import com.example.recordexpenses.ui.details.groupDetailsRows
+
 import com.example.recordexpenses.ui.record.formatAmountTextForDisplay
 import com.example.recordexpenses.ui.theme.RecordExpensesTheme
 import com.example.recordexpenses.widget.QuickRecordWidgetProvider
@@ -39,7 +39,24 @@ class DetailsFragment : Fragment() {
     private var profileStore: ProfileStore? = null
 
     private var selectedYear by mutableIntStateOf(0)
+    private val billLauncher = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val data = result.data ?: return@registerForActivityResult
+        if (result.resultCode != android.app.Activity.RESULT_OK) return@registerForActivityResult
+        val month = data.getIntExtra(BillActivity.MONTH, -1)
+        if (month !in 0..11) return@registerForActivityResult
+        selectedYear = data.getIntExtra(BillActivity.YEAR, selectedYear)
+        selectedMonth = month
+        refresh()
+    }
     private var selectedMonth by mutableIntStateOf(0)
+
+    internal fun chartMonthOffset(): Int {
+        val now = Calendar.getInstance()
+        return ((selectedYear - now[Calendar.YEAR]) * 12 + selectedMonth - now[Calendar.MONTH])
+            .coerceAtMost(0)
+    }
     private var refreshGeneration = 0
 
     private var income by mutableStateOf(0.0)
@@ -55,7 +72,9 @@ class DetailsFragment : Fragment() {
     private var searchVisible by mutableStateOf(false)
     private var searchKeyword by mutableStateOf("")
     private var allLedgerExpenses by mutableStateOf<List<Expense>?>(null)
-    private var loadingAllForSearch = false
+    private var searchGeneration by mutableStateOf(0)
+    private var searchRequest = 0
+    private var searchFailed by mutableStateOf(false)
     private var ledgerPickerVisible by mutableStateOf(false)
     private var budgetDialogVisible by mutableStateOf(false)
     private var editorState by mutableStateOf<ExpenseEditorState?>(null)
@@ -90,17 +109,16 @@ class DetailsFragment : Fragment() {
         return ComposeView(requireContext()).apply {
             setContent {
                 RecordExpensesTheme {
-                    androidx.compose.runtime.LaunchedEffect(searchKeyword, activeLedgerId, expenses) {
-                        if (searchKeyword.isNotBlank() && allLedgerExpenses == null && !loadingAllForSearch) {
-                            loadingAllForSearch = true
-                            val ledgerSnapshot = activeLedgerId
-                            viewModel?.loadAllExpenses(ledgerSnapshot, { list ->
-                                loadingAllForSearch = false
-                                if (activeLedgerId == ledgerSnapshot) {
-                                    allLedgerExpenses = list
-                                }
+                    val searching = searchKeyword.isNotBlank()
+                    androidx.compose.runtime.LaunchedEffect(searching, searchGeneration) {
+                        if (searching && allLedgerExpenses == null) {
+                            val generation = searchGeneration
+                            val request = ++searchRequest
+                            searchFailed = false
+                            viewModel?.loadAllExpenses(activeLedgerId, { list ->
+                                if (generation == searchGeneration && request == searchRequest) allLedgerExpenses = list
                             }, {
-                                loadingAllForSearch = false
+                                if (generation == searchGeneration && request == searchRequest) searchFailed = true
                             })
                         }
                     }
@@ -109,7 +127,7 @@ class DetailsFragment : Fragment() {
                         if (kw.isEmpty()) {
                             expenses
                         } else {
-                            val source = allLedgerExpenses ?: expenses
+                            val source = allLedgerExpenses.orEmpty()
                             source.filter { item ->
                                 val group = com.example.recordexpenses.domain.CategoryHierarchy.groupOf(
                                     item.category, item.type
@@ -122,9 +140,6 @@ class DetailsFragment : Fragment() {
                                     String.format(Locale.US, "%.2f", item.amount).contains(kw)
                             }
                         }
-                    }
-                    val groupedRows = androidx.compose.runtime.remember(filteredExpenses) {
-                        groupDetailsRows(filteredExpenses)
                     }
                     DetailsScreen(
                             year = selectedYear,
@@ -140,7 +155,10 @@ class DetailsFragment : Fragment() {
                             budgetDialogVisible = budgetDialogVisible,
                             searchVisible = searchVisible,
                             searchKeyword = searchKeyword,
-                            rows = groupedRows,
+                            entries = filteredExpenses,
+                            searchPending = searching && allLedgerExpenses == null,
+                            searchFailed = searchFailed,
+                            retrySearch = { searchGeneration++ },
                             editorState = editorState,
                             detail = detailState,
                             actionsExpense = actionsExpense,
@@ -159,7 +177,10 @@ class DetailsFragment : Fragment() {
                             onDismissBudgetDialog = { budgetDialogVisible = false },
                             onSaveBudget = ::saveMonthlyBudget,
                             onToggleVisibility = ::toggleAmountsHidden,
-                            onOpenBill = { startActivity(Intent(requireContext(), BillActivity::class.java)) },
+                            onOpenBill = {
+                                billLauncher.launch(Intent(requireContext(), BillActivity::class.java)
+                                    .putExtra(BillActivity.YEAR, selectedYear))
+                            },
                             onOpenCharts = {
                                 val openCharts = Intent(requireContext(), NavigationActivity::class.java)
                                 openCharts.addFlags(
@@ -168,8 +189,11 @@ class DetailsFragment : Fragment() {
                                 startActivity(openCharts)
                             },
                             onOpenRecord = { startActivity(Intent(requireContext(), RecordActivity::class.java)) },
+                            onRecordDate = { time ->
+                                startActivity(RecordActivity.datedIntent(requireContext(), time, activeLedgerId))
+                            },
                             onToggleSearch = {
-                                searchVisible = !searchVisible
+                                searchVisible = !(searchVisible || searchKeyword.isNotBlank())
                                 if (!searchVisible) {
                                     searchKeyword = ""
                                 }
@@ -205,6 +229,9 @@ class DetailsFragment : Fragment() {
                                     0 -> showExpenseDetail(target)
                                     1 -> showEditExpenseDialog(target)
                                     2 -> deleteTarget = target
+                                    3 -> com.example.recordexpenses.domain.RepeatEntry.from(target, activeLedgerId)?.let {
+                                        startActivity(RecordActivity.repeatIntent(requireContext(), it))
+                                    }
                                 }
                             },
                             onDeleteDismiss = { deleteTarget = null },
@@ -243,6 +270,7 @@ class DetailsFragment : Fragment() {
             monthlyBudget = overview.monthlyBudget
             expenses = overview.expenses
             allLedgerExpenses = null
+            searchGeneration++
             activeLedgerId = overview.activeLedgerId
             activeLedgerName = overview.activeLedgerName
             ledgers = overview.ledgers
@@ -370,8 +398,12 @@ class DetailsFragment : Fragment() {
                 initialDate = expense.date ?: Date(),
                 initialNote = expense.note ?: "",
                 initialTags = expense.tags ?: "",
-                initialAccountName = expense.accountName?.takeIf { it.isNotBlank() } ?: "微信"
+                initialAccountName = expense.accountName.orEmpty()
         )
+        val editor = editorState ?: return
+        viewModel?.loadAccountNames(expense.ledgerId) { names ->
+            if (editorState === editor) editor.appendAccounts(names)
+        }
     }
 
     private fun onLoadCategoriesFailed(error: Throwable) {

@@ -31,6 +31,18 @@ import com.example.recordexpenses.ui.theme.AmountFontFamily
 /** 金额整数位上限（不含小数），防止无限追加产生超出业务语义的天文数字。 */
 private const val MAX_INTEGER_DIGITS = 12
 
+internal fun enterAmountKey(input: String, key: String): String {
+    val start = input.lastIndexOfAny(charArrayOf('+', '-')) + 1
+    if (key == "+" || key == "-") {
+        return when {
+            start == input.length -> input.dropLast(1) + key
+            input.length >= 120 -> input
+            else -> input + key
+        }
+    }
+    return input.take(start) + appendAmountValue(input.substring(start).ifEmpty { "0" }, key)
+}
+
 /** 金额输入规则：追加按键内容（小数点去重、整数位 0 覆盖、整数位封顶、最多两位小数）。 */
 fun appendAmountValue(current: String, value: String): String {
     if (value == ".") {
@@ -160,6 +172,32 @@ fun AmountKeypad(
                 bold = true,
                 onClick = onDone
             )
+        }
+    }
+}
+
+@Composable
+internal fun CalculationKeypad(onKey: (String) -> Unit, onDelete: () -> Unit, onDone: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Column(
+        Modifier.fillMaxWidth().background(colors.background).padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        listOf(listOf("7", "8", "9", "⌫"), listOf("4", "5", "6", "+"),
+            listOf("1", "2", "3", "-"), listOf(".", "0", "00", "=")).forEach { keys ->
+            Row(Modifier.fillMaxWidth().height(49.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                keys.forEach { key ->
+                    val cell = Modifier.weight(1f)
+                    when (key) {
+                        "=" -> KeyCell(stringResource(R.string.done), colors.primaryContainer,
+                            colors.onPrimaryContainer, cell, bold = true, onClick = onDone)
+                        "⌫" -> KeyCell(key, colors.surfaceVariant, colors.onSurface, cell, onClick = onDelete)
+                        "+", "-" -> KeyCell(if (key == "-") "−" else key, colors.primaryContainer.copy(alpha = .36f),
+                            colors.onSurface, cell, isNumber = true) { onKey(key) }
+                        else -> KeyCell(key, colors.surface, colors.onSurface, cell, isNumber = true) { onKey(key) }
+                    }
+                }
+            }
         }
     }
 }
