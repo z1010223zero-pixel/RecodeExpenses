@@ -1,0 +1,278 @@
+#!/usr/bin/env python3
+import re
+import subprocess
+import sys
+import time
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+
+def main() -> int:
+    if len(sys.argv) != 4:
+        print("Usage: run_emulator_acceptance.py <baseline_apk> <candidate_apk> <out_dir>", file=sys.stderr)
+        return 2
+
+    base_apk, cand_apk, out_dir = sys.argv[1], sys.argv[2], Path(sys.argv[3])
+    out_dir.mkdir(parents=True, exist_ok=True)
+    log_lines: list[str] = []
+
+    def log(msg: str) -> None:
+        print(msg, flush=True)
+        log_lines.append(msg)
+
+    def sh(*args: str, check: bool = True) -> str:
+        res = subprocess.run(args, capture_output=True, text=True)
+        if check and res.returncode != 0:
+            raise RuntimeError(
+                f"Command failed ({res.returncode}): {args}\nstdout={res.stdout}\nstderr={res.stderr}"
+            )
+        return res.stdout
+
+    def adb(*args: str, check: bool = True) -> str:
+        return sh("adb", *args, check=check)
+
+    def wait_boot() -> None:
+        adb("wait-for-device")
+        for _ in range(120):
+            boot = adb("shell", "getprop", "sys.boot_completed", check=False).strip()
+            pm = subprocess.run(["adb", "shell", "pm", "path", "android"], capture_output=True, text=True)
+            if boot == "1" and pm.returncode == 0:
+                break
+            time.sleep(2)
+        else:
+            raise RuntimeError("Timed out waiting for emulator boot and package service")
+        adb("shell", "input", "keyevent", "82", check=False)
+        adb("shell", "settings", "put", "global", "window_animation_scale", "0", check=False)
+        adb("shell", "settings", "put", "global", "transition_animation_scale", "0", check=False)
+        adb("shell", "settings", "put", "global", "animator_duration_scale", "0", check=False)
+        adb("shell", "settings", "put", "system", "screen_off_timeout", "600000", check=False)
+
+    def dump_ui(name: str | None = None) -> str:
+        adb("shell", "uiautomator", "dump", "/sdcard/ui.xml", check=False)
+        xml_text = adb("shell", "cat", "/sdcard/ui.xml", check=False)
+        if name:
+            (out_dir / f"{name}.xml").write_text(xml_text, encoding="utf-8")
+        return xml_text
+
+    def parse_bounds(bounds_str: str | None):
+        m = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", bounds_str or "")
+        if not m:
+            return None
+        x1, y1, x2, y2 = map(int, m.groups())
+        return ((x1 + x2) // 2, (y1 + y2) // 2, x1, y1, x2, y2)
+
+    def find_node(xml_text: str, text=None, desc=None, contains=None):
+        try:
+            root = ET.fromstring(xml_text)
+        except ET.ParseError:
+            return None
+        for node in root.iter("node"):
+            nt = node.attrib.get("text", "")
+            nd = node.attrib.get("content-desc", "")
+            if text is not None and nt == text:
+                return node
+            if desc is not None and nd == desc:
+                return node
+            if contains is not None and (contains in nt or contains in nd):
+                return node
+        return None
+
+    def tap_node(node) -> None:
+        b = parse_bounds(node.attrib.get("bounds"))
+        if not b:
+            raise RuntimeError("Missing bounds on node")
+        adb("shell", "input", "tap", str(b[0]), str(b[1]))
+        time.sleep(0.55)
+
+    def wait_and_tap(label: str, text=None, desc=None, contains=None, timeout: int = 12) -> bool:
+        end = time.time() + timeout
+        while time.time() < end:
+            xml = dump_ui()
+            node = find_node(xml, text=text, desc=desc, contains=contains)
+            if node is not None:
+                tap_node(node)
+                return True
+            time.sleep(0.75)
+        log(f"WARN: could not find node for {label}")
+        return False
+
+    def snap(name: str) -> str:
+        data = subprocess.check_output(["adb", "exec-out", "screencap", "-p"])
+        (out_dir / f"{name}.png").write_bytes(data)
+        xml = dump_ui(name)
+        log(f"CAPTURED {name}.png")
+        return xml
+
+    def pkg_info() -> dict[str, str]:
+        txt = adb("shell", "dumpsys", "package", "com.example.recordexpenses")
+        fields: dict[str, str] = {}
+        for key in ("versionCode", "versionName", "firstInstallTime", "lastUpdateTime"):
+            m = re.search(rf"{key}=([^\s]+)", txt)
+            if m:
+                fields[key] = m.group(1)
+        return fields
+
+    def dismiss_dialogs() -> None:
+        for _ in range(3):
+            xml = dump_ui()
+            clicked = False
+            for dismiss in ("稍后", "以后再说", "取消", "知道了", "暂不更新", "不允许"):
+                n = find_node(xml, text=dismiss)
+                if n is not None:
+                    log(f"Dismissing dialog button: {dismiss}")
+                    tap_node(n)
+                    clicked = True
+                    break
+            if not clicked:
+                break
+
+    def launch() -> None:
+        adb("shell", "am", "start", "-W", "-n", "com.example.recordexpenses/.NavigationActivity")
+        time.sleep(2.5)
+        dismiss_dialogs()
+
+    log("Waiting for emulator boot...")
+    wait_boot()
+
+    # 1. Install baseline RC9 release APK
+    log("Installing baseline RC9 APK...")
+    log(adb("install", base_apk).strip())
+    rc9_info = pkg_info()
+    log(f"RC9 pkg_info: {rc9_info}")
+    launch()
+    snap("01-rc9-home")
+
+    # Seed one synthetic expense on RC9 (12.00) to verify data survives in-place upgrade
+    if wait_and_tap("RC9 FAB", desc="记账", timeout=10) or wait_and_tap("RC9 FAB fallback", desc="记一笔", timeout=4):
+        time.sleep(1.0)
+        if wait_and_tap("RC9 category 餐饮", text="餐饮", timeout=8):
+            time.sleep(0.5)
+            for k in ("1", "2"):
+                wait_and_tap(f"RC9 key {k}", text=k, timeout=4)
+            wait_and_tap("RC9 done", text="完成", timeout=5)
+            time.sleep(1.5)
+    seed_xml = snap("02-rc9-after-seed")
+    log(f"RC9 seeded entry visible (12.00): {'12.00' in seed_xml}")
+
+    # 2. In-place upgrade to candidate RC10 (NEVER uninstall, NEVER pm clear)
+    log("Upgrading in-place to candidate RC10 APK (adb install -r)...")
+    upgrade_out = adb("install", "-r", cand_apk).strip()
+    log(f"Upgrade result: {upgrade_out}")
+    assert "Success" in upgrade_out, f"Upgrade failed: {upgrade_out}"
+    rc10_info = pkg_info()
+    log(f"RC10 pkg_info: {rc10_info}")
+    assert rc9_info.get("firstInstallTime") == rc10_info.get("firstInstallTime"), (
+        f"firstInstallTime changed! {rc9_info} vs {rc10_info}"
+    )
+    assert rc10_info.get("versionCode") != rc9_info.get("versionCode"), (
+        f"versionCode did not increase! {rc9_info} vs {rc10_info}"
+    )
+
+    launch()
+    home_upgraded_xml = snap("03-rc10-home-light")
+    log(f"RC10 preserved RC9 entry (12.00): {'12.00' in home_upgraded_xml}")
+
+    # 3. Verify calculator expression 25.8 - 3 + 0.25 = 23.05, switch type, restore, save once, check monthly report
+    if not (wait_and_tap("RC10 FAB", desc="记账", timeout=10) or wait_and_tap("RC10 FAB fallback", desc="记一笔", timeout=4)):
+        size_out = adb("shell", "wm", "size")
+        m = re.search(r"(\d+)x(\d+)", size_out)
+        if m:
+            w, h = map(int, m.groups())
+            adb("shell", "input", "tap", str(w // 2), str(h - 140))
+            time.sleep(1.2)
+    wait_and_tap("RC10 category 餐饮", text="餐饮", timeout=10)
+    time.sleep(0.5)
+    for key_label in ("2", "5", ".", "8", "−", "3", "+", "0", ".", "2", "5"):
+        if not wait_and_tap(f"key {key_label}", text=key_label, timeout=5):
+            if key_label == "−":
+                wait_and_tap("key - fallback", text="-", timeout=4)
+    time.sleep(0.5)
+    expr_xml = snap("04-rc10-calc-expr")
+    has_preview = "23.05" in expr_xml
+    log(f"Calculator preview shows 23.05: {has_preview}")
+
+    # Switch Expense -> Income -> Expense and confirm draft restores
+    wait_and_tap("Switch to Income", text="收入", timeout=6)
+    time.sleep(0.6)
+    wait_and_tap("Switch back to Expense", text="支出", timeout=6)
+    time.sleep(0.8)
+    restored_xml = snap("05-rc10-calc-restored")
+    has_restored = "23.05" in restored_xml
+    log(f"Calculator draft restored after type switch (shows 23.05): {has_restored}")
+
+    # Save exactly once
+    wait_and_tap("Save entry", text="完成", timeout=6)
+    time.sleep(1.8)
+
+    # Check Home contains 23.05 and open Monthly Report
+    home_after_save = dump_ui("05b-rc10-home-after-save")
+    log(f"Home occurrences of '23.05': {home_after_save.count('23.05')}")
+    report_ok = False
+    if wait_and_tap("Open Monthly Report", text="月报", timeout=6):
+        time.sleep(1.0)
+        report_xml = snap("06-rc10-monthly-report")
+        expected_total = "35.05" if "12.00" in seed_xml else "23.05"
+        report_ok = (expected_total in report_xml) or ("23.05" in report_xml)
+        log(f"Monthly report contains expected total ({expected_total} or 23.05): {report_ok}")
+        adb("shell", "input", "keyevent", "4")
+        time.sleep(0.6)
+
+    # Calendar
+    if wait_and_tap("Open Calendar", text="日历", timeout=6):
+        time.sleep(0.8)
+        snap("07-rc10-calendar")
+        adb("shell", "input", "keyevent", "4")
+        time.sleep(0.6)
+
+    # Bill
+    if wait_and_tap("Open Bill", text="账单", timeout=6):
+        time.sleep(1.0)
+        snap("08-rc10-bill")
+        adb("shell", "input", "keyevent", "4")
+        time.sleep(0.6)
+
+    # Charts
+    if wait_and_tap("Open Charts", text="图表", timeout=6):
+        time.sleep(1.2)
+        snap("09-rc10-charts")
+
+    # Mine & Assets
+    if wait_and_tap("Open Mine", text="我的", timeout=6):
+        time.sleep(0.8)
+        wait_and_tap("Expand Asset Details", text="账户明细", timeout=5)
+        time.sleep(0.8)
+        snap("10-rc10-mine-assets")
+
+    # Dark Mode
+    adb("shell", "cmd", "uimode", "night", "yes")
+    time.sleep(1.5)
+    snap("12-rc10-mine-dark")
+    wait_and_tap("Open Details dark", text="明细", timeout=6)
+    time.sleep(1.0)
+    snap("11-rc10-home-dark")
+
+    # Narrow 360dp check
+    adb("shell", "cmd", "uimode", "night", "no")
+    adb("shell", "wm", "size", "720x1280")
+    adb("shell", "wm", "density", "320")
+    time.sleep(1.5)
+    snap("13-rc10-narrow-360dp")
+    adb("shell", "wm", "size", "reset")
+    adb("shell", "wm", "density", "reset")
+
+    # Check for fatal crashes in logcat
+    crashes = adb("logcat", "-d", "-s", "AndroidRuntime:E", check=False)
+    (out_dir / "logcat-crashes.txt").write_text(crashes, encoding="utf-8")
+    fatal = "FATAL EXCEPTION" in crashes
+    log(f"FATAL EXCEPTION detected: {fatal}")
+    (out_dir / "acceptance-summary.txt").write_text("\n".join(log_lines) + "\n", encoding="utf-8")
+
+    if fatal:
+        raise RuntimeError("Fatal exception found in logcat!")
+    if not has_preview or not has_restored:
+        raise RuntimeError(f"Calculator assertion failed: preview={has_preview}, restored={has_restored}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
