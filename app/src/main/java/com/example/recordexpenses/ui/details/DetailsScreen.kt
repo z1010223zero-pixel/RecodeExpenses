@@ -573,31 +573,32 @@ private fun DetailsHeader(
     val searching = searchVisible || searchKeyword.isNotBlank()
     Column(Modifier.fillMaxWidth().background(
         Brush.verticalGradient(listOf(colors.primaryContainer, colors.primaryContainer.copy(alpha = .68f)))
-    ).padding(horizontal = 16.dp)) {
+    ).padding(horizontal = 12.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f).clickable(onClick = onOpenLedgerPicker).padding(vertical = 12.dp),
+            Row(Modifier.weight(1f).clickable(onClick = onOpenLedgerPicker).padding(vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.AccountBalanceWallet, null, tint = ink, modifier = Modifier.size(20.dp))
-                Text(activeLedgerName, Modifier.weight(1f, fill = false).padding(start = 6.dp),
-                    color = ink, fontWeight = FontWeight.Bold, fontSize = 17.sp,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Icon(Icons.Outlined.ArrowDropDown, null, tint = ink)
+                Icon(Icons.Outlined.AccountBalanceWallet, null, tint = ink, modifier = Modifier.size(18.dp))
+                Text(activeLedgerName, Modifier.weight(1f, fill = false).padding(start = 5.dp),
+                    color = ink, fontWeight = FontWeight.Bold, fontSize = 15.sp,
+                    maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                Icon(Icons.Outlined.ArrowDropDown, null, tint = ink, modifier = Modifier.size(18.dp))
             }
             if (!searching) {
-                Row(Modifier.clickable(onClick = onSelectMonth).padding(vertical = 12.dp),
+                Row(Modifier.clickable(onClick = onSelectMonth).padding(horizontal = 4.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(R.string.details_month_title, year, month + 1),
-                        color = ink, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                    Icon(Icons.Outlined.ArrowDropDown, null, tint = ink, modifier = Modifier.size(18.dp))
+                        color = ink, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                        maxLines = 1, softWrap = false)
+                    Icon(Icons.Outlined.ArrowDropDown, null, tint = ink, modifier = Modifier.size(16.dp))
                 }
             }
-            IconButton(onClick = onToggleVisibility) {
+            IconButton(onClick = onToggleVisibility, modifier = Modifier.size(36.dp)) {
                 Icon(if (amountsHidden) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                    stringResource(R.string.toggle_amount_visibility), tint = ink)
+                    stringResource(R.string.toggle_amount_visibility), tint = ink, modifier = Modifier.size(20.dp))
             }
-            IconButton(onClick = onToggleSearch) {
+            IconButton(onClick = onToggleSearch, modifier = Modifier.size(36.dp)) {
                 Icon(if (searching) Icons.Outlined.Close else Icons.Outlined.Search,
-                    if (searching) "退出搜索" else "搜索全部月份", tint = ink)
+                    if (searching) "退出搜索" else "搜索全部月份", tint = ink, modifier = Modifier.size(20.dp))
             }
         }
         if (searching) {

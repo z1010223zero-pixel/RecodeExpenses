@@ -417,10 +417,16 @@ public class ExpenseRepository {
     public static class ChartPoint {
         public final String label;
         public final double amount;
+        public final int count;
 
         public ChartPoint(String label, double amount) {
+            this(label, amount, 0);
+        }
+
+        public ChartPoint(String label, double amount, int count) {
             this.label = label;
             this.amount = amount;
+            this.count = count;
         }
     }
 
