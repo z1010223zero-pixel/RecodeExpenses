@@ -1,0 +1,361 @@
+name: Release Acceptance
+
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_tag:
+        description: "Candidate release tag (e.g. v1.3.0-rc10)"
+        required: true
+        default: "v1.3.0-rc10"
+      apk_source:
+        description: "Where to download the candidate release APK"
+        type: choice
+        options:
+          - draft_release
+          - published_release
+          - workflow_artifact
+        default: draft_release
+      baseline_tag:
+        description: "Baseline release tag for in-place upgrade test"
+        required: true
+        default: "v1.3.0-rc9"
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  emulator-acceptance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Download baseline and candidate APKs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_TAG: ${{ inputs.candidate_tag }}
+          BASELINE_TAG: ${{ inputs.baseline_tag }}
+          APK_SOURCE: ${{ inputs.apk_source }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/acceptance/baseline /tmp/acceptance/candidate /tmp/acceptance/out
+          gh release download "$BASELINE_TAG" -R "$GITHUB_REPOSITORY" \
+            -p "RecordExpenses-${BASELINE_TAG}-release.apk" \
+            -D /tmp/acceptance/baseline
+          if [ "$APK_SOURCE" = "workflow_artifact" ]; then
+            run_id="$(gh run list -R "$GITHUB_REPOSITORY" -w release.yml --limit 10 --json databaseId,headBranch,conclusion \
+              -q "[.[] | select(.headBranch == \"${CANDIDATE_TAG}\" and .conclusion == \"success\")][0].databaseId")"
+            test -n "$run_id"
+            gh run download "$run_id" -R "$GITHUB_REPOSITORY" \
+              -n "release-dist-${CANDIDATE_TAG}" \
+              -D /tmp/acceptance/candidate
+          else
+            is_draft="$(gh release view "$CANDIDATE_TAG" -R "$GITHUB_REPOSITORY" --json isDraft -q '.isDraft')"
+            echo "Candidate release isDraft=$is_draft (requested source=$APK_SOURCE)"
+            if [ "$APK_SOURCE" = "published_release" ] && [ "$is_draft" != "false" ]; then
+              echo "ERROR: Expected published release, but $CANDIDATE_TAG is still a draft" >&2
+              exit 1
+            fi
+            gh release download "$CANDIDATE_TAG" -R "$GITHUB_REPOSITORY" \
+              -p "RecordExpenses-${CANDIDATE_TAG}-release.apk" \
+              -p "SHA256SUMS.txt" \
+              -D /tmp/acceptance/candidate
+          fi
+          ls -lh /tmp/acceptance/baseline /tmp/acceptance/candidate
+
+      - name: Verify checksum, signature, and badging
+        env:
+          CANDIDATE_TAG: ${{ inputs.candidate_tag }}
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          apksigner_bin="$(command -v apksigner || find -L "$sdk_root/build-tools" -maxdepth 2 -name apksigner | sort -V | tail -n 1)"
+          aapt2_bin="$(command -v aapt2 || find -L "$sdk_root/build-tools" -maxdepth 2 -name aapt2 | sort -V | tail -n 1)"
+          cand_apk="/tmp/acceptance/candidate/RecordExpenses-${CANDIDATE_TAG}-release.apk"
+          (
+            cd /tmp/acceptance/candidate
+            grep "RecordExpenses-${CANDIDATE_TAG}-release.apk" SHA256SUMS.txt > check.txt
+            sha256sum -c check.txt
+          ) | tee /tmp/acceptance/out/sha256-check.txt
+          "$apksigner_bin" verify --verbose --print-certs "$cand_apk" | tee /tmp/acceptance/out/apksigner-check.txt
+          expected_cert="7de5d70c4322679acb03dddec35830beec6775d30b1195ed2cbba5f4dd6b47e4"
+          tr '[:upper:]' '[:lower:]' < /tmp/acceptance/out/apksigner-check.txt | grep -q "$expected_cert"
+          "$aapt2_bin" dump badging "$cand_apk" > /tmp/acceptance/out/badging-full.txt
+          head -n 5 /tmp/acceptance/out/badging-full.txt | tee /tmp/acceptance/out/badging-check.txt
+          grep -q "name='com.example.recordexpenses'" /tmp/acceptance/out/badging-check.txt
+          expected_ver="${CANDIDATE_TAG#v}"
+          grep -q "versionName='${expected_ver}'" /tmp/acceptance/out/badging-check.txt
+
+      - name: Enable emulator acceleration
+        run: sudo setfacl -m "u:$(whoami):rw" /dev/kvm
+
+      - name: Run upgrade and UI smoke acceptance on emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          script: |
+            set -euo pipefail
+            OUT="/tmp/acceptance/out"
+            BASE_APK="/tmp/acceptance/baseline/RecordExpenses-${{ inputs.baseline_tag }}-release.apk"
+            CAND_APK="/tmp/acceptance/candidate/RecordExpenses-${{ inputs.candidate_tag }}-release.apk"
+            adb wait-for-device
+            attempt=0
+            until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r\n')" = "1" ] && adb shell pm path android >/dev/null 2>&1; do
+              attempt=$((attempt + 1))
+              if [ "$attempt" -ge 120 ]; then echo "Timed out waiting for emulator boot" >&2; exit 1; fi
+              sleep 2
+            done
+            adb shell input keyevent 82
+            adb shell settings put global window_animation_scale 0
+            adb shell settings put global transition_animation_scale 0
+            adb shell settings put global animator_duration_scale 0
+            adb shell settings put system screen_off_timeout 600000
+
+            python3 - "$BASE_APK" "$CAND_APK" "$OUT" <<'PY'
+            import re, subprocess, sys, time, xml.etree.ElementTree as ET
+            from pathlib import Path
+
+            base_apk, cand_apk, out_dir = sys.argv[1], sys.argv[2], Path(sys.argv[3])
+            out_dir.mkdir(parents=True, exist_ok=True)
+            log_lines = []
+
+            def log(msg):
+                print(msg, flush=True)
+                log_lines.append(msg)
+
+            def sh(*args, check=True):
+                res = subprocess.run(args, capture_output=True, text=True)
+                if check and res.returncode != 0:
+                    raise RuntimeError(f"Command failed ({res.returncode}): {args}\nstdout={res.stdout}\nstderr={res.stderr}")
+                return res.stdout
+
+            def adb(*args, check=True):
+                return sh("adb", *args, check=check)
+
+            def dump_ui(name=None):
+                adb("shell", "uiautomator", "dump", "/sdcard/ui.xml", check=False)
+                xml_text = adb("shell", "cat", "/sdcard/ui.xml", check=False)
+                if name:
+                    (out_dir / f"{name}.xml").write_text(xml_text, encoding="utf-8")
+                return xml_text
+
+            def parse_bounds(bounds_str):
+                m = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", bounds_str or "")
+                if not m:
+                    return None
+                x1, y1, x2, y2 = map(int, m.groups())
+                return ((x1 + x2) // 2, (y1 + y2) // 2, x1, y1, x2, y2)
+
+            def find_node(xml_text, text=None, desc=None, contains=None, clickable_only=False):
+                try:
+                    root = ET.fromstring(xml_text)
+                except ET.ParseError:
+                    return None
+                for node in root.iter("node"):
+                    nt = node.attrib.get("text", "")
+                    nd = node.attrib.get("content-desc", "")
+                    if clickable_only and node.attrib.get("clickable") != "true":
+                        continue
+                    if text is not None and nt == text:
+                        return node
+                    if desc is not None and nd == desc:
+                        return node
+                    if contains is not None and (contains in nt or contains in nd):
+                        return node
+                return None
+
+            def tap_node(node):
+                b = parse_bounds(node.attrib.get("bounds"))
+                if not b:
+                    raise RuntimeError("Missing bounds on node")
+                adb("shell", "input", "tap", str(b[0]), str(b[1]))
+                time.sleep(0.6)
+
+            def wait_and_tap(label, text=None, desc=None, contains=None, timeout=12):
+                end = time.time() + timeout
+                while time.time() < end:
+                    xml = dump_ui()
+                    node = find_node(xml, text=text, desc=desc, contains=contains)
+                    if node is not None:
+                        tap_node(node)
+                        return True
+                    time.sleep(0.8)
+                log(f"WARN: could not find node for {label}")
+                return False
+
+            def snap(name):
+                data = subprocess.check_output(["adb", "exec-out", "screencap", "-p"])
+                (out_dir / f"{name}.png").write_bytes(data)
+                dump_ui(name)
+                log(f"CAPTURED {name}.png")
+
+            def pkg_info():
+                txt = adb("shell", "dumpsys", "package", "com.example.recordexpenses")
+                fields = {}
+                for key in ("versionCode", "versionName", "firstInstallTime", "lastUpdateTime"):
+                    m = re.search(rf"{key}=([^\s]+)", txt)
+                    if m:
+                        fields[key] = m.group(1)
+                return fields
+
+            def launch():
+                adb("shell", "am", "start", "-W", "-n", "com.example.recordexpenses/.NavigationActivity")
+                time.sleep(2.5)
+                # Dismiss any startup update prompt or permission dialog if shown
+                for _ in range(3):
+                    xml = dump_ui()
+                    for dismiss in ("稍后", "以后再说", "取消", "知道了", "暂不更新", "不允许"):
+                        n = find_node(xml, text=dismiss)
+                        if n is not None:
+                            log(f"Dismissing startup dialog: {dismiss}")
+                            tap_node(n)
+                            break
+
+            # 1. Install baseline RC9 release APK
+            log("Installing baseline RC9 APK...")
+            log(adb("install", base_apk).strip())
+            rc9_info = pkg_info()
+            log(f"RC9 pkg_info: {rc9_info}")
+            launch()
+            snap("01-rc9-home")
+
+            # Seed one synthetic expense on RC9 (best-effort UI interaction)
+            if wait_and_tap("RC9 FAB", desc="记一笔") or wait_and_tap("RC9 FAB text", text="记账"):
+                time.sleep(1.0)
+                if wait_and_tap("RC9 category 餐饮", text="餐饮"):
+                    time.sleep(0.5)
+                    for k in ("1", "2"):
+                        wait_and_tap(f"RC9 key {k}", text=k, timeout=3)
+                    wait_and_tap("RC9 done", text="完成", timeout=4)
+                    time.sleep(1.5)
+            snap("02-rc9-after-seed")
+
+            # 2. In-place upgrade to candidate RC10 (NEVER uninstall, NEVER pm clear)
+            log("Upgrading in-place to candidate RC10 APK (adb install -r)...")
+            upgrade_out = adb("install", "-r", cand_apk).strip()
+            log(f"Upgrade result: {upgrade_out}")
+            assert "Success" in upgrade_out, f"Upgrade failed: {upgrade_out}"
+            rc10_info = pkg_info()
+            log(f"RC10 pkg_info: {rc10_info}")
+            assert rc9_info.get("firstInstallTime") == rc10_info.get("firstInstallTime"), \
+                f"firstInstallTime changed! {rc9_info} vs {rc10_info}"
+            assert rc10_info.get("versionCode") != rc9_info.get("versionCode"), \
+                f"versionCode did not increase! {rc9_info} vs {rc10_info}"
+
+            launch()
+            snap("03-rc10-home-light")
+
+            # 3. Verify calculator expression 25.8 - 3 + 0.25 = 23.05, switch type, restore, save once, check monthly report
+            fab_ok = wait_and_tap("RC10 FAB", desc="记一笔") or wait_and_tap("RC10 FAB fallback", contains="记一笔")
+            if not fab_ok:
+                # Fallback: tap bottom-center FAB position
+                size_out = adb("shell", "wm", "size")
+                m = re.search(r"(\d+)x(\d+)", size_out)
+                if m:
+                    w, h = map(int, m.groups())
+                    adb("shell", "input", "tap", str(w // 2), str(h - 140))
+                    time.sleep(1.2)
+            wait_and_tap("RC10 category 餐饮", text="餐饮", timeout=10)
+            time.sleep(0.5)
+            for key_label in ("2", "5", ".", "8", "−", "3", "+", "0", ".", "2", "5"):
+                if not wait_and_tap(f"key {key_label}", text=key_label, timeout=4):
+                    if key_label == "−":
+                        wait_and_tap("key - fallback", text="-", timeout=3)
+            time.sleep(0.5)
+            expr_xml = dump_ui()
+            has_preview = "23.05" in expr_xml
+            log(f"Calculator preview shows 23.05: {has_preview}")
+            snap("04-rc10-calc-expr")
+
+            # Switch Expense -> Income -> Expense and confirm draft restores
+            wait_and_tap("Switch to Income", text="收入", timeout=6)
+            time.sleep(0.6)
+            wait_and_tap("Switch back to Expense", text="支出", timeout=6)
+            time.sleep(0.8)
+            restored_xml = dump_ui()
+            has_restored = "23.05" in restored_xml
+            log(f"Calculator draft restored after type switch (shows 23.05): {has_restored}")
+            snap("05-rc10-calc-restored")
+
+            # Save exactly once
+            wait_and_tap("Save entry", text="完成", timeout=6)
+            time.sleep(1.8)
+
+            # Check Home contains 23.05 and open Monthly Report
+            home_xml = dump_ui()
+            occurrences = home_xml.count("23.05")
+            log(f"Home occurrences of '23.05': {occurrences}")
+            if wait_and_tap("Open Monthly Report", text="月报", timeout=6):
+                time.sleep(1.0)
+                report_xml = dump_ui()
+                log(f"Monthly report contains '23.05': {'23.05' in report_xml}")
+                snap("06-rc10-monthly-report")
+                adb("shell", "input", "keyevent", "4")
+                time.sleep(0.6)
+
+            # Calendar
+            if wait_and_tap("Open Calendar", text="日历", timeout=6):
+                time.sleep(0.8)
+                snap("07-rc10-calendar")
+                adb("shell", "input", "keyevent", "4")
+                time.sleep(0.6)
+
+            # Bill
+            if wait_and_tap("Open Bill", text="账单", timeout=6):
+                time.sleep(1.0)
+                snap("08-rc10-bill")
+                adb("shell", "input", "keyevent", "4")
+                time.sleep(0.6)
+
+            # Charts
+            if wait_and_tap("Open Charts", text="图表", timeout=6):
+                time.sleep(1.2)
+                snap("09-rc10-charts")
+
+            # Mine & Assets
+            if wait_and_tap("Open Mine", text="我的", timeout=6):
+                time.sleep(0.8)
+                wait_and_tap("Expand Asset Details", text="账户明细", timeout=5)
+                time.sleep(0.8)
+                snap("10-rc10-mine-assets")
+
+            # Dark Mode
+            adb("shell", "cmd", "uimode", "night", "yes")
+            time.sleep(1.5)
+            snap("12-rc10-mine-dark")
+            wait_and_tap("Open Details dark", text="明细", timeout=6)
+            time.sleep(1.0)
+            snap("11-rc10-home-dark")
+
+            # Narrow 360dp check
+            adb("shell", "cmd", "uimode", "night", "no")
+            adb("shell", "wm", "size", "720x1280")
+            adb("shell", "wm", "density", "320")
+            time.sleep(1.5)
+            snap("13-rc10-narrow-360dp")
+            adb("shell", "wm", "size", "reset")
+            adb("shell", "wm", "density", "reset")
+
+            # Check for fatal crashes in logcat
+            crashes = adb("logcat", "-d", "-s", "AndroidRuntime:E", check=False)
+            (out_dir / "logcat-crashes.txt").write_text(crashes, encoding="utf-8")
+            fatal = "FATAL EXCEPTION" in crashes
+            log(f"FATAL EXCEPTION detected: {fatal}")
+            (out_dir / "acceptance-summary.txt").write_text("\n".join(log_lines) + "\n", encoding="utf-8")
+            if fatal:
+                raise RuntimeError("Fatal exception found in logcat!")
+            if not has_preview or not has_restored:
+                raise RuntimeError(f"Calculator assertion failed: preview={has_preview}, restored={has_restored}")
+            PY
+
+      - name: Upload emulator acceptance artifacts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: rc10-emulator-acceptance-${{ inputs.apk_source }}
+          path: /tmp/acceptance/out/
+          if-no-files-found: warn

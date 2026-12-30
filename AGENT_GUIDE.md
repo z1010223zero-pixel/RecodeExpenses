@@ -4,7 +4,7 @@
 
 ## 一句话概览
 
-这是一个单模块 Android 原生记账与轻手帐应用（Java 17 数据底座 + Kotlin 业务与 Jetpack Compose Material 3 界面，当前版本 **`1.3.0-rc9`**，`versionCode = 11`）。数据库已演进至 **Room v10**（`amountCents` 整数分 + `asset_openings` 期初余额 + `sync_checkpoint`），异步操作统一收口至 `ViewModel + viewModelScope (launchIo)`，核心业务规则抽离为 `domain/*Policy` 纯逻辑类并配有完整 JVM 单测。
+这是一个单模块 Android 原生记账与轻手帐应用（Java 17 数据底座 + Kotlin 业务与 Jetpack Compose Material 3 界面，当前版本 **`1.3.0-rc10`**，`versionCode = 12`）。数据库已演进至 **Room v10**（`amountCents` 整数分 + `asset_openings` 期初余额 + `sync_checkpoint`），异步操作统一收口至 `ViewModel + viewModelScope (launchIo)`，核心业务规则抽离为 `domain/*Policy` 纯逻辑类并配有完整 JVM 单测。
 
 ## 文档基线
 
@@ -20,7 +20,7 @@
    - 旧文档中提到的 `DetailsScreenController.java`、`ChartsScreenController.java` 及大部分页面业务 XML 布局均已退役。
    - 所有 Activity/Fragment 仅作为生命周期与系统 Launcher（SAF/相册/语音/权限）宿主，实际渲染均在 `ui/<feature>/*Screen.kt` 中完成（桌面微件 `QuickRecordWidgetProvider` 使用 `RemoteViews` + `widget_quick_record.xml`）。
    - `compileSdk 36.1` / `targetSdk 36` / `minSdk 24`；Android 15+ 强制 Edge-to-Edge 适配见 `NavigationActivity`、`styles.xml` 与各 `Screen` 的 `WindowInsets` 避让。
-2. **数据库版本为 `version = 9`（整数分 `amountCents` + 同步基线表 `sync_checkpoint`）**：
+2. **数据库版本为 `version = 10`（整数分 `amountCents` + 账户期初余额 `asset_openings` + 同步基线表 `sync_checkpoint`）**：
    - 位于 [AppDatabase.java](app/src/main/java/com/example/recordexpenses/database/AppDatabase.java) 与 [DatabaseProvider.java](app/src/main/java/com/example/recordexpenses/database/DatabaseProvider.java)。
    - `1 → 9` 迁移链完整：`MIGRATION_8_9` 重建 `expenses` 将旧浮点 `amount` 通过 `MoneyMath.toCents` 按十进制 `HALF_UP` 舍入迁移至 `amountCents`（`INTEGER NOT NULL`），并新建 `sync_checkpoint` 表；`ExpenseDao` 聚合查询统一先按 `SUM(amountCents)` 累加再换算元。
    - `app/schemas/` 下存有 `6.json`、`7.json`、`8.json`、`9.json`，并由 `Migration5To6Test`、`Migration6To7Test`、`Migration7To8Test`、`Migration8To9Test` 校验 Schema 与迁移一致性；`DatabaseMigrationTest` 负责真机/模拟器上的 `1→2→…→9` 端到端迁移验证。

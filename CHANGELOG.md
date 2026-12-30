@@ -1,5 +1,39 @@
 # RecordExpenses Changelog
 
+## v1.3.0-rc10 · 2026-12-30
+
+### English
+
+- **Ledger Dashboard, Calendar, Cross-Month Search & Monthly Spending Report (`9290b09`, `9afe3ff`)**:
+  - Refreshed the home dashboard header with quick links to Bills, Calendar, Budget, Charts, and Monthly Report, plus an `All / Expense / Income` filter bar that recomputes day totals and net cashflow strictly excluding transfers (`type = 2`).
+  - Added cross-month global search across categories, notes, accounts, tags, and amounts with retryable error handling, `LedgerCalendar` (Monday-start grid, per-day entry dots, future-date guard, "Record on this day"), `MonthlyReport` (integer-cent totals, daily bar sparkline, peak day, top-5 category breakdown), and long-press "Record again" (`RepeatEntry`).
+- **Annual/Monthly Bills, Charts Drill-Down & Asset Account History**:
+  - Upgraded `BillScreen` to a horizontally scrollable tabular layout with live privacy-mask refresh, annual-to-monthly navigation, and month-to-home jump.
+  - Upgraded `ChartsScreen` with interactive line-chart point selection, clickable category ranking drill-down (`CategorySheet`), return-to-current-period button, and strict `Locale.CHINA` formatting.
+  - Added `AssetOverview` / `AssetOverviewStore`, `AccountBadge` (dark-mode adaptive contrast), opening balance editor with concurrent-change guard, and `AccountHistory` (last 100 entries per account including incoming transfers on fallback).
+- **Quick-Entry Calculator Keypad & Custom Account Picker**:
+  - Replaced numeric keypad with `CalculationKeypad` supporting live `+/-` expressions (exact `BigDecimal` cents, dirty draft preservation across type switches and process restarts).
+  - Added searchable `AccountPicker` allowing ad-hoc new accounts without shifting existing draft indices; aligned OCR and payment-notification account matching with loaded custom accounts.
+- **Release Gate Hardening**:
+  - Added tag-vs-`versionName` check, authoritative Shanghai signing cert enforcement, `aapt2` badging check, and draft-first release publishing to `.github/workflows/release.yml`; added `.github/workflows/release-acceptance.yml` for isolated KVM emulator upgrade & smoke verification and `scripts/verify_release_candidate.sh`.
+
+### 中文
+
+- **首页收支汇总、账单日历、跨月搜索与消费月报（`9290b09`、`9afe3ff`）**：
+  - 升级首页头部指标区与快捷入口（账单、日历、预算、图表、月报），新增「全部 / 支出 / 收入」筛选栏，实时重算单日小计与净额（严格排除转账 `type = 2`）。
+  - 补齐可重试的跨月全局搜索、`LedgerCalendar`（周一起始月历、收支点阵、未来日期防护、「记到这天」）、`MonthlyReport`（分精度汇总、每日柱图、峰值日与 Top 5 分类占比），以及长按明细「照此记一笔」（`RepeatEntry`）。
+- **年/月账单、图表下钻与账户期初流水**：
+  - `BillScreen` 升级为可横滚表格式收支结余视图（支持隐私隐藏实时刷新、年账单钻取月账单、月账单返回主页对应月份，优化 360dp 窄屏头部排版）。
+  - `ChartsScreen` 支持折线图点选查看金额、点击分类排行打开明细下钻（`CategorySheet`）、「回本期」快捷跳转与显式 `Locale.CHINA` 格式化。
+  - 新增 `AssetOverview` / `AssetOverviewStore`、深浅色自适应 `AccountBadge`、带并发冲突校验的期初余额编辑弹窗及账户流水抽屉（`AccountHistory`，最近 100 笔含默认兜底账户转入）。
+- **加减计算器键盘与可搜索新增账户**：
+  - 记账键盘升级为 `CalculationKeypad`，支持实时 `+`/`−` 算式与精确分求值，切换收支/转账类型及重建后完整保留未完成算式草稿。
+  - 新增可搜索/新建账户选择器 `AccountPicker`（保持已有草稿索引稳定），并将 OCR 与支付通知预填的账户匹配切换为动态账户列表。
+- **发布门禁加固**：
+  - `.github/workflows/release.yml` 增加 tag 与 `versionName` 一致性校验、权威上海签名指纹强校验、`aapt2` badging 核对及 `SHA256SUMS.txt` 自检，并改为默认创建 `draft` 预发布；新增 `.github/workflows/release-acceptance.yml`（隔离模拟器覆盖升级与关键流程冒烟验收）和 `scripts/verify_release_candidate.sh`。
+
+---
+
 ## v1.3.0-rc9 · 2026-12-30
 
 ### English
