@@ -127,16 +127,18 @@ internal fun AssetCards(hidden: Boolean) {
                         Row(Modifier.fillMaxWidth().clickable(enabled = !hidden && !saving) { history = name }
                             .padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                             AccountBadge(name)
-                            Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                            Column(Modifier.weight(1f).padding(start = 8.dp, end = 6.dp)) {
                                 Text(name, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1,
                                     overflow = TextOverflow.Ellipsis)
                                 if (!hidden) Text(book.opening?.cents?.get(name)?.let { "期初 ${yuan(it)}" } ?: "未设期初",
-                                    color = colors.onSurfaceVariant, fontSize = 12.sp)
+                                    color = colors.onSurfaceVariant, fontSize = 11.sp,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             val value = book.accounts[name] ?: 0L
                             Text(if (hidden) mask else yuan(value), fontFamily = AmountFontFamily, fontSize = 15.sp,
                                 fontWeight = FontWeight.Bold, color = if (value < 0 && !hidden) colors.error else colors.onSurface)
-                            if (!hidden) IconButton(onClick = { editing = book to name }, enabled = !saving) {
+                            if (!hidden) IconButton(onClick = { editing = book to name }, enabled = !saving,
+                                modifier = Modifier.size(36.dp)) {
                                 Icon(Icons.Outlined.Edit, "校准${name}余额", Modifier.size(17.dp), tint = colors.onSurfaceVariant)
                             }
                         }
