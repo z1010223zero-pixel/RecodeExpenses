@@ -70,4 +70,33 @@ class AssetOverviewTest {
         assertThrows(ArithmeticException::class.java) { book.withInitial("微信", Long.MAX_VALUE) }
         assertThrows(ArithmeticException::class.java) { book.withInitial("现金", Long.MAX_VALUE) }
     }
+
+    @Test fun calibrateTargetBalanceDerivesOpeningWithoutMutatingMovement() {
+        val before = AssetOverview.from(1, "生活", null, listOf(change("微信", -3505)), 0)
+        val required = before.requiredOpeningForTarget("微信", 100000L)
+        assertEquals(103505L, required)
+        val calibrated = before.withTargetBalance("微信", 100000L)
+        assertEquals(103505L, calibrated.opening!!.cents["微信"])
+        assertEquals(100000L, calibrated.accounts["微信"])
+        assertEquals(100000L, calibrated.total)
+        assertEquals(before.movement, calibrated.movement)
+
+        val negativeTarget = calibrated.withTargetBalance("微信", -5000L)
+        assertEquals(-1495L, negativeTarget.opening!!.cents["微信"])
+        assertEquals(-5000L, negativeTarget.accounts["微信"])
+        assertEquals(before.movement, negativeTarget.movement)
+
+        val zeroMovement = before.withTargetBalance("现金", 2500L)
+        assertEquals(2500L, zeroMovement.opening!!.cents["现金"])
+        assertEquals(2500L, zeroMovement.accounts["现金"])
+    }
+
+    @Test fun calibrateTargetBalanceRejectsOverflow() {
+        val book = AssetOverview.from(1, "生活", null, listOf(change("微信", -10)), 0)
+        assertThrows(ArithmeticException::class.java) { book.withTargetBalance("微信", Long.MAX_VALUE) }
+        assertThrows(ArithmeticException::class.java) {
+            AssetOverview.from(1, "生活", null, listOf(change("微信", 10)), 0)
+                .withTargetBalance("微信", Long.MIN_VALUE)
+        }
+    }
 }

@@ -121,7 +121,7 @@ internal fun AssetCards(hidden: Boolean) {
             androidx.compose.animation.AnimatedVisibility(expanded) {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                     val accounts = RecordActivity.ACCOUNT_OPTIONS.toSet() + book.accounts.keys.sorted() + book.fallback
-                    Text(if (hidden) "请先在首页显示金额" else "点账户查看流水 · 点铅笔设置期初",
+                    Text(if (hidden) "请先在首页显示金额" else "点账户查看流水 · 点铅笔校准余额/期初",
                         Modifier.padding(vertical = 6.dp), color = colors.onSurfaceVariant, fontSize = 12.sp)
                     accounts.forEach { name ->
                         Row(Modifier.fillMaxWidth().clickable(enabled = !hidden && !saving) { history = name }
@@ -137,7 +137,7 @@ internal fun AssetCards(hidden: Boolean) {
                             Text(if (hidden) mask else yuan(value), fontFamily = AmountFontFamily, fontSize = 15.sp,
                                 fontWeight = FontWeight.Bold, color = if (value < 0 && !hidden) colors.error else colors.onSurface)
                             if (!hidden) IconButton(onClick = { editing = book to name }, enabled = !saving) {
-                                Icon(Icons.Outlined.Edit, "设置${name}期初", Modifier.size(17.dp), tint = colors.onSurfaceVariant)
+                                Icon(Icons.Outlined.Edit, "校准${name}余额", Modifier.size(17.dp), tint = colors.onSurfaceVariant)
                             }
                         }
                     }
@@ -175,28 +175,86 @@ internal fun AssetCards(hidden: Boolean) {
 @Composable
 private fun OpeningEditor(book: AssetOverview, account: String, saving: Boolean, dismiss: () -> Unit,
                           save: (Long) -> Unit) {
+    val movementCents = book.movement[account] ?: 0L
+    val currentBalance = book.accounts[account] ?: 0L
     val initial = book.opening?.cents?.get(account)
-    var negative by remember { mutableStateOf((initial ?: 0L) < 0L) }
-    var input by remember { mutableStateOf(initial?.let { BigDecimal.valueOf(it, 2).abs().toPlainString() }.orEmpty()) }
-    val cents = if (input.startsWith("-")) null else AssetOverview.parseCents(if (negative) "-$input" else input)
-    val preview = cents?.let {
+    var calibrate by remember { mutableStateOf(true) }
+    var negative by remember { mutableStateOf(book.opening != null && currentBalance < 0L) }
+    var input by remember {
+        mutableStateOf(
+            if (book.opening != null) BigDecimal.valueOf(currentBalance, 2).abs().toPlainString()
+            else ""
+        )
+    }
+    val enteredCents = if (input.startsWith("-")) null else AssetOverview.parseCents(if (negative) "-$input" else input)
+    val derivedInitial = enteredCents?.let {
+        try {
+            if (calibrate) book.requiredOpeningForTarget(account, it) else it
+        } catch (_: ArithmeticException) {
+            null
+        }
+    }
+    val preview = derivedInitial?.let {
         try { book.withInitial(account, it) } catch (_: ArithmeticException) { null }
     }
     AlertDialog(
         onDismissRequest = { if (!saving) dismiss() },
-        title = { Text("$account · 期初余额") },
+        title = { Text(if (calibrate) "$account · 校准余额" else "$account · 期初余额") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("填写「${book.name}」第一笔流水之前的余额，不是今天的余额。不会新增收支。")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = calibrate,
+                        onClick = {
+                            if (!calibrate) {
+                                calibrate = true
+                                if (book.opening != null) {
+                                    negative = currentBalance < 0L
+                                    input = BigDecimal.valueOf(currentBalance, 2).abs().toPlainString()
+                                } else {
+                                    negative = false
+                                    input = ""
+                                }
+                            }
+                        },
+                        label = { Text("按当前余额校准") },
+                        enabled = !saving
+                    )
+                    FilterChip(
+                        selected = !calibrate,
+                        onClick = {
+                            if (calibrate) {
+                                calibrate = false
+                                negative = (initial ?: 0L) < 0L
+                                input = initial?.let { BigDecimal.valueOf(it, 2).abs().toPlainString() }.orEmpty()
+                            }
+                        },
+                        label = { Text("按期初余额设置") },
+                        enabled = !saving
+                    )
+                }
+                Text(
+                    if (calibrate) "输入「${book.name}」此刻的实际余额，系统自动按历史流水反推期初余额，不会新增收支记录。"
+                    else "填写「${book.name}」第一笔流水之前的余额，不是今天的余额。不会新增收支。"
+                )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(!negative, { negative = false }, { Text("正余额") }, enabled = !saving)
                     FilterChip(negative, { negative = true }, { Text("负余额") }, enabled = !saving)
                 }
                 OutlinedTextField(input, { input = it.trim() }, singleLine = true, enabled = !saving,
-                    label = { Text("期初金额（元）") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    label = { Text(if (calibrate) "当前实际余额（元）" else "期初金额（元）") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     isError = input.isNotEmpty() && preview == null)
                 if (preview != null) {
-                    Text("账户余额  ${yuan(preview.accounts.getValue(account))}", fontWeight = FontWeight.Bold)
+                    if (calibrate) {
+                        Text("累计流水变化  ${yuan(movementCents)}", fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("反推期初余额  ${yuan(derivedInitial)}", fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("校准后余额  ${yuan(preview.accounts.getValue(account))}", fontWeight = FontWeight.Bold)
+                    } else {
+                        Text("账户余额  ${yuan(preview.accounts.getValue(account))}", fontWeight = FontWeight.Bold)
+                    }
                     Text("账本净资产  ${yuan(preview.total)}")
                 } else if (input.isNotEmpty()) {
                     Text("请输入有效金额，最多两位小数", color = MaterialTheme.colorScheme.error)
@@ -208,8 +266,10 @@ private fun OpeningEditor(book: AssetOverview, account: String, saving: Boolean,
             }
         },
         confirmButton = {
-            TextButton(enabled = !saving && preview != null && cents != initial,
-                onClick = { cents?.let(save) }) { Text(if (saving) "保存中" else "确认设置") }
+            TextButton(enabled = !saving && preview != null && derivedInitial != initial,
+                onClick = { derivedInitial?.let(save) }) {
+                Text(if (saving) "保存中" else if (calibrate) "确认校准" else "确认设置")
+            }
         },
         dismissButton = { TextButton(onClick = dismiss, enabled = !saving) { Text("取消") } }
     )
