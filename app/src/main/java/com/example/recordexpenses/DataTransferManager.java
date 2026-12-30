@@ -600,6 +600,24 @@ public class DataTransferManager {
         return importFromCsvBytes(bytes);
     }
 
+    private static final class ParsedLineEntry {
+        final int lineNo;
+        final String rawLine;
+        final CsvExpenseParser.ParseOutcome outcome;
+
+        ParsedLineEntry(int lineNo, String rawLine, CsvExpenseParser.ParseOutcome outcome) {
+            this.lineNo = lineNo;
+            this.rawLine = rawLine;
+            this.outcome = outcome;
+        }
+    }
+
+    /**
+     * 导入 CSV 字节流（契约）：
+     * 1. 转账行的「转入:账本名」允许前向引用同一 CSV 中任意合法非转账行（或经已解析转账行传递）首次声明的新账本，结果与行顺序无关；
+     * 2. 无效行不声明账本、不会创建空账本；未知目标、自转以及无非转账锚点的转账环均一致拒绝；
+     * 3. 全部有效行在同一事务内提交，事务失败整体回滚。
+     */
     public int importFromCsvBytes(byte[] bytes) {
         String fileHash = sha256Hex(bytes);
         synchronized (importLock) {
@@ -609,9 +627,9 @@ public class DataTransferManager {
             lastImportErrors.clear();
             failedImportRows.clear();
 
-            List<PreparedImportRow> toInsert = new ArrayList<>();
             Map<String, Long> existingLedgers = ledgerIdsByName();
             Set<String> plannedNewLedgers = new HashSet<>();
+            List<ParsedLineEntry> entries = new ArrayList<>();
             List<String> records = CsvExpenseParser.splitCsvRecords(content);
             int lineNo = 0;
             for (String line : records) {
@@ -620,20 +638,66 @@ public class DataTransferManager {
                     continue; // 表头
                 }
                 CsvExpenseParser.ParseOutcome parseResult = CsvExpenseParser.parse(line);
-                if (!parseResult.success) {
-                    recordFailedLine(lineNo, line, parseResult.errorMessage);
+                entries.add(new ParsedLineEntry(lineNo, line, parseResult));
+                // Pass 1：仅合法非转账行预声明新账本名（无效行与未锚定转账环不声明）
+                if (parseResult.success && parseResult.row.type != CsvExpenseParser.TYPE_TRANSFER) {
+                    String declaredLedger = parseResult.row.ledgerName == null
+                            ? "" : parseResult.row.ledgerName.trim();
+                    if (!declaredLedger.isEmpty() && !existingLedgers.containsKey(declaredLedger)) {
+                        plannedNewLedgers.add(declaredLedger);
+                    }
+                }
+            }
+
+            // Pass 2（不动点）：反复解析转账行，直到没有新的转账行或源新账本可被解锁
+            PreparedImportRow[] resolvedByIndex = new PreparedImportRow[entries.size()];
+            boolean progressed = true;
+            while (progressed) {
+                progressed = false;
+                for (int i = 0; i < entries.size(); i++) {
+                    if (resolvedByIndex[i] != null) {
+                        continue;
+                    }
+                    ParsedLineEntry entry = entries.get(i);
+                    if (!entry.outcome.success || entry.outcome.row.type != CsvExpenseParser.TYPE_TRANSFER) {
+                        continue;
+                    }
+                    PreparedImportRow prepared = prepareRowForInsert(
+                            entry.outcome.row, fallbackLedgerId, existingLedgers, plannedNewLedgers);
+                    if (prepared != null) {
+                        resolvedByIndex[i] = prepared;
+                        if (prepared.pendingLedgerName != null) {
+                            plannedNewLedgers.add(prepared.pendingLedgerName);
+                        }
+                        progressed = true;
+                    }
+                }
+            }
+
+            // Pass 3：严格按原始行序输出待提交列表或错误报告
+            List<PreparedImportRow> toInsert = new ArrayList<>();
+            for (int i = 0; i < entries.size(); i++) {
+                ParsedLineEntry entry = entries.get(i);
+                if (!entry.outcome.success) {
+                    recordFailedLine(entry.lineNo, entry.rawLine, entry.outcome.errorMessage);
                     continue;
                 }
-                PreparedImportRow prepared = prepareRowForInsert(
-                        parseResult.row, fallbackLedgerId, existingLedgers, plannedNewLedgers);
-                if (prepared == null) {
-                    recordFailedLine(lineNo, line, "转账行缺少有效的「转入:账本名」标记");
-                    continue;
+                if (entry.outcome.row.type == CsvExpenseParser.TYPE_TRANSFER) {
+                    PreparedImportRow prepared = resolvedByIndex[i];
+                    if (prepared == null) {
+                        recordFailedLine(entry.lineNo, entry.rawLine, "转账行缺少有效的「转入:账本名」标记");
+                    } else {
+                        toInsert.add(prepared);
+                    }
+                } else {
+                    PreparedImportRow prepared = prepareRowForInsert(
+                            entry.outcome.row, fallbackLedgerId, existingLedgers, plannedNewLedgers);
+                    if (prepared == null) {
+                        recordFailedLine(entry.lineNo, entry.rawLine, "记录无法解析");
+                    } else {
+                        toInsert.add(prepared);
+                    }
                 }
-                if (prepared.pendingLedgerName != null) {
-                    plannedNewLedgers.add(prepared.pendingLedgerName);
-                }
-                toInsert.add(prepared);
             }
             if (!toInsert.isEmpty()) {
                 commitPreparedRows(toInsert);
