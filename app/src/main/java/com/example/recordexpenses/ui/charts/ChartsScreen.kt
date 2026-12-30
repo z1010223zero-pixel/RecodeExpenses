@@ -268,7 +268,7 @@ private fun SegmentedRow(
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceVariant,
-        modifier = modifier.height(42.dp)
+        modifier = modifier.height(38.dp)
     ) {
         Row(
             modifier = Modifier
@@ -330,7 +330,7 @@ private fun SummaryCard(currentType: Int, data: ExpenseRepository.ChartData) {
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "¥" + String.format("%,.2f", data.totalAmount),
+                        "¥" + String.format(java.util.Locale.CHINA, "%,.2f", data.totalAmount),
                         fontSize = 26.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = accentColor,
@@ -346,7 +346,7 @@ private fun SummaryCard(currentType: Int, data: ExpenseRepository.ChartData) {
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "¥" + String.format("%,.2f", data.averageAmount),
+                        "¥" + String.format(java.util.Locale.CHINA, "%,.2f", data.averageAmount),
                         fontSize = 20.sp,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
@@ -574,7 +574,7 @@ private fun TrendChartCard(currentType: Int, data: ExpenseRepository.ChartData) 
                 )
             }
             AndroidView(
-                modifier = Modifier.fillMaxWidth().height(148.dp),
+                modifier = Modifier.fillMaxWidth().height(144.dp),
                 factory = { context ->
                     LineChart(context).apply {
                         chartRef = this
@@ -692,7 +692,7 @@ private fun TopSpendDaysCard(data: ExpenseRepository.ChartData) {
                             )
                         }
                         Text(
-                            "¥" + String.format("%,.2f", day.amount),
+                            "¥" + String.format(java.util.Locale.CHINA, "%,.2f", day.amount),
                             fontFamily = AmountFontFamily,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
