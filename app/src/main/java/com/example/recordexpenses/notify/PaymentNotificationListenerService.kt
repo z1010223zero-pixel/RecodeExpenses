@@ -24,21 +24,15 @@ class PaymentNotificationListenerService : NotificationListenerService() {
                 ?: extras.getCharSequence(Notification.EXTRA_BIG_TEXT))?.toString()
         val notice = PaymentNotificationPolicy.parse(title, text, sourceLabel) ?: return
 
-        val key = listOf(sbn.packageName, title, text).joinToString("|")
+        val key = PaymentNotificationPolicy.buildDedupeKey(sbn.packageName, sbn.key, title, text)
         val now = System.currentTimeMillis()
-        synchronized(dedupeLock) {
-            if (PaymentNotificationPolicy.isDuplicate(lastKey, lastAt, key, now)) {
-                return
-            }
-            lastKey = key
-            lastAt = now
+        if (dedupeCache.shouldSuppress(key, now)) {
+            return
         }
         PaymentNoticeNotifier.showCandidate(this, notice, sourceLabel)
     }
 
     private companion object {
-        private val dedupeLock = Any()
-        private var lastKey: String? = null
-        private var lastAt = 0L
+        private val dedupeCache = PaymentNotificationPolicy.DedupeCache()
     }
 }
