@@ -2,7 +2,7 @@
 
 ![RecordExpenses](docs/assets/social-preview.png)
 
-# RecordExpenses (`v1.3.0-rc8`)
+# RecordExpenses (`v1.3.0-rc9`)
 
 **注重隐私的 Android 个人记账与轻手帐应用 —— Jetpack Compose Material 3、Room v10 整数分账本、本机 ML Kit 中文票据识别、Tink 流式加密备份与 BYOC WebDAV / S3 多端同步**
 
@@ -20,7 +20,7 @@
 ---
 
 > **5–8 秒完成一笔日常收支记录，睡前随手记下心情与照片手帐 —— 无需强制注册云账号，数据完全由你掌控。**
-> 当前版本 **`1.3.0-rc8`**（`versionCode = 10`，Room Schema **v10**）为公开测试候选版（Pre-release），仅供内部与早期试用，详情与上线前检查清单见 [商用验收记录](doc/release-readiness.md)。
+> 当前版本 **`1.3.0-rc9`**（`versionCode = 11`，Room Schema **v10**）为公开测试候选版（Pre-release），仅供内部与早期试用，详情与上线前检查清单见 [商用验收记录](doc/release-readiness.md)。
 
 **RC6 数据完整性检查**：在设置中扫描账单和手帐，按日期、分类和编号定位失效引用。可以从对应云端记录恢复同名缺图，或重新选图、确认移除单个引用。替换和移除会在下次同步中传播。备份提示部分成功时请保留原数据，修复后重新备份。
 
@@ -39,7 +39,7 @@
 
 <div align="center">
 
-![RecordExpenses v1.3.0-rc8 功能展示 —— 明细与月度预算、快速记账与中文票据 OCR、图表分析/心情日历与加密云同步](docs/assets/feature-showcase.png)
+![RecordExpenses v1.3.0-rc9 功能展示 —— 明细与月度预算、快速记账与中文票据 OCR、图表分析/心情日历与加密云同步](docs/assets/feature-showcase.png)
 
 *Jetpack Compose Material 3 核心界面展示：月度收支结余与三级预算预警、多模态快速录入（自定义键盘 / 本机中文票据识别 / 语音 / AI）、图表趋势与轻手帐日历及多端加密同步。*
 
@@ -51,7 +51,7 @@
 
 <div align="center">
 
-![RecordExpenses v1.3.0-rc8 系统架构图 —— Jetpack Compose M3 界面层、ViewModel 与纯领域策略、Room v10 与 Keystore 安全存储、本机 OCR / Tink / BYOC 同步](docs/assets/architecture-overview.png)
+![RecordExpenses v1.3.0-rc9 系统架构图 —— Jetpack Compose M3 界面层、ViewModel 与纯领域策略、Room v10 与 Keystore 安全存储、本机 OCR / Tink / BYOC 同步](docs/assets/architecture-overview.png)
 
 *单模块分层架构（`Java 17 + Kotlin 2.2.21`）：`Activity/Fragment` 生命周期宿主、Compose M3 界面、`ViewModel (launchIo)` + 纯函数可单测 `domain/*Policy`、Room v10 整数分数据库及 `CredentialStore` Keystore AES-GCM 凭据加密。*
 
@@ -96,7 +96,7 @@ flowchart LR
 2. 建议先校验哈希与签名再安装：
    ```bash
    sha256sum -c SHA256SUMS.txt --ignore-missing
-   apksigner verify --verbose --print-certs RecordExpenses-v1.3.0-rc8-release.apk
+   apksigner verify --verbose --print-certs RecordExpenses-v1.3.0-rc9-release.apk
    ```
 3. 支持 Android 7.0+（API 24–36）。调试包（`.debug` 后缀）可与正式包共存且数据隔离。
 
@@ -108,7 +108,7 @@ flowchart LR
 git clone https://github.com/z1010223zero-pixel/RecodeExpenses.git
 cd RecodeExpenses
 
-# 执行 Lint 检查与全量 31 套 JVM 单元测试（200 项用例）
+# 执行 Lint 检查与全量 45 套 JVM 单元测试（268 项用例）
 ./gradlew --no-daemon :app:lintDebug :app:testDebugUnitTest
 
 # 构建 Debug APK、Release APK 与 Release AAB
@@ -135,17 +135,17 @@ cd RecodeExpenses
 
 ## 隐私说明、数据边界与已知限制
 
-- **候选版本定位（`1.3.0-rc8`）**：当前定位为内部与早期试用版，尚不建议面向商业付费用户大规模发行，详细实测与待验证清单见 [商用验收记录](doc/release-readiness.md)。
+- **候选版本定位（`1.3.0-rc9`）**：当前定位为内部与早期试用版，尚不建议面向商业付费用户大规模发行，详细实测与待验证清单见 [商用验收记录](doc/release-readiness.md)。
 - **ML Kit 与可选联网服务披露**：票据识别随包内置中文模型，图片与识别结果均在本机处理，但根据 [ML Kit 服务条款](https://developers.google.com/ml-kit/terms)，SDK 可能向 Google 发送使用与性能指标，因此**不能将本应用宣传为“全程绝对不联网”**。AI 解析、系统语音识别及 WebDAV/S3 同步仅在用户显式配置并触发时联网。设置页已提供存储位置说明、联网披露与系统「清除数据」入口。
 - **备份范围、网络与换机边界**：本地 `.rebk`（`REBK0002`）支持最大 512 MiB 解压载荷（单文本上限 8 MiB、最多 4,096 个条目），包含账本账户期初余额（`assets-v1.json`）；云端 `.sync-v1` 支持最大 32 MiB 压缩 / 64 MiB 解压并同步期初余额与逐条冲突解决。仅在用户主动启用「Google Drive 每日加密备份」时，应用才会通过 Google Play Services Auth 申请 `drive.file` 权限并与 Google Drive API 通信；未启用时不发起任何 Google 网络请求。Android 12+ 系统直连换机（D2D）会迁移本地账本数据库与附件，但按 `data_extraction_rules.xml` 排除 `secure_prefs.xml`，新机需重新设置 PIN 与云同步凭据。备份**不包含**预算、提醒、回收站、空账本、自定义分类配置与偏好设置；本地 Room 数据库本身未做 SQLCipher 整库加密。
-- **GA 前仍待补齐项**：Android 7/13/15/16 多版本真机与 `rc5 → rc6` 覆盖升级回归、复杂倾斜/反光实拍票据 OCR、低存储设备上近 512 MiB 图库恢复演练、真实 WebDAV/S3 强 ETag 条件写入（`If-Match` / `If-None-Match`）实测与 tombstone 回收策略（部分界面/CSV/统计接口仍保留 `Double` 过渡层）。
+- **GA 前仍待补齐项**：Android 7/13/15/16 多版本真机与 `rc8 → rc9` 覆盖升级回归、复杂倾斜/反光实拍票据 OCR、低存储设备上近 512 MiB 图库恢复演练、真实 WebDAV/S3 强 ETag 条件写入（`If-Match` / `If-None-Match`）实测与 tombstone 回收策略（部分界面/CSV/统计接口仍保留 `Double` 过渡层）。
 
 ---
 
 ## 自动化测试与质量门禁
 
-- **开发分支 JVM 单元测试（`:app:testDebugUnitTest` — 31 套 / 200 项全绿）**：覆盖 `domain/*Policy` 纯函数策略、`Pbkdf2Sha256` RFC 8018 兼容派生、`MoneyMath` 定点运算、`CsvExpenseParser` / `CsvRetryEngine` / `DataTransferManager` 导入导出与重试、`Migration5To6Test`–`Migration8To9Test` Schema 一致性与迁移回填、`ArchiveIO` / `BackupCipher` / `StreamingBackupTest` / `BackupSyncResilienceTest` 加密容错，以及 `LedgerAndDayRangeTest`。
-- **Android 仪器化测试（`:app:connectedDebugAndroidTest` — 4 套）**：`DatabaseMigrationTest`（`1→9` 全链迁移）、`CommercialReadinessTest`、`ReceiptRecognitionTest` 与 `SyncIntegrationTest`。
+- **纯 JVM 单元测试（`:app:testDebugUnitTest` — 45 套 / 268 项全绿）**：覆盖 `domain/*Policy` 纯函数策略、`Pbkdf2Sha256` RFC 8018 兼容派生、`MoneyMath` 定点运算、`BudgetPolicy`、`AppUpdatePolicy`、`CsvExpenseParser` / `CsvRetryEngine` / `DataTransferManager` 导入导出与重试、`Migration5To6Test`–`Migration9To10Test` Schema 一致性与迁移回填、`ArchiveIO` / `BackupCipher` / `StreamingBackupTest` / `BackupSyncResilienceTest` 与 Google Drive 持久化状态机测试，以及 `LedgerAndDayRangeTest`。
+- **Android 仪器化测试（`:app:connectedDebugAndroidTest` — 4 套）**：`DatabaseMigrationTest`（`1→10` 全链迁移）、`CommercialReadinessTest`、`ReceiptRecognitionTest` 与 `SyncIntegrationTest`。
 - **GitHub Actions CI/CD**：
   - [`android-ci.yml`](.github/workflows/android-ci.yml)：在 `push`（`main`、`ai-team/**`）与 `pull_request` 自动执行 `:app:testDebugUnitTest :app:assembleDebug` 并归档报告与 APK。
   - [`android-migration-test.yml`](.github/workflows/android-migration-test.yml)：在 PR 上运行单测、`:app:lintDebug`、`:app:assembleRelease` 与模拟器仪器化迁移测试。
@@ -178,13 +178,13 @@ cd RecodeExpenses
         │   ├── AppContainer.kt                # 依赖装配容器
         │   ├── domain/                        # 纯函数领域策略（MoneyMath/预算/OCR/同步/PIN/语音/AI）
         │   ├── data/                          # RoomTransactionStore
-        │   ├── database/                      # AppDatabase (v9) 与 DatabaseProvider (1→9 迁移)
+        │   ├── database/                      # AppDatabase (v10) 与 DatabaseProvider (1→10 迁移)
         │   ├── dao/ & model/                  # Room DAO 与实体模型
         │   ├── sync/                          # CloudStorageClient (WebDAV/S3)、CloudSyncManager、SyncMerge、Worker
         │   ├── notify/                        # 每日/周期提醒 Worker 与支付通知监听服务
         │   ├── widget/                        # 4×1 桌面快捷记账小组件
         │   └── ui/                            # 100% Jetpack Compose M3 界面与 ViewModel
-        ├── test/                              # 31 套 JVM 单元测试（200 项用例）
+        ├── test/                              # 45 套 JVM 单元测试（268 项用例）
         └── androidTest/                       # 4 套 Android 仪器化测试
 ```
 
@@ -196,7 +196,7 @@ cd RecodeExpenses
 
 - [x] **v1.0.0 – v1.1.0**：PRD V1/V1.5/V2 功能闭环、`ViewModel + launchIo` 异步收口、全量 Jetpack Compose M3 迁移、加盐 PBKDF2 PIN 锁与 `FLAG_SECURE`
 - [x] **v1.2.0**：按账本独立月预算、全账本汇总视图、图表历史周期切换与环形饼图、7 列心情日历、7 列范围筛选 CSV 导出、4×1 桌面小组件、R8 加固 + Android 15/16 Edge-to-Edge 与基础 WebDAV/S3 同步
-- [x] **v1.3.0-rc1 – rc7**：Android Keystore AES-GCM `CredentialStore`、Room v10 `amountCents` + `asset_openings` + `sync_checkpoint`、逐条冲突解决弹窗与 Google Drive 每日加密快照、冲突感知 `.sync-v1` 三路合并与 S3 Virtual-Hosted-Style、本机 ML Kit 中文票据识别、Tink `REBK0002` 流式加密（512 MiB）、Android 7 PBKDF2 降级与并发锁、备份同步容错、账本重命名/迁移删除、单日范围修复、CI 与开源仓库规范化
+- [x] **v1.3.0-rc1 – rc9**：Android Keystore AES-GCM `CredentialStore`、Room v10 `amountCents` + `asset_openings` + `sync_checkpoint`、逐条冲突解决弹窗与 Google Drive 每日加密快照（独立持久化清理状态机）、fail-closed 应用内 GitHub Releases 在线更新、分类搜索/行内备注与多类型草稿隔离保护、冲突感知 `.sync-v1` 三路合并与 S3 Virtual-Hosted-Style、本机 ML Kit 中文票据识别、Tink `REBK0002` 流式加密（512 MiB）、Android 7 PBKDF2 降级与并发锁、CI 与开源仓库规范化
 - [ ] **v1.3.0 GA**：Android 7–16 多版本真机覆盖升级回归、复杂实拍票据 OCR 与低存储 512 MiB 恢复演练、真实 WebDAV/S3 强 ETag 条件写实测、逐笔冲突选择与 tombstone 回收、以及正式隐私政策发布
 
 ## 支持项目

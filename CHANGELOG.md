@@ -1,5 +1,61 @@
 # RecordExpenses Changelog
 
+## v1.3.0-rc9 · 2026-12-30
+
+### English
+
+- **Google Drive Daily Backup State Durability & Concurrency (`#41`, PRs `#45`, `#49`, `#50`, `#52`, `#54`, `#55`)**:
+  - Isolated authoritative enable/cleanup state into a dedicated durable state file independent from `SharedPreferences` metadata, decoupling `stateLock` from disk commits and tracking confirmed vs. effective UI states asynchronously.
+  - Persisted `cleanupPending` across process restarts, coordinated active `DailyWorker` lifecycle on disable, handled commit failures safely, and verified remote cleanup completion before any new upload.
+- **Record Entry Draft Safety, Rotation & Receipt Retry Hardening (`#34`, `#35`, `#36`, `#37`, PRs `#43`, `#44`, `#46`, `#47`, `#48`)**:
+  - Isolated per-type drafts (amount, category, note, account, date, transfer target) with dirty-exit protection and request-generation guards across mid-load screen rotation and category type ownership checks.
+  - Retained original `expenseId` and persisted pending receipt retry state across configuration changes and duplicate-save guards; improved WCAG AA contrast and explicit payment account picker UX.
+- **In-App Update Security, Sync, WebDAV, CSV & Budget Precision (`#38`, `#39`, `#40`, `#42`, PRs `#44`, `#45`, `#51`, `#53`)**:
+  - Enforced fail-closed SHA-256 checksum & APK archive structure verification in `AppUpdatePolicy` / `AppUpdater` (`#39`).
+  - Added 3-way merge baseline for account opening balances (`#38`), unified per-segment WebDAV URI encoding across `MKCOL`/`GET`/`PUT` (`#40`), deferred CSV import ledger creation into atomic transaction (`#42`), hardened `BudgetPolicy` with exact cents math & non-finite input sanitization (`#53`), and eliminated all Kotlin compiler warnings (`#51`).
+
+### 中文
+
+- **Google Drive 每日加密备份状态机与持久清理加固（`#41`，PR `#45`、`#49`、`#50`、`#52`、`#54`、`#55`）**：
+  - 将启用/清理权威状态隔离至独立持久化状态文件（与 `SharedPreferences` 元数据解耦），`stateLock` 与落盘提交解耦并在 UI 层异步区分确认态与生效态。
+  - 跨进程重启持久化 `cleanupPending`，停用时协调活跃 `DailyWorker` 生命周期，妥善处理状态提交失败，并在再次上传前核验旧清理已完成。
+- **记账草稿隔离、旋转状态恢复与票据重试防重（`#34`、`#35`、`#36`、`#37`，PR `#43`、`#44`、`#46`、`#47`、`#48`）**：
+  - 按收支/转账类型隔离全部草稿字段（含账户与日期），离开与切换时校验未保存草稿；为分类加载与转账目标恢复引入请求代际与类型归属守卫，旋转屏幕不丢待选状态。
+  - 在票据写入/重试与页面重建期间保留原始 `expenseId` 并防重复保存；提升 WCAG AA 视觉对比度并优化支付账户显式选择体验。
+- **应用内更新安全、同步、WebDAV、CSV 与预算精度加固（`#38`、`#39`、`#40`、`#42`，PR `#44`、`#45`、`#51`、`#53`）**：
+  - 应用内更新强制 fail-closed SHA-256 与 APK 压缩结构校验（`#39`）。
+  - 补齐账户期初余额三路合并基线（`#38`）、统一 WebDAV `MKCOL`/`GET`/`PUT` 逐段 URI 编码（`#40`）、将 CSV 导入建账本推迟至原子事务内（`#42`）、用精确整数分算法加固 `BudgetPolicy` 并过滤非有限输入（`#53`），同时清零全工程 Kotlin 编译警告（`#51`）。
+
+---
+
+## v1.3.0-rc8 · 2026-12-27
+
+### English
+
+- **In-App GitHub Releases Updater**: Silent startup check & Settings "Check for Updates" entry with download progress, SHA-256 verification, and in-place upgrade via `FileProvider`.
+- **Fast Entry & Home UX**: Primary/secondary category search & grouping, 12 corrected category icons, inline note input coordinated with soft/numeric keyboards, always-visible cross-month home search, and compact layout density.
+- **Stability & Privacy**: Fixed null `toLedgerId` NPE on deleting normal expenses to Recycle Bin (verified on Android 14 physical device), widget amount masking & PIN lock redaction, monotonic PIN backoff, interactive opening-balance conflict resolution, and CSV formula injection guard.
+
+### 中文
+
+- **应用内在线更新**：启动静默检查 GitHub Releases 与「设置」顶部手动检查更新入口，支持下载进度、SHA-256 校验与同签名覆盖升级。
+- **记账与首页体验升级**：新增一级/二级分类分组与搜索、修正 12 个分类图标、备注改为行内直接输入、首页常驻跨月搜索与紧凑布局。
+- **稳定性与安全加固**：修复删除普通账单进回收站时的 `toLedgerId` 空指针崩溃；桌面小组件接入隐私金额隐藏与 PIN 锁脱敏；补齐单调时钟 PIN 退避、期初余额交互式冲突解决与 CSV 公式注入防护。
+
+---
+
+## v1.3.0-rc7 · 2026-12-25
+
+### English
+
+- **Room Schema v10 (`asset_openings`) & Google Drive Daily Encrypted Backup**: Persisted per-ledger account opening balances (`asset_openings`), included them in `.rebk` and `.sync-v1`, added optional daily encrypted Google Drive backup (`drive.file` scope), per-item sync conflict resolution dialog (`#11`), and resolved P2 issues `#14`, `#15`, `#16`, `#17` (EXIF orientation decoding, cent-based stats, chunked journal image queries, repository refactoring).
+
+### 中文
+
+- **Room Schema v10（`asset_openings`）与 Google Drive 每日加密备份**：持久化账本账户期初余额并纳入 `.rebk` 与 `.sync-v1`，新增可选 Google Drive 每日加密快照、逐条同步冲突解决弹窗（`#11`），并完成 P2 问题 `#14`、`#15`、`#16`、`#17`（EXIF 旋转校正、全链路分精度统计、手帐图片分片查询与仓库解耦）。
+
+---
+
 ## v1.3.0-rc6 · 2026-12-19
 
 ### English
