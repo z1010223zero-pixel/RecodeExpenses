@@ -4,7 +4,7 @@
 
 ## 一句话概览
 
-这是一个单模块 Android 原生记账与轻手帐应用（Java 17 数据底座 + Kotlin 业务与 Jetpack Compose Material 3 界面，当前版本 **`1.3.0-rc11`**，`versionCode = 13`）。数据库已演进至 **Room v10**（`amountCents` 整数分 + `asset_openings` 期初余额 + `sync_checkpoint`），异步操作统一收口至 `ViewModel + viewModelScope (launchIo)`，核心业务规则抽离为 `domain/*Policy` 纯逻辑类并配有完整 JVM 单测。
+这是一个单模块 Android 原生记账与轻手帐应用（Java 17 数据底座 + Kotlin 业务与 Jetpack Compose Material 3 界面，当前版本 **`1.3.0-rc12`**，`versionCode = 14`）。数据库已演进至 **Room v10**（`amountCents` 整数分 + `asset_openings` 期初余额 + `sync_checkpoint`），异步操作统一收口至 `ViewModel + viewModelScope (launchIo)`，核心业务规则抽离为 `domain/*Policy` 纯逻辑类并配有完整 JVM 单测。
 
 ## 文档基线
 
@@ -77,6 +77,14 @@
 
 - **JVM 单测 + Debug APK CI**：[.github/workflows/android-ci.yml](.github/workflows/android-ci.yml)（`push` `main` / `ai-team/**` 与 `pull_request` `main` 触发，运行 `:app:testDebugUnitTest :app:assembleDebug`）。
 - **迁移与仪器化测试 CI**：[.github/workflows/android-migration-test.yml](.github/workflows/android-migration-test.yml)（运行单元测试、Lint、Release 构建及模拟器 `connectedDebugAndroidTest`）。
+- **发布与模拟器验收**：[.github/workflows/release.yml](.github/workflows/release.yml) 默认产出 `draft` 预发布；[.github/workflows/release-acceptance.yml](.github/workflows/release-acceptance.yml) 调用 [scripts/run_emulator_acceptance.py](scripts/run_emulator_acceptance.py) 执行基线覆盖升级与 UI 冒烟验收。
+
+### CI 与模拟器验收防坑要点
+
+- `reactivecircus/android-emulator-runner@v2` 会通过 `/usr/bin/sh -c` **逐行**执行 `script:`，多行循环或 heredoc 会报语法错，务必抽为独立脚本并单行调用（如 `python3 scripts/run_emulator_acceptance.py ...`）。
+- 开启 `set -o pipefail` 时，直接运行 `aapt2 dump badging ... | head -n 5` 会因 `head` 提前关管道触发 SIGPIPE（141），应先将完整输出写入文件或变量再 `head`。
+- 验收工作流下载 `draft` 预发布资产时，`permissions:` 需声明 `contents: write`（仅 `contents: read` 会返回 release not found）。
+- 本地校验 Python 脚本时使用 `python3 -B -m py_compile`，避免在工作树遗留 `scripts/__pycache__/` 阻碍清理。
 
 ## 后续演进方向
 

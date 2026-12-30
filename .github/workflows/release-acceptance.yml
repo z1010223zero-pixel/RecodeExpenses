@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       candidate_tag:
-        description: "Candidate release tag (e.g. v1.3.0-rc11)"
+        description: "Candidate release tag (e.g. v1.3.0-rc12)"
         required: true
-        default: "v1.3.0-rc11"
+        default: "v1.3.0-rc12"
       apk_source:
         description: "Where to download the candidate release APK"
         type: choice
@@ -18,7 +18,7 @@ on:
       baseline_tag:
         description: "Baseline release tag for in-place upgrade test"
         required: true
-        default: "v1.3.0-rc10"
+        default: "v1.3.0-rc11"
 
 permissions:
   contents: write
