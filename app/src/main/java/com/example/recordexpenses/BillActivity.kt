@@ -27,6 +27,7 @@ class BillActivity : AppCompatActivity() {
 
     private var selectedYear by mutableStateOf(Calendar.getInstance().get(Calendar.YEAR))
     private var isMonthBill by mutableStateOf(true)
+    private var hidden by mutableStateOf(false)
     private var rows by mutableStateOf<List<ExpenseRepository.BillRow>>(emptyList())
     private var summary by mutableStateOf<ExpenseRepository.BillSummary?>(null)
 
@@ -34,7 +35,7 @@ class BillActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         selectedYear = savedInstanceState?.getInt(YEAR) ?: intent.getIntExtra(YEAR, selectedYear)
         isMonthBill = savedInstanceState?.getBoolean(MONTHLY) ?: true
-        val hidden = ProfileStore(this).isDetailsAmountHidden()
+        hidden = ProfileStore(this).isDetailsAmountHidden()
         val container = (application as RecordExpensesApp).container
         viewModel = ViewModelProvider(this, container.viewModelFactory)
                 .get(BillViewModel::class.java)
@@ -85,6 +86,7 @@ class BillActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        hidden = ProfileStore(this).isDetailsAmountHidden()
         loadBillData()
     }
 

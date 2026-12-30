@@ -95,7 +95,10 @@ internal fun LedgerCalendar(year: Int, month: Int, entries: List<Expense>, hidde
                 HorizontalDivider(Modifier.padding(vertical = 10.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("${month + 1}月${selected}日 · ${rows.size} 笔", Modifier.weight(1f), fontWeight = FontWeight.Bold)
-                    if (writable && (today == null || selected <= today)) {
+                    val isFutureDay = year > now[Calendar.YEAR] ||
+                        (year == now[Calendar.YEAR] && (month > now[Calendar.MONTH] ||
+                            (month == now[Calendar.MONTH] && selected > now[Calendar.DAY_OF_MONTH])))
+                    if (writable && !isFutureDay) {
                         FilledTonalButton(onClick = { record(grid.timestamp(selected, GregorianCalendar())) }) {
                             Text("记到这天")
                         }

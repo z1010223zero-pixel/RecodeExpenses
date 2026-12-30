@@ -1,7 +1,11 @@
 package com.example.recordexpenses.domain
 
+import com.example.recordexpenses.model.Expense
+import com.example.recordexpenses.ui.details.LedgerMonth
+import com.example.recordexpenses.ui.details.SpendingReport
 import com.example.recordexpenses.ui.record.enterAmountKey
 import com.example.recordexpenses.ui.record.deleteAmountCharacter
+import java.util.GregorianCalendar
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -35,5 +39,50 @@ class AmountExpressionTest {
         assertTrue(RecordDraftPolicy.isDirty(draft))
         val encoded = RecordDraftPolicy.encodeDraftStore(mapOf(0 to draft))
         assertEquals(draft, RecordDraftPolicy.decodeDraftStore(encoded)[0])
+    }
+
+    @Test fun expressionSurvivesTypeSwitchAndMatchesMonthlyReport() {
+        val expr = listOf("2", "5", ".", "8", "-", "3", "+", "0", ".", "2", "5")
+            .fold("0", ::enterAmountKey)
+        assertEquals("25.8-3+0.25", expr)
+        val result = requireNotNull(AmountExpression.result(expr))
+        assertEquals("23.05", result.toPlainString())
+
+        val expenseDraft = RecordDraftPolicy.TypeDraft(
+            amountText = expr,
+            categoryName = "餐饮",
+            categoryLabel = "餐饮",
+            panelVisible = true
+        )
+        val toIncome = RecordDraftPolicy.switchType(
+            currentType = RecordDraftPolicy.TYPE_EXPENSE,
+            targetType = RecordDraftPolicy.TYPE_INCOME,
+            currentDraft = expenseDraft,
+            storedDrafts = emptyMap(),
+            preserveCurrentDraft = true,
+            restoreTargetDraft = true
+        )
+        assertEquals(RecordDraftPolicy.TYPE_INCOME, toIncome.activeType)
+        assertEquals("0", toIncome.activeDraft.amountText)
+
+        // Simulate process/configuration round-trip of stored drafts
+        val persisted = RecordDraftPolicy.decodeDraftStore(
+            RecordDraftPolicy.encodeDraftStore(toIncome.storedDrafts)
+        )
+        val backToExpense = RecordDraftPolicy.switchType(
+            currentType = RecordDraftPolicy.TYPE_INCOME,
+            targetType = RecordDraftPolicy.TYPE_EXPENSE,
+            currentDraft = toIncome.activeDraft,
+            storedDrafts = persisted,
+            preserveCurrentDraft = true,
+            restoreTargetDraft = true
+        )
+        assertEquals(expr, backToExpense.activeDraft.amountText)
+        assertEquals("23.05", AmountExpression.result(backToExpense.activeDraft.amountText)?.toPlainString())
+
+        val single = Expense("餐饮", result.toDouble(), 0, GregorianCalendar(2026, 11, 15).time, "测试")
+        val report = SpendingReport(LedgerMonth(2026, 11, listOf(single)))
+        assertEquals(2305L, report.total)
+        assertEquals(1, report.count)
     }
 }

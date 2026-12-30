@@ -26,6 +26,78 @@ class AppUpdatePolicyTest {
         assertFalse(AppUpdatePolicy.isNewerVersion("1.3.0-rc7", "1.3.0-rc7"))
         assertFalse(AppUpdatePolicy.isNewerVersion("1.3.0-rc6", "1.3.0-rc7"))
         assertFalse(AppUpdatePolicy.isNewerVersion("1.3.0-rc9", "1.3.0"))
+        assertTrue(AppUpdatePolicy.isNewerVersion("v1.3.0-rc10", "1.3.0-rc9"))
+    }
+
+    @Test
+    fun findLatestUpdate_selectsRc10ReleaseApkAndSkipsDebugAndDraft() {
+        val json = """
+            [
+              {
+                "tag_name": "v1.3.0-rc11",
+                "name": "Draft RC11",
+                "draft": true,
+                "prerelease": true,
+                "body": "draft only",
+                "html_url": "https://github.com/z1010223zero-pixel/RecodeExpenses/releases/tag/v1.3.0-rc11",
+                "assets": [
+                  {
+                    "name": "RecordExpenses-v1.3.0-rc11-release.apk",
+                    "size": 48000000,
+                    "browser_download_url": "https://github.com/z1010223zero-pixel/RecodeExpenses/releases/download/v1.3.0-rc11/RecordExpenses-v1.3.0-rc11-release.apk"
+                  }
+                ]
+              },
+              {
+                "tag_name": "v1.3.0-rc10",
+                "name": "v1.3.0-rc10",
+                "draft": false,
+                "prerelease": true,
+                "body": "RC10",
+                "html_url": "https://github.com/z1010223zero-pixel/RecodeExpenses/releases/tag/v1.3.0-rc10",
+                "assets": [
+                  {
+                    "name": "RecordExpenses-v1.3.0-rc10-debug.apk",
+                    "size": 68000000,
+                    "browser_download_url": "https://github.com/z1010223zero-pixel/RecodeExpenses/releases/download/v1.3.0-rc10/RecordExpenses-v1.3.0-rc10-debug.apk"
+                  },
+                  {
+                    "name": "RecordExpenses-v1.3.0-rc10-release.apk",
+                    "size": 47500000,
+                    "browser_download_url": "https://github.com/z1010223zero-pixel/RecodeExpenses/releases/download/v1.3.0-rc10/RecordExpenses-v1.3.0-rc10-release.apk"
+                  },
+                  {
+                    "name": "SHA256SUMS.txt",
+                    "size": 312,
+                    "browser_download_url": "https://github.com/z1010223zero-pixel/RecodeExpenses/releases/download/v1.3.0-rc10/SHA256SUMS.txt"
+                  }
+                ]
+              },
+              {
+                "tag_name": "v1.3.0-rc9",
+                "name": "v1.3.0-rc9",
+                "draft": false,
+                "prerelease": true,
+                "body": "RC9",
+                "html_url": "https://github.com/z1010223zero-pixel/RecodeExpenses/releases/tag/v1.3.0-rc9",
+                "assets": [
+                  {
+                    "name": "RecordExpenses-v1.3.0-rc9-release.apk",
+                    "size": 47265033,
+                    "browser_download_url": "https://github.com/z1010223zero-pixel/RecodeExpenses/releases/download/v1.3.0-rc9/RecordExpenses-v1.3.0-rc9-release.apk"
+                  }
+                ]
+              }
+            ]
+        """.trimIndent()
+
+        val release = AppUpdatePolicy.findLatestUpdate(json, "1.3.0-rc9", includePrerelease = true)
+        assertNotNull(release)
+        assertEquals("v1.3.0-rc10", release!!.tagName)
+        assertEquals("RecordExpenses-v1.3.0-rc10-release.apk", release.apkFileName)
+        assertNotNull(release.checksumsDownloadUrl)
+        assertTrue(release.checksumsDownloadUrl!!.endsWith("/v1.3.0-rc10/SHA256SUMS.txt"))
+        assertTrue(release.isPrerelease)
     }
 
     @Test

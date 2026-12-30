@@ -407,7 +407,7 @@ class RecordActivity : ComponentActivity() {
                 selectedCategoryLabel = match.name
             }
         }
-        val matchedAccIndex = ACCOUNT_OPTIONS.indexOfFirst { it == draft.accountName }
+        val matchedAccIndex = accountOptions.indexOfFirst { it == draft.accountName }
         if (matchedAccIndex >= 0) {
             accountIndex = matchedAccIndex
         }
@@ -459,11 +459,11 @@ class RecordActivity : ComponentActivity() {
         if (!note.isNullOrBlank()) {
             noteText = note.trim()
             if (note.contains("支付宝")) {
-                accountIndex = ACCOUNT_OPTIONS.indexOf("支付宝").coerceAtLeast(0)
+                accountIndex = accountOptions.indexOf("支付宝").coerceAtLeast(0)
             } else if (note.contains("云闪付") || note.contains("银行")) {
-                accountIndex = ACCOUNT_OPTIONS.indexOf("银行卡").coerceAtLeast(0)
+                accountIndex = accountOptions.indexOf("银行卡").coerceAtLeast(0)
             } else if (note.contains("微信")) {
-                accountIndex = ACCOUNT_OPTIONS.indexOf("微信").coerceAtLeast(0)
+                accountIndex = accountOptions.indexOf("微信").coerceAtLeast(0)
             }
             applyCategoryRecommendation(noteText)
         }

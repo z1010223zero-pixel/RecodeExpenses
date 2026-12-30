@@ -76,13 +76,16 @@ fun BillScreen(
         val colors = MaterialTheme.colorScheme
         PageHeader(title = "账单", onBack = onBack) {
             if (isMonthBill) {
-                TextButton(onClick = onPickYear) {
-                    Text("${selectedYear}年", fontWeight = FontWeight.Bold)
+                TextButton(
+                    onClick = onPickYear,
+                    contentPadding = PaddingValues(horizontal = 6.dp)
+                ) {
+                    Text("${selectedYear}年", fontWeight = FontWeight.Bold, maxLines = 1)
                     Icon(Icons.Outlined.ArrowDropDown, null)
                 }
             }
             Surface(shape = RoundedCornerShape(12.dp), color = colors.surfaceVariant) {
-                Row(Modifier.width(152.dp).height(42.dp).padding(3.dp)) {
+                Row(Modifier.width(124.dp).height(38.dp).padding(3.dp)) {
                     ModePill(stringResource(R.string.month_bill), isMonthBill, Modifier.weight(1f)) { onSwitchMode(true) }
                     ModePill(stringResource(R.string.year_bill), !isMonthBill, Modifier.weight(1f)) { onSwitchMode(false) }
                 }
@@ -198,9 +201,10 @@ private fun ModePill(label: String, selected: Boolean, modifier: Modifier, onCli
                     label,
                     color = if (selected) MaterialTheme.colorScheme.onSurface
                     else MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 14.sp,
+                    fontSize = 13.sp,
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                    textAlign = TextAlign.Center
+                    textAlign = TextAlign.Center,
+                    maxLines = 1
             )
         }
     }

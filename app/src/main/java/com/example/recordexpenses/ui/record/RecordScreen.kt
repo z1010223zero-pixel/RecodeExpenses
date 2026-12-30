@@ -883,8 +883,8 @@ private fun AmountPanel(
             val result = remember(amountInput) { AmountExpression.result(amountInput) }
             val display = when {
                 !calculating -> "¥" + formatAmountTextForDisplay(amountInput)
-                result != null -> "¥" + result.setScale(2).toPlainString()
-                amountInput.last() in "+-" -> "待输入"
+                result != null -> "¥" + result.setScale(2, java.math.RoundingMode.HALF_UP).toPlainString()
+                amountInput.endsWith('+') || amountInput.endsWith('-') -> "待输入"
                 else -> "超出范围"
             }
             Row(

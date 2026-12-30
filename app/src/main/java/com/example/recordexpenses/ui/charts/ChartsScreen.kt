@@ -371,6 +371,7 @@ private fun SummaryCard(currentType: Int, data: ExpenseRepository.ChartData) {
                 ) {
                     Text(
                         String.format(
+                            java.util.Locale.CHINA,
                             "环比上期 %s ¥%,.2f（%+.1f%%）",
                             when { change > 0 -> "↑"; change < 0 -> "↓"; else -> "持平" },
                             Math.abs(change),
@@ -665,7 +666,7 @@ private fun RankingCard(currentType: Int, data: ExpenseRepository.ChartData) {
                             Row(Modifier.weight(1f).padding(end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Text(item.category, Modifier.weight(1f, fill = false),
                                     fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(String.format("  %.1f%%", item.percentage), fontSize = 12.sp,
+                                Text(String.format(java.util.Locale.CHINA, "  %.1f%%", item.percentage), fontSize = 12.sp,
                                     color = colors.onSurfaceVariant)
                             }
                             Text("¥" + formatAmountWithComma(item.amount), fontSize = 14.sp,

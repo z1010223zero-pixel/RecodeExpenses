@@ -7,10 +7,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
 
 @Composable
@@ -23,9 +26,17 @@ internal fun AccountBadge(name: String) {
         "", "未指定" -> Icons.Outlined.MoreHoriz to Color(0xFF515E74)
         else -> Icons.Outlined.AccountBalanceWallet to Color(0xFF6451A4)
     }
-    Box(Modifier.size(38.dp).background(
-        androidx.compose.ui.graphics.lerp(Color.White, tint, .12f), RoundedCornerShape(12.dp)),
-        contentAlignment = Alignment.Center) {
-        Icon(icon, null, Modifier.size(21.dp), tint = tint)
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val containerColor = if (isDark) {
+        lerp(MaterialTheme.colorScheme.surfaceVariant, tint, 0.28f)
+    } else {
+        lerp(Color.White, tint, 0.12f)
+    }
+    val iconTint = if (isDark) lerp(tint, Color.White, 0.35f) else tint
+    Box(
+        Modifier.size(38.dp).background(containerColor, RoundedCornerShape(12.dp)),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(icon, null, Modifier.size(21.dp), tint = iconTint)
     }
 }

@@ -1,6 +1,7 @@
 package com.example.recordexpenses.ui.details
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -10,6 +11,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.recordexpenses.model.Expense
@@ -62,7 +64,14 @@ internal fun MonthlyReport(year: Int, month: Int, entries: List<Expense>, dismis
             Surface(shape = RoundedCornerShape(20.dp), color = colors.primaryContainer) {
                 Column(Modifier.fillMaxWidth().padding(16.dp)) {
                     Text("支出 ${data.count} 笔 · ${data.daily.count { it > 0 }} 天有消费", fontSize = 13.sp)
-                    Text(amount(data.total), fontFamily = AmountFontFamily, fontWeight = FontWeight.Bold, fontSize = 28.sp)
+                    Text(
+                        amount(data.total),
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        fontFamily = AmountFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 28.sp,
+                        maxLines = 1
+                    )
                     Row(Modifier.fillMaxWidth().padding(vertical = 12.dp).height(68.dp),
                         verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                         data.daily.forEachIndexed { index, value ->
@@ -86,11 +95,16 @@ internal fun MonthlyReport(year: Int, month: Int, entries: List<Expense>, dismis
                 Row(Modifier.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("0${index + 1}", fontWeight = FontWeight.Bold, color = colors.primary)
                     Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                        Text(name, fontWeight = FontWeight.Medium)
+                        Text(
+                            name,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                         Box(Modifier.padding(top = 5.dp).height(5.dp).fillMaxWidth()
                             .background(colors.surfaceVariant, RoundedCornerShape(4.dp))) {
                             Box(Modifier.fillMaxHeight().fillMaxWidth(ratio.coerceIn(0f, 1f))
-                                .background(colors.primaryContainer, RoundedCornerShape(4.dp)))
+                                .background(colors.primary, RoundedCornerShape(4.dp)))
                         }
                     }
                     Column(horizontalAlignment = Alignment.End) {
