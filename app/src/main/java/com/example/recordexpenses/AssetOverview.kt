@@ -40,6 +40,14 @@ internal data class AssetOverview(
         return copy(opening = Opening(fallback, values))
     }
 
+    fun requiredOpeningForTarget(account: String, actualCents: Long): Long {
+        require(account.isNotBlank())
+        return Math.subtractExact(actualCents, movement[account] ?: 0L)
+    }
+
+    fun withTargetBalance(account: String, actualCents: Long): AssetOverview =
+        withInitial(account, requiredOpeningForTarget(account, actualCents))
+
     companion object {
         private val currency = Regex("""-?[0-9]+(?:\.[0-9]{1,2})?""")
 

@@ -168,19 +168,40 @@ public class ExpenseRepository {
 
     public ChartData getChartData(int type, int period, int offset) {
         DateRange range = createRangeForPeriod(period, offset);
-        DateRange previousRange = createPreviousRangeForPeriod(period, offset);
         String periodLabel = formatPeriodLabel(period, offset, range);
         long ledgerId = resolveActiveLedgerId();
         List<Expense> expenses = ledgerId == ALL_LEDGERS_ID
                 ? expenseDao.getExpensesByTypeAndDateRange(type, range.start, range.end)
                 : expenseDao.getExpensesByLedgerTypeAndDateRange(ledgerId, type, range.start, range.end);
         List<Category> categories = getCategoriesByType(type);
-        double previousTotalAmount = ledgerId == ALL_LEDGERS_ID
-                ? MoneyMath.fromCents(expenseDao.getTotalCentsByType(type, previousRange.start, previousRange.end))
-                : MoneyMath.fromCents(expenseDao.getTotalCentsByLedgerAndType(ledgerId, type, previousRange.start, previousRange.end));
 
         long totalCents = StatsRepository.totalCents(expenses);
         double totalAmount = MoneyMath.fromCents(totalCents);
+        double previousTotalAmount = 0D;
+
+        int bucketCount = period == PERIOD_YEAR ? 5 : 6;
+        List<ChartPoint> periodComparisons = new ArrayList<>(bucketCount);
+        for (int shift = -(bucketCount - 1); shift <= 0; shift++) {
+            DateRange bucketRange = shift == 0 ? range : createRangeForPeriod(period, offset + shift);
+            long bucketCents;
+            int bucketCountEntries = 0;
+            if (shift == 0) {
+                bucketCents = totalCents;
+                bucketCountEntries = expenses.size();
+            } else {
+                bucketCents = ledgerId == ALL_LEDGERS_ID
+                        ? expenseDao.getTotalCentsByType(type, bucketRange.start, bucketRange.end)
+                        : expenseDao.getTotalCentsByLedgerAndType(ledgerId, type, bucketRange.start, bucketRange.end);
+                if (shift == -1) {
+                    previousTotalAmount = MoneyMath.fromCents(bucketCents);
+                }
+            }
+            periodComparisons.add(new ChartPoint(
+                    StatsRepository.comparisonPeriodLabel(period, bucketRange),
+                    MoneyMath.fromCents(bucketCents),
+                    bucketCountEntries
+            ));
+        }
 
         return new ChartData(
                 StatsRepository.trendPoints(expenses, period, range),
@@ -190,7 +211,8 @@ public class ExpenseRepository {
                 previousTotalAmount,
                 type == TYPE_EXPENSE ? StatsRepository.topDays(expenses) : Collections.emptyList(),
                 range,
-                periodLabel
+                periodLabel,
+                periodComparisons
         );
     }
 
@@ -456,16 +478,25 @@ public class ExpenseRepository {
         public final List<DaySpend> topSpendDays;
         public final DateRange range;
         public final String periodLabel;
+        public final List<ChartPoint> periodComparisons;
 
         public ChartData(List<ChartPoint> points, List<RankingItemModel> rankings, double totalAmount,
                          double averageAmount, double previousTotalAmount, List<DaySpend> topSpendDays,
                          DateRange range) {
-            this(points, rankings, totalAmount, averageAmount, previousTotalAmount, topSpendDays, range, "");
+            this(points, rankings, totalAmount, averageAmount, previousTotalAmount, topSpendDays, range, "",
+                    Collections.emptyList());
         }
 
         public ChartData(List<ChartPoint> points, List<RankingItemModel> rankings, double totalAmount,
                          double averageAmount, double previousTotalAmount, List<DaySpend> topSpendDays,
                          DateRange range, String periodLabel) {
+            this(points, rankings, totalAmount, averageAmount, previousTotalAmount, topSpendDays, range, periodLabel,
+                    Collections.emptyList());
+        }
+
+        public ChartData(List<ChartPoint> points, List<RankingItemModel> rankings, double totalAmount,
+                         double averageAmount, double previousTotalAmount, List<DaySpend> topSpendDays,
+                         DateRange range, String periodLabel, List<ChartPoint> periodComparisons) {
             this.points = points;
             this.rankings = rankings;
             this.totalAmount = totalAmount;
@@ -474,6 +505,7 @@ public class ExpenseRepository {
             this.topSpendDays = topSpendDays;
             this.range = range;
             this.periodLabel = periodLabel == null ? "" : periodLabel;
+            this.periodComparisons = periodComparisons == null ? Collections.emptyList() : periodComparisons;
         }
     }
 

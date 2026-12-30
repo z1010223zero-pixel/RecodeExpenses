@@ -1,5 +1,47 @@
 # RecordExpenses Changelog
 
+## v1.3.0-rc12 · 2026-12-31
+
+### English
+
+- **Asset Balance Calibration (`AssetOverview`, `AssetCards`)**:
+  - Added `requiredOpeningForTarget` and `withTargetBalance` using exact `Math.subtractExact` integer-cent overflow protection.
+  - Upgraded `OpeningEditor` with a two-mode toggle (`Calibrate by current balance` vs. `Set opening balance`): enter today's actual wallet balance to derive the required opening balance from historical movement with live preview (`cumulative movement`, `derived opening`, `calibrated balance`, `net assets`), zero synthetic transactions, and the existing concurrent-change guard.
+- **Charts Multi-Period Comparison (`ExpenseRepository`, `StatsRepository`, `ChartsScreen`)**:
+  - Added `periodComparisons` to `ExpenseRepository.ChartData` (backward-compatible 7- and 8-arg constructors) computing the last 6 weeks / 6 months / 5 years ending at the selected period using integer-cent queries strictly excluding transfers (`type = 2`).
+  - Added a pure Compose M3 `PeriodComparisonCard` with rounded vertical bars, active-period highlight, and tap-to-inspect exact amount and percentage delta vs. current period.
+- **Quick-Record Expression Ergonomics (`RecordScreen`)**:
+  - Moved the active calculation expression (`25.8 − 3 + 0.25`) onto its own compact right-aligned horizontally scrollable line above `Clear` + `¥23.05` so leading digits are no longer clipped on narrow (~320dp) screens.
+- **Reliability & Dependency Fixes (already merged on `main` since `rc11`)**:
+  - `#56`: `PaymentNotificationPolicy` strips non-cash marketing phrases, prioritizes refunds, rejects conflicting keywords/amounts, and enforces bounded thread-safe SHA-256 `DedupeCache`.
+  - `#57`: `DataTransferManager.importFromCsvBytes` uses 3-pass fixed-point ledger resolution so forward new-ledger transfer references succeed regardless of row order while rejecting undeclared cycles cleanly.
+  - `#58`: `SyncBook` (`__opening_ledgers__`) & `CloudSyncManager` detect local and remote ledger renames in-place while preserving unsynced entries and failing closed on collisions.
+  - PR `#33`: Upgraded `kotlinx-coroutines-android` to `1.11.0`; added `.github/dependabot.yml` ignores for AGP 9 / `compileSdk 37`-only upgrades.
+- **Verification & Acceptance Harness**:
+  - Upgraded `scripts/run_emulator_acceptance.py` and `.github/workflows/release-acceptance.yml` (`RC11 -> RC12`) to assert full unclipped `25.8` calculator expression, `近6个月对比` comparison card, and end-to-end WeChat balance calibration (`-¥35.05` → enter `1000` → preview `¥1,035.05` opening → save `¥1,000.00`).
+  - **52 suites / 310 JVM unit tests passing** (0 failures/errors/skipped), `:app:lintDebug` **0 errors** (131 warnings, 14 hints).
+
+### 中文
+
+- **资产余额一键校准（`AssetOverview`、`AssetCards`）**：
+  - 新增 `requiredOpeningForTarget` 与 `withTargetBalance`（基于 `Math.subtractExact` 整数分溢出保护）。
+  - `OpeningEditor` 升级为 `按当前余额校准 / 按期初余额设置` 双模式：输入钱包此刻实际余额即可按历史流水自动反推期初余额并实时预览（累计流水变化、反推期初余额、校准后余额、账本净资产），不新增虚假收支记录，完整保留并发冲突校验。
+- **图表多期对比柱状卡片（`ExpenseRepository`、`StatsRepository`、`ChartsScreen`）**：
+  - `ChartData` 新增 `periodComparisons`（保留 7/8 参兼容构造），按整数分查询当前期往前近 6 周 / 近 6 个月 / 近 5 年汇总（严格排除转账 `type = 2`）。
+  - 新增纯 Compose M3 `PeriodComparisonCard`：圆角柱图、当前期高亮，轻点任意柱体查看精确金额与相对本期的涨跌百分比。
+- **记账算式窄屏排版优化（`RecordScreen`）**：
+  - 输入加减算式时（如 `25.8 − 3 + 0.25`）将算式单独置顶右对齐展示（支持横向滚动），消除 ~320dp 窄屏下与 `¥23.05` 挤占导致开头数字被截断的问题。
+- **稳定性与依赖修复（`rc11` 后已合入 `main`）**：
+  - `#56`：支付通知解析剔除非现金营销语、退款优先、拒绝冲突关键词/多金额，接入有界线程安全 SHA-256 `DedupeCache`。
+  - `#57`：CSV 导入升级为 3 轮不动点账本解析，支持跨行顺序前向引用新建账本转账并安全拒绝循环引用。
+  - `#58`：云同步新增 `__opening_ledgers__` 账本重命名识别，拉取/同步原地重命名保留未同步流水并在同名冲突时 fail-closed。
+  - PR `#33`：升级 `kotlinx-coroutines-android` 至 `1.11.0`；`.github/dependabot.yml` 忽略需 `compileSdk 37` / AGP 9 的升级。
+- **测试与验收脚本升级**：
+  - `scripts/run_emulator_acceptance.py` 与 `.github/workflows/release-acceptance.yml`（`RC11 -> RC12`）新增算式首部 `25.8` 未截断、`近6个月对比` 卡片及微信余额校准闭环（`-¥35.05` → 输入 `1000` → 预览反推期初 `¥1,035.05` → 保存 `¥1,000.00`）断言。
+  - **52 套 / 310 项 JVM 单测全绿**（0 失败/错误/跳过），`:app:lintDebug` **0 错误**（131 警告 / 14 提示）。
+
+---
+
 ## v1.3.0-rc11 · 2026-12-30
 
 ### English

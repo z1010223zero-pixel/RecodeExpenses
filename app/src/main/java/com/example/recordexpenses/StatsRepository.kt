@@ -114,4 +114,35 @@ internal object StatsRepository {
             .sortedWith(compareByDescending<Map.Entry<String, Long>> { it.value }.thenBy { it.key })
             .take(5)
             .map { ExpenseRepository.DaySpend(it.key.substring(5), fromCents(it.value)) }
+
+    @JvmStatic fun comparisonPeriodLabel(period: Int, range: ExpenseRepository.DateRange): String =
+        when (period) {
+            ExpenseRepository.PERIOD_YEAR -> {
+                val cal = Calendar.getInstance(Locale.US).apply { time = range.start }
+                cal[Calendar.YEAR].toString()
+            }
+            ExpenseRepository.PERIOD_MONTH -> {
+                val cal = Calendar.getInstance(Locale.US).apply { time = range.start }
+                "${cal[Calendar.MONTH] + 1}月"
+            }
+            else -> SimpleDateFormat("MM.dd", Locale.US).format(range.end)
+        }
+
+    fun comparisonBarFraction(amount: Double, maxAmount: Double): Float {
+        if (amount <= 0.0 || maxAmount <= 0.0) return 0f
+        return (amount / maxAmount).toFloat().coerceIn(0.08f, 1f)
+    }
+
+    fun comparisonDeltaPercent(current: Double, baseline: Double): Double? {
+        if (baseline <= 0.0) return null
+        return MoneyMath.subtractExact(current, baseline) / baseline * 100.0
+    }
+
+    fun formatCompactBarAmount(amount: Double): String = when {
+        amount <= 0.0 -> ""
+        amount >= 10000.0 -> String.format(Locale.CHINA, "%.1f万", amount / 10000.0)
+        amount >= 1000.0 -> String.format(Locale.CHINA, "%.1fk", amount / 1000.0)
+        amount >= 10.0 -> String.format(Locale.CHINA, "%.0f", amount)
+        else -> String.format(Locale.CHINA, "%.1f", amount)
+    }
 }

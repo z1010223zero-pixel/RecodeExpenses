@@ -1,7 +1,15 @@
 # RecodeExpenses 进展文档
 
-- 更新时间：2026-12-30
-- 当前版本：`1.3.0-rc11`（`versionCode = 13`）· Room Schema `v10` · 分支策略：`main` 受保护（工作分支 `ai-team/*` / `feature/*`）
+- 更新时间：2026-12-31
+- 当前版本：`1.3.0-rc12`（`versionCode = 14`）· Room Schema `v10` · 分支策略：`main` 受保护（工作分支 `ai-team/*` / `feature/*`）
+
+## RC11 → RC12 更新摘要（2026-12-31）
+
+- **资产余额一键校准（`AssetOverview`、`AssetCards`）**：新增 `requiredOpeningForTarget` / `withTargetBalance`（`Math.subtractExact` 溢出保护）；`OpeningEditor` 升级为 `按当前余额校准 / 按期初余额设置` 双模式，输入实际余额即可反推期初并实时预览（累计流水变化、反推期初、校准后余额、净资产），不新增收支记录且保留并发校验。
+- **图表多期对比柱状卡片（`ExpenseRepository`、`StatsRepository`、`ChartsScreen`）**：`ChartData` 新增 `periodComparisons`（保留 7/8 参兼容构造），基于整数分查询近 6 周 / 近 6 个月 / 近 5 年对比（严格排除转账 `type = 2`），纯 Compose M3 `PeriodComparisonCard` 支持高亮本期与点选查看精确金额/较本期涨跌。
+- **记账算式窄屏排版优化（`RecordScreen`）**：计算算式（如 `25.8 − 3 + 0.25`）单独置顶右对齐可横滚展示，避免 ~320dp 窄屏与总金额挤占截断开头数字。
+- **已并入 `main` 的 P2 修复与依赖升级**：包含 `#56`（支付通知过滤与 SHA-256 `DedupeCache`）、`#57`（CSV 3 轮不动点账本解析）、`#58`（云同步 `__opening_ledgers__` 账本重命名识别）及 PR `#33`（`kotlinx-coroutines-android 1.11.0`）。
+- **测试与验收**：本地通过 **52 套 / 310 项 JVM 单测（0 失败/错误/跳过）**、Lint **0 错误**（131 警告 / 14 提示）；升级 `scripts/run_emulator_acceptance.py` 覆盖算式 `25.8` 未截断、`近6个月对比` 卡片与微信余额校准闭环（`RC11 -> RC12`）。
 
 ## RC10 → RC11 更新摘要（2026-12-30）
 

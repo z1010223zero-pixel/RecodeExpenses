@@ -201,7 +201,8 @@ def main() -> int:
     time.sleep(0.5)
     expr_xml = snap("04-cand-calc-expr")
     has_preview = "23.05" in expr_xml
-    log(f"Calculator preview shows 23.05: {has_preview}")
+    has_full_expr = "25.8" in expr_xml
+    log(f"Calculator preview shows 23.05: {has_preview}, full expression starts with 25.8: {has_full_expr}")
 
     # Switch Expense -> Income -> Expense and confirm draft restores
     wait_and_tap("Switch to Income", text="收入", timeout=6)
@@ -243,11 +244,14 @@ def main() -> int:
         adb("shell", "input", "keyevent", "4")
         time.sleep(0.6)
 
-    # Charts + CategorySheet drill-down & sort toggle
+    # Charts + Multi-Period Comparison + CategorySheet drill-down & sort toggle
     drilldown_ok = False
+    comparison_ok = False
     if wait_and_tap("Open Charts", text="图表", timeout=6):
         time.sleep(1.2)
-        snap("09-cand-charts")
+        charts_xml = snap("09-cand-charts")
+        comparison_ok = "近6个月对比" in charts_xml
+        log(f"Charts multi-period comparison card visible (近6个月对比): {comparison_ok}")
         if wait_and_tap("Open CategorySheet 餐饮", text="餐饮", timeout=6):
             time.sleep(0.8)
             dd_xml = snap("09b-cand-charts-drilldown")
@@ -259,12 +263,45 @@ def main() -> int:
             adb("shell", "input", "keyevent", "4")
             time.sleep(0.6)
 
-    # Mine & Assets
+    # Mine & Assets + Asset Balance Calibration
+    calibrate_dialog_ok = False
+    calibrate_preview_ok = False
+    calibrate_saved_ok = False
     if wait_and_tap("Open Mine", text="我的", timeout=6):
         time.sleep(0.8)
         wait_and_tap("Expand Asset Details", text="账户明细", timeout=5)
         time.sleep(0.8)
         snap("10-cand-mine-assets")
+        if wait_and_tap("Calibrate WeChat", desc="校准微信余额", timeout=6) or wait_and_tap("Calibrate WeChat fallback", desc="设置微信期初", timeout=4):
+            time.sleep(0.8)
+            dlg_xml = snap("10b-cand-asset-calibrate-dialog")
+            calibrate_dialog_ok = "按当前余额校准" in dlg_xml
+            log(f"Asset calibration dialog opened in calibrate mode: {calibrate_dialog_ok}")
+            edit_node = None
+            try:
+                root = ET.fromstring(dlg_xml)
+                for node in root.iter("node"):
+                    if node.attrib.get("class") == "android.widget.EditText":
+                        edit_node = node
+                        break
+            except ET.ParseError:
+                pass
+            if edit_node is not None:
+                tap_node(edit_node)
+                adb("shell", "input", "text", "1000")
+                time.sleep(0.6)
+                prev_xml = snap("10c-cand-asset-calibrate-preview")
+                expected_opening = "1,035.05" if "12.00" in seed_xml else "1,023.05"
+                calibrate_preview_ok = (expected_opening in prev_xml or "1,023.05" in prev_xml) and ("1,000.00" in prev_xml)
+                log(f"Asset calibration preview shows derived opening ({expected_opening}) and 1,000.00: {calibrate_preview_ok}")
+                if not wait_and_tap("Confirm calibration", text="确认校准", timeout=4):
+                    adb("shell", "input", "keyevent", "4")
+                    time.sleep(0.5)
+                    wait_and_tap("Confirm calibration after IME", text="确认校准", timeout=5)
+                time.sleep(1.0)
+                cal_xml = snap("10d-cand-asset-calibrated")
+                calibrate_saved_ok = "1,000.00" in cal_xml
+                log(f"Asset calibration saved (1,000.00 visible): {calibrate_saved_ok}")
 
     # Dark Mode
     adb("shell", "cmd", "uimode", "night", "yes")
@@ -292,10 +329,16 @@ def main() -> int:
 
     if fatal:
         raise RuntimeError("Fatal exception found in logcat!")
-    if not has_preview or not has_restored:
-        raise RuntimeError(f"Calculator assertion failed: preview={has_preview}, restored={has_restored}")
+    if not has_preview or not has_restored or not has_full_expr:
+        raise RuntimeError(f"Calculator assertion failed: preview={has_preview}, restored={has_restored}, full_expr={has_full_expr}")
+    if not comparison_ok:
+        raise RuntimeError("Charts multi-period comparison card assertion failed!")
     if not drilldown_ok:
         raise RuntimeError("Charts CategorySheet drill-down sort assertion failed!")
+    if not (calibrate_dialog_ok and calibrate_preview_ok and calibrate_saved_ok):
+        raise RuntimeError(
+            f"Asset calibration assertion failed: dialog={calibrate_dialog_ok}, preview={calibrate_preview_ok}, saved={calibrate_saved_ok}"
+        )
     return 0
 
 

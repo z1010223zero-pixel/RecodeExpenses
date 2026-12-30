@@ -6,6 +6,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.style.TextOverflow
@@ -188,8 +189,14 @@ fun ChartsScreen(
                         Modifier.fillMaxWidth().padding(vertical = 40.dp), textAlign = TextAlign.Center,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+                if (data.periodComparisons.any { it.amount > 0 }) {
+                    item { PeriodComparisonCard(currentType, currentPeriod, data) }
+                }
             } else {
                 item { TrendChartCard(currentType, data) }
+                if (data.periodComparisons.size >= 2) {
+                    item { PeriodComparisonCard(currentType, currentPeriod, data) }
+                }
                 item { RankingCard(currentType, data) }
                 if (data.rankings.size > 1 && data.totalAmount > 0) {
                     item { PieChartCard(currentType, data) }
@@ -618,6 +625,145 @@ private fun TrendChartCard(currentType: Int, data: ExpenseRepository.ChartData) 
                     }
                 }
             )
+        }
+    }
+}
+
+@Composable
+private fun PeriodComparisonCard(
+    currentType: Int,
+    currentPeriod: Int,
+    data: ExpenseRepository.ChartData
+) {
+    val items = data.periodComparisons
+    if (items.isEmpty()) return
+    val isExpense = currentType == ExpenseRepository.TYPE_EXPENSE
+    val barBaseColor = if (isExpense) ChartExpenseColor else ChartIncomeColor
+    val barActiveColor = if (isExpense) ChartExpensePointColor else ChartIncomePointColor
+    val colors = MaterialTheme.colorScheme
+    val maxAmount = remember(items) { items.maxOfOrNull { it.amount } ?: 0.0 }
+    var selectedIndex by remember(items) { mutableIntStateOf(items.lastIndex) }
+    val clampedIndex = selectedIndex.coerceIn(0, items.lastIndex)
+    val selected = items[clampedIndex]
+    val title = when (currentPeriod) {
+        ExpenseRepository.PERIOD_WEEK -> "近6周对比"
+        ExpenseRepository.PERIOD_YEAR -> "近5年对比"
+        else -> "近6个月对比"
+    }
+    val detailText = remember(selected, clampedIndex, items.lastIndex, data.totalAmount) {
+        val base = "${selected.label} · ¥${formatAmountWithComma(selected.amount)}"
+        if (clampedIndex == items.lastIndex) {
+            base
+        } else {
+            val deltaPct = StatsRepository.comparisonDeltaPercent(data.totalAmount, selected.amount)
+            if (deltaPct != null) {
+                base + String.format(java.util.Locale.CHINA, " (%+.0f%%)", deltaPct)
+            } else {
+                base
+            }
+        }
+    }
+
+    ChartCardContainer {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    title,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.onSurface
+                )
+                Spacer(Modifier.weight(1f))
+                Text(
+                    detailText,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = barActiveColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(104.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.Bottom
+            ) {
+                items.forEachIndexed { index, point ->
+                    val isSelected = index == clampedIndex
+                    val fraction = StatsRepository.comparisonBarFraction(point.amount, maxAmount)
+                    val amountLabel = StatsRepository.formatCompactBarAmount(point.amount)
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { selectedIndex = index }
+                            .padding(vertical = 2.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Bottom
+                    ) {
+                        Text(
+                            amountLabel,
+                            fontSize = 10.sp,
+                            fontFamily = AmountFontFamily,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                            color = if (isSelected) colors.onSurface else colors.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        Spacer(Modifier.height(3.dp))
+                        Box(
+                            modifier = Modifier
+                                .height(64.dp)
+                                .fillMaxWidth(),
+                            contentAlignment = Alignment.BottomCenter
+                        ) {
+                            if (fraction > 0f) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(20.dp)
+                                        .fillMaxHeight(fraction)
+                                        .clip(
+                                            RoundedCornerShape(
+                                                topStart = 6.dp,
+                                                topEnd = 6.dp,
+                                                bottomStart = 2.dp,
+                                                bottomEnd = 2.dp
+                                            )
+                                        )
+                                        .background(
+                                            if (isSelected) barActiveColor
+                                            else barBaseColor.copy(alpha = 0.28f)
+                                        )
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .width(20.dp)
+                                        .height(3.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.outlineVariant.copy(alpha = 0.5f))
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            point.label,
+                            fontSize = 11.sp,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                            color = if (isSelected) colors.onSurface else colors.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
         }
     }
 }

@@ -96,4 +96,43 @@ class StatsRepositoryTest {
             StatsRepository.totalCents(listOf(row(1, Long.MAX_VALUE), row(1, 1)))
         }
     }
+
+    @Test fun comparisonHelpersHandleLocalesFractionsAndDeltas() {
+        val previous = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale.forLanguageTag("ar-EG"))
+            val yearRange = ExpenseRepository.DateRange(
+                GregorianCalendar(2026, 0, 1).time,
+                GregorianCalendar(2026, 11, 31).time
+            )
+            assertEquals("2026", StatsRepository.comparisonPeriodLabel(ExpenseRepository.PERIOD_YEAR, yearRange))
+            val monthRange = ExpenseRepository.DateRange(
+                GregorianCalendar(2026, 11, 1).time,
+                GregorianCalendar(2026, 11, 31).time
+            )
+            assertEquals("12月", StatsRepository.comparisonPeriodLabel(ExpenseRepository.PERIOD_MONTH, monthRange))
+            val weekRange = ExpenseRepository.DateRange(
+                GregorianCalendar(2026, 11, 25).time,
+                GregorianCalendar(2026, 11, 31).time
+            )
+            assertEquals("12.31", StatsRepository.comparisonPeriodLabel(ExpenseRepository.PERIOD_WEEK, weekRange))
+
+            assertEquals(0f, StatsRepository.comparisonBarFraction(0.0, 100.0), 0.0001f)
+            assertEquals(0f, StatsRepository.comparisonBarFraction(50.0, 0.0), 0.0001f)
+            assertEquals(0.08f, StatsRepository.comparisonBarFraction(1.0, 1000.0), 0.0001f)
+            assertEquals(1.0f, StatsRepository.comparisonBarFraction(100.0, 100.0), 0.0001f)
+
+            assertNull(StatsRepository.comparisonDeltaPercent(50.0, 0.0))
+            assertEquals(25.0, StatsRepository.comparisonDeltaPercent(125.0, 100.0)!!, 0.0001)
+            assertEquals(-20.0, StatsRepository.comparisonDeltaPercent(80.0, 100.0)!!, 0.0001)
+
+            assertEquals("", StatsRepository.formatCompactBarAmount(0.0))
+            assertEquals("3.5", StatsRepository.formatCompactBarAmount(3.5))
+            assertEquals("235", StatsRepository.formatCompactBarAmount(235.4))
+            assertEquals("1.2k", StatsRepository.formatCompactBarAmount(1200.0))
+            assertEquals("2.3万", StatsRepository.formatCompactBarAmount(23000.0))
+        } finally {
+            Locale.setDefault(previous)
+        }
+    }
 }
