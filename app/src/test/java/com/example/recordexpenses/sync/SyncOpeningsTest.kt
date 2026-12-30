@@ -48,9 +48,10 @@ class SyncOpeningsTest {
             return id
         }
         override fun renameLedger(id: Long, name: String, updatedAt: String) {
-            val target = ledgers.first { it.id == id }
-            target.name = name
-            target.updatedAt = updatedAt
+            val idx = ledgers.indexOfFirst { it.id == id }
+            check(idx >= 0) { "ledger $id not found" }
+            val old = ledgers[idx]
+            ledgers[idx] = Ledger(name, old.isDefault, old.createdAt, updatedAt).apply { this.id = old.id }
         }
         override fun openings(): List<AssetOpening> = openingRows.toList()
         override fun deleteOpeningsByLedgerId(ledgerId: Long) { openingRows.removeAll { it.ledgerId == ledgerId } }
