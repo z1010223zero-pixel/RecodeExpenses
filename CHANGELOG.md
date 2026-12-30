@@ -1,6 +1,30 @@
 # RecordExpenses Changelog
 
-## v1.3.0-rc12 · 2026-12-31
+## v1.3.0-rc13 · 2026-12-31
+
+> Note: Draft `v1.3.0-rc12` (`versionCode = 14`) was intentionally held back and superseded before publication after draft emulator screenshot review caught clipped X-axis month labels in `PeriodComparisonCard` and a two-line wrap on `期初 ¥1,035.05` in `AssetCards`.
+
+### English
+
+- **Visual Polish from RC12 Draft Review**:
+  - `ChartsScreen` (`PeriodComparisonCard`): Removed the fixed `104.dp` bar-row height and set explicit line heights so X-axis month/week/year labels render cleanly without clipping at any font scale.
+  - `AssetCards`: Tightened account-row spacing, sized the edit icon button to `36.dp`, and set the opening-balance subtitle to `11.sp` single-line ellipsis so `期初 ¥1,035.05` fits cleanly next to `¥1,000.00`.
+  - `scripts/run_emulator_acceptance.py`: Added explicit X-axis month-label assertion on the scrolled Charts comparison card.
+- **Included Changes Since Published `v1.3.0-rc11`**:
+  - All features, fixes, dependency upgrades, and tests detailed under `v1.3.0-rc12` below.
+
+### 中文
+
+- **RC12 预发布截图审校修复**：
+  - `ChartsScreen`（`PeriodComparisonCard`）：移除柱图容器固定 `104.dp` 高度并显式设置 `lineHeight`，彻底修复底部 X 轴月份/周/年标签被裁切问题。
+  - `AssetCards`：收紧账户行水平间距、编辑按钮宽度调为 `36.dp`、期初副标题设为 `11.sp` 单行显示，确保 `期初 ¥1,035.05` 与右侧金额同排不折行。
+  - `scripts/run_emulator_acceptance.py`：在图表滚动截图中新增 X 轴月份标签渲染断言。
+- **合并自已发布 `v1.3.0-rc11` 以来的全部变更**：
+  - 包含下方 `v1.3.0-rc12` 列出的全部新功能、P2 修复、依赖升级与单测。
+
+---
+
+## v1.3.0-rc12 (draft superseded) · 2026-12-31
 
 ### English
 

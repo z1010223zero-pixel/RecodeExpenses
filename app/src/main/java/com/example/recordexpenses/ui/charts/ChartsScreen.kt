@@ -688,9 +688,7 @@ private fun PeriodComparisonCard(
             }
             Spacer(Modifier.height(10.dp))
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(104.dp),
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.Bottom
             ) {
@@ -701,7 +699,6 @@ private fun PeriodComparisonCard(
                     Column(
                         modifier = Modifier
                             .weight(1f)
-                            .fillMaxHeight()
                             .clip(RoundedCornerShape(10.dp))
                             .clickable { selectedIndex = index }
                             .padding(vertical = 2.dp),
@@ -711,6 +708,7 @@ private fun PeriodComparisonCard(
                         Text(
                             amountLabel,
                             fontSize = 10.sp,
+                            lineHeight = 14.sp,
                             fontFamily = AmountFontFamily,
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                             color = if (isSelected) colors.onSurface else colors.onSurfaceVariant,
@@ -756,6 +754,7 @@ private fun PeriodComparisonCard(
                         Text(
                             point.label,
                             fontSize = 11.sp,
+                            lineHeight = 15.sp,
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                             color = if (isSelected) colors.onSurface else colors.onSurfaceVariant,
                             maxLines = 1,

@@ -265,8 +265,10 @@ def main() -> int:
         charts_xml = snap("09-cand-charts")
         swipe_down()
         scrolled_xml = snap("09a-cand-charts-scrolled")
-        comparison_ok = ("近6个月对比" in charts_xml) or ("近6个月对比" in scrolled_xml)
-        log(f"Charts multi-period comparison card visible (近6个月对比): {comparison_ok}")
+        comparison_title_ok = ("近6个月对比" in charts_xml) or ("近6个月对比" in scrolled_xml)
+        comparison_labels_ok = any(f">{m}月<" in scrolled_xml or f'text="{m}月"' in scrolled_xml for m in range(1, 13))
+        comparison_ok = comparison_title_ok and comparison_labels_ok
+        log(f"Charts multi-period comparison card visible (title={comparison_title_ok}, x-axis month labels={comparison_labels_ok}): {comparison_ok}")
         if wait_and_tap("Open CategorySheet 餐饮", text="餐饮", timeout=6):
             time.sleep(0.8)
             dd_xml = snap("09b-cand-charts-drilldown")

@@ -2,7 +2,7 @@
 
 ![RecordExpenses](docs/assets/social-preview.png)
 
-# RecordExpenses (`v1.3.0-rc12`)
+# RecordExpenses (`v1.3.0-rc13`)
 
 **Privacy-First Android Personal Finance & Light Journal — Jetpack Compose M3, Room v10 Integer Cents, On-Device Chinese Receipt OCR, Tink Streaming AEAD Backup & BYOC WebDAV/S3 Cloud Sync**
 
@@ -20,7 +20,7 @@
 ---
 
 > **Fast daily expense tracking paired with a calm timeline journal — no mandatory account, no proprietary backend, integer-cents Room persistence, Tink streaming encryption, and BYOC cloud sync you own.**
-> Current build **`1.3.0-rc12`** (`versionCode = 14`, Room Schema **v10**) is an open release candidate for internal and early-adopter testing; see [Release Readiness](doc/release-readiness.md) for verified scope and remaining GA checks.
+> Current build **`1.3.0-rc13`** (`versionCode = 15`, Room Schema **v10**) is an open release candidate for internal and early-adopter testing; see [Release Readiness](doc/release-readiness.md) for verified scope and remaining GA checks.
 
 **RC6 data integrity check:** In Settings, locate invalid receipt and journal references by date, category and ID. Restore a missing file from the same cloud record, choose a replacement or confirm removing one reference. Edits propagate at the next sync. Keep originals after a partial backup and export again after repair.
 
@@ -39,7 +39,7 @@ Most personal finance apps either lock your ledger behind a proprietary cloud su
 
 <div align="center">
 
-![RecordExpenses v1.3.0-rc12 Feature Showcase — Monthly Details & Budgets, Fast Entry & Receipt OCR, Charts, Mood Calendar & Cloud Sync](docs/assets/feature-showcase.png)
+![RecordExpenses v1.3.0-rc13 Feature Showcase — Monthly Details & Budgets, Fast Entry & Receipt OCR, Charts, Mood Calendar & Cloud Sync](docs/assets/feature-showcase.png)
 
 *Three core pillars in Jetpack Compose Material 3: monthly cashflow & budget tracking, multi-modal entry (custom keypad, on-device Chinese receipt OCR, voice, AI), and analytics + light journal + encrypted backup/sync.*
 
@@ -51,7 +51,7 @@ Most personal finance apps either lock your ledger behind a proprietary cloud su
 
 <div align="center">
 
-![RecordExpenses v1.3.0-rc12 System Architecture — Jetpack Compose M3 UI, ViewModel & Pure Domain Policies, Room v10 & Android Keystore, ML Kit / Tink / BYOC Sync](docs/assets/architecture-overview.png)
+![RecordExpenses v1.3.0-rc13 System Architecture — Jetpack Compose M3 UI, ViewModel & Pure Domain Policies, Room v10 & Android Keystore, ML Kit / Tink / BYOC Sync](docs/assets/architecture-overview.png)
 
 *Layered single-module architecture (`Java 17 + Kotlin 2.2.21`): `Activity/Fragment` lifecycle hosts, Compose M3 screens, `ViewModel (launchIo)` + testable pure `domain/*Policy` rules, Room v10 integer-cents storage, and `CredentialStore` Keystore AES-GCM.*
 
@@ -96,7 +96,7 @@ flowchart LR
 2. Verify the SHA-256 checksum and APK signature before installing:
    ```bash
    sha256sum -c SHA256SUMS.txt --ignore-missing
-   apksigner verify --verbose --print-certs RecordExpenses-v1.3.0-rc12-release.apk
+   apksigner verify --verbose --print-certs RecordExpenses-v1.3.0-rc13-release.apk
    ```
 3. Install on Android 7.0+ (API 24–36). Note that the debug package uses the `.debug` applicationId suffix so it installs alongside the release package without sharing data.
 
@@ -135,10 +135,10 @@ Place `keystore.properties` and your `.jks` in the repo root (both gitignored) o
 
 ## Privacy, Data Boundaries & Known Limitations
 
-- **Pre-Release Candidate Scope (`1.3.0-rc12`)**: Intended for internal/early-adopter testing; not yet cleared for commercial paid distribution. See [Release Readiness](doc/release-readiness.md) for full test evidence.
+- **Pre-Release Candidate Scope (`1.3.0-rc13`)**: Intended for internal/early-adopter testing; not yet cleared for commercial paid distribution. See [Release Readiness](doc/release-readiness.md) for full test evidence.
 - **ML Kit & Optional Network Services**: Receipt OCR uses the bundled Chinese ML Kit model; images and extracted text are processed locally, while Google ML Kit SDK may transmit usage and performance metrics per [ML Kit Terms](https://developers.google.com/ml-kit/terms) — therefore this app should **not** be described as 100% network-silent. Optional AI parsing, system speech recognition, and WebDAV/S3 sync only connect when explicitly configured and triggered. Settings provides storage paths, network disclosures, and a system Clear Data entry.
 - **Backup Scope & Limits**: Local `.rebk` (`REBK0002`) enforces 512 MiB decompressed total, 8 MiB per text entry, and 4,096 entries; cloud `.sync-v1` still uses the RC2 archive format (32 MiB compressed / 64 MiB decompressed cap). Backups exclude budgets, reminders, recycle bin, unused empty ledgers, custom category definitions, and app settings. The local Room database is not SQLCipher-encrypted.
-- **Pending GA Validation**: Multi-version physical device coverage (Android 7/13/15/16) including `1.3.0-rc11` → `rc12` in-place upgrades, tilted/glare real-world receipt OCR, near-512 MiB low-storage backup recovery, and live WebDAV/S3 strong-ETag conditional-write (`If-Match` / `If-None-Match`) verification remain on the GA checklist. Some secondary UI/CSV/statistics interfaces still pass `Double` wrappers over the integer-cents database.
+- **Pending GA Validation**: Multi-version physical device coverage (Android 7/13/15/16) including `1.3.0-rc11` → `rc13` in-place upgrades, tilted/glare real-world receipt OCR, near-512 MiB low-storage backup recovery, and live WebDAV/S3 strong-ETag conditional-write (`If-Match` / `If-None-Match`) verification remain on the GA checklist. Some secondary UI/CSV/statistics interfaces still pass `Double` wrappers over the integer-cents database.
 
 ---
 
@@ -196,7 +196,7 @@ Place `keystore.properties` and your `.jks` in the repo root (both gitignored) o
 
 - [x] **v1.0.0 – v1.1.0**: PRD V1/V1.5/V2 closure, `ViewModel + launchIo` async consolidation, full Jetpack Compose M3 migration, salted PBKDF2 PIN lock & `FLAG_SECURE`
 - [x] **v1.2.0**: Per-ledger monthly budgets, All-Ledgers view, historical chart navigator & donut chart, 7-column mood calendar, 7-column CSV scoped export, 4×1 AppWidget, R8 + Android 15/16 Edge-to-Edge, initial WebDAV/S3 sync
-- [x] **v1.3.0-rc1 – rc12**: Keystore AES-GCM `CredentialStore`, Room v10 `amountCents` + `asset_openings` + `sync_checkpoint`, ledger calendar & monthly spending report, cross-month search, repeat entry, annual/monthly bill & charts trend-count/multi-period comparison/drill-down sorting, narrow-screen header & calculator expression polish, asset balance calibration & account history, searchable custom account picker, `+/-` calculation keypad with draft persistence, payment-notification dedupe & CSV 3-pass ledger resolution & sync ledger rename handling, draft-gated release & before/after emulator acceptance workflow, fail-closed in-app GitHub Releases updater, on-device ML Kit Chinese receipt OCR, Tink `REBK0002` streaming encryption (512 MiB), Android 7 PBKDF2 fallback, CI & open-source standardization
+- [x] **v1.3.0-rc1 – rc13**: Keystore AES-GCM `CredentialStore`, Room v10 `amountCents` + `asset_openings` + `sync_checkpoint`, ledger calendar & monthly spending report, cross-month search, repeat entry, annual/monthly bill & charts trend-count/multi-period comparison/drill-down sorting, narrow-screen header & calculator expression & chart X-axis polish, asset balance calibration & single-line opening subtitle & account history, searchable custom account picker, `+/-` calculation keypad with draft persistence, payment-notification dedupe & CSV 3-pass ledger resolution & sync ledger rename handling, draft-gated release & before/after emulator acceptance workflow, fail-closed in-app GitHub Releases updater, on-device ML Kit Chinese receipt OCR, Tink `REBK0002` streaming encryption (512 MiB), Android 7 PBKDF2 fallback, CI & open-source standardization
 - [ ] **v1.3.0 GA**: Multi-version physical device regression (Android 7–16), real-world glare/tilted receipt OCR & low-storage 512 MiB recovery drills, live WebDAV/S3 strong-ETag & conditional-write matrix, per-item conflict picker & tombstone GC, and store privacy policy publication
 
 ## Star & Support

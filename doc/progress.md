@@ -1,9 +1,15 @@
 # RecodeExpenses 进展文档
 
 - 更新时间：2026-12-31
-- 当前版本：`1.3.0-rc12`（`versionCode = 14`）· Room Schema `v10` · 分支策略：`main` 受保护（工作分支 `ai-team/*` / `feature/*`）
+- 当前版本：`1.3.0-rc13`（`versionCode = 15`）· Room Schema `v10` · 分支策略：`main` 受保护（工作分支 `ai-team/*` / `feature/*`）
 
-## RC11 → RC12 更新摘要（2026-12-31）
+## RC12 draft → RC13 视觉审校修复（2026-12-31）
+
+- `v1.3.0-rc12`（`versionCode = 14`）draft 模拟器验收通过但人工截图审校发现 2 处布局裁切/折行，已保留 git tag 并废弃未发布 draft，升级为 `v1.3.0-rc13`（`versionCode = 15`）：
+  - `ChartsScreen`（`PeriodComparisonCard`）：移除柱图容器固定 `104.dp` 高度并显式设置 `lineHeight`，修复底部 X 轴月份/周/年标签裁切；验收脚本新增 X 轴月份标签断言。
+  - `AssetCards`：收紧账户行间距、编辑按钮宽度调为 `36.dp`、期初副标题设为 `11.sp` 单行省略，修复 `期初 ¥1,035.05` 折行。
+
+## RC11 → RC12 更新摘要（2026-12-31，随 RC13 一并发布）
 
 - **资产余额一键校准（`AssetOverview`、`AssetCards`）**：新增 `requiredOpeningForTarget` / `withTargetBalance`（`Math.subtractExact` 溢出保护）；`OpeningEditor` 升级为 `按当前余额校准 / 按期初余额设置` 双模式，输入实际余额即可反推期初并实时预览（累计流水变化、反推期初、校准后余额、净资产），不新增收支记录且保留并发校验。
 - **图表多期对比柱状卡片（`ExpenseRepository`、`StatsRepository`、`ChartsScreen`）**：`ChartData` 新增 `periodComparisons`（保留 7/8 参兼容构造），基于整数分查询近 6 周 / 近 6 个月 / 近 5 年对比（严格排除转账 `type = 2`），纯 Compose M3 `PeriodComparisonCard` 支持高亮本期与点选查看精确金额/较本期涨跌。
