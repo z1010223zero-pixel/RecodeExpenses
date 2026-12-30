@@ -887,6 +887,23 @@ private fun AmountPanel(
                 amountInput.endsWith('+') || amountInput.endsWith('-') -> "待输入"
                 else -> "超出范围"
             }
+            if (calculating) {
+                val exprScroll = rememberScrollState()
+                LaunchedEffect(amountInput, exprScroll.maxValue) { exprScroll.scrollTo(exprScroll.maxValue) }
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    Text(
+                        amountInput.replace("+", " + ").replace("-", " − "),
+                        Modifier.horizontalScroll(exprScroll),
+                        fontFamily = AmountFontFamily,
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -894,14 +911,7 @@ private fun AmountPanel(
                 Box(Modifier.size(48.dp).clip(CircleShape).clickable(onClick = onClear), Alignment.Center) {
                     Text(stringResource(R.string.clear), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                val scroll = rememberScrollState()
-                LaunchedEffect(amountInput, scroll.maxValue) { scroll.scrollTo(scroll.maxValue) }
-                Text(
-                    if (calculating) amountInput.replace("+", " + ").replace("-", " − ") else "",
-                    Modifier.weight(1f).horizontalScroll(scroll),
-                    fontFamily = AmountFontFamily, fontSize = 16.sp, maxLines = 1,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Spacer(Modifier.weight(1f))
                 Text(display, Modifier.padding(horizontal = 6.dp).horizontalScroll(rememberScrollState()),
                     color = if (calculating && result != null && result.signum() <= 0)
                         MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
