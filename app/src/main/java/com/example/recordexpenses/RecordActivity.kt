@@ -35,12 +35,15 @@ import com.example.recordexpenses.domain.SaveResult
 import com.example.recordexpenses.domain.VoiceEntryPolicy
 import com.example.recordexpenses.model.Category
 import com.example.recordexpenses.model.Expense
+import com.example.recordexpenses.domain.RepeatEntry
+import com.example.recordexpenses.domain.AccountChoices
 import com.example.recordexpenses.model.Ledger
 import com.example.recordexpenses.notify.ReminderNotifier
 import com.example.recordexpenses.sync.CloudSyncWorker
 import com.example.recordexpenses.ui.RecordViewModel
 import com.example.recordexpenses.ui.record.RecordScreen
-import com.example.recordexpenses.ui.record.appendAmountValue
+import com.example.recordexpenses.ui.record.enterAmountKey
+import com.example.recordexpenses.domain.AmountExpression
 import com.example.recordexpenses.ui.record.deleteAmountCharacter
 import com.example.recordexpenses.ui.theme.RecordExpensesTheme
 import com.example.recordexpenses.widget.QuickRecordWidgetProvider
@@ -71,6 +74,9 @@ class RecordActivity : ComponentActivity() {
     private var noteText by mutableStateOf("")
     private var tagsText by mutableStateOf("")
     private var accountIndex by mutableIntStateOf(0)
+    private var accountOptions by mutableStateOf(ACCOUNT_OPTIONS)
+    private var accountLedger: Long? = null
+    private var repeatLedger: Long? = null
     private var selectedDateMillis by mutableLongStateOf(System.currentTimeMillis())
     private var receiptUris by mutableStateOf<List<String>>(emptyList())
     private var panelVisible by mutableStateOf(false)
@@ -110,6 +116,20 @@ class RecordActivity : ComponentActivity() {
         viewModel = ViewModelProvider(this, container.viewModelFactory)
                 .get(RecordViewModel::class.java)
         profileStore = ProfileStore(this)
+        val repeat = intent.getBundleExtra(EXTRA_REPEAT)
+        repeatLedger = repeat?.getLong(KEY_REPEAT_LEDGER) ?: intent.getLongExtra(KEY_REPEAT_LEDGER, -1L).takeIf { it > 0 }
+        val sourceAccount = repeat?.getString(KEY_REPEAT_ACCOUNT)
+        if (sourceAccount != null && sourceAccount !in ACCOUNT_OPTIONS) {
+            accountOptions = ACCOUNT_OPTIONS + sourceAccount
+        }
+        savedInstanceState?.getStringArrayList(KEY_OPTIONS)?.let { accountOptions = it }
+        accountLedger = savedInstanceState?.getLong(KEY_OPTIONS_LEDGER)?.takeIf { it > 0 } ?: repeatLedger
+        viewModel?.loadAccounts({ ledger, names ->
+            if (accountLedger == null || accountLedger == ledger) {
+                accountLedger = ledger
+                accountOptions = AccountChoices.append(accountOptions, names)
+            }
+        }, { Log.w(TAG, "Account choices unavailable", it) })
         receiptLauncher = registerForActivityResult(
                 ActivityResultContracts.GetMultipleContents(), this::onReceiptsPicked)
         voiceLauncher = registerForActivityResult(
@@ -131,7 +151,7 @@ class RecordActivity : ComponentActivity() {
                             amountText = amountText,
                             noteText = noteText,
                             tagsText = tagsText,
-                            accountName = ACCOUNT_OPTIONS[accountIndex],
+                            accountName = accountOptions[accountIndex],
                             selectedDate = Date(selectedDateMillis),
                             receiptUris = receiptUris,
                             panelVisible = panelVisible,
@@ -144,7 +164,7 @@ class RecordActivity : ComponentActivity() {
                             transferTargets = transferTargets,
                             discardDialogVisible = discardDialogVisible,
                             accountPickerVisible = accountPickerVisible,
-                            accountOptions = ACCOUNT_OPTIONS,
+                            accountOptions = accountOptions,
                             receiptRetryCount = if (receiptSaveSession.showRetryDialog) {
                                 receiptSaveSession.pending?.uris?.size ?: 0
                             } else {
@@ -158,8 +178,13 @@ class RecordActivity : ComponentActivity() {
                                 finishWithResult()
                             },
                             onDiscardDismiss = { discardDialogVisible = false },
+                            onNewAccount = { name ->
+                                accountOptions = AccountChoices.append(accountOptions, listOf(name))
+                                accountIndex = accountOptions.indexOf(name.trim())
+                                accountPickerVisible = false
+                            },
                             onAccountPick = { idx ->
-                                accountIndex = idx.coerceIn(0, ACCOUNT_OPTIONS.lastIndex)
+                                accountIndex = idx.coerceIn(0, accountOptions.lastIndex)
                                 accountPickerVisible = false
                             },
                             onAccountPickerDismiss = { accountPickerVisible = false },
@@ -222,7 +247,7 @@ class RecordActivity : ComponentActivity() {
                                 transferPickerVisible = false
                             },
                             onTransferPickerDismiss = { transferPickerVisible = false },
-                            onKey = { value -> amountText = appendAmountValue(amountText, value) },
+                            onKey = { value -> amountText = enterAmountKey(amountText, value) },
                             onClear = { amountText = "0" },
                             onDelete = { amountText = deleteAmountCharacter(amountText) },
                             onDone = { saveCurrentExpense(finishAfterSave = true) }
@@ -234,6 +259,13 @@ class RecordActivity : ComponentActivity() {
 
         if (savedInstanceState != null) {
             restoreFormState(savedInstanceState)
+        } else if (repeat != null) {
+            repeat.putInt(KEY_ACCOUNT_INDEX, accountOptions.indexOf(sourceAccount).coerceAtLeast(0))
+            restoreFormState(repeat)
+            Toast.makeText(this, "已预填新账单，请核对后保存", Toast.LENGTH_SHORT).show()
+        } else if (intent.hasExtra(KEY_DATE_MILLIS)) {
+            selectedDateMillis = intent.getLongExtra(KEY_DATE_MILLIS, selectedDateMillis)
+            loadCategories()
         } else {
             loadCategories()
         }
@@ -251,6 +283,8 @@ class RecordActivity : ComponentActivity() {
         outState.putString(KEY_NOTE, noteText)
         outState.putString(KEY_TAGS, tagsText)
         outState.putInt(KEY_ACCOUNT_INDEX, accountIndex)
+        outState.putStringArrayList(KEY_OPTIONS, ArrayList(accountOptions))
+        accountLedger?.let { outState.putLong(KEY_OPTIONS_LEDGER, it) }
         outState.putLong(KEY_DATE_MILLIS, selectedDateMillis)
         outState.putStringArrayList(KEY_RECEIPTS, ArrayList(receiptUris))
         outState.putString(
@@ -282,7 +316,7 @@ class RecordActivity : ComponentActivity() {
         amountText = state.getString(KEY_AMOUNT, "0") ?: "0"
         noteText = state.getString(KEY_NOTE, "") ?: ""
         tagsText = state.getString(KEY_TAGS, "") ?: ""
-        accountIndex = state.getInt(KEY_ACCOUNT_INDEX, 0).coerceIn(0, ACCOUNT_OPTIONS.lastIndex)
+        accountIndex = state.getInt(KEY_ACCOUNT_INDEX, 0).coerceIn(0, accountOptions.lastIndex)
         selectedDateMillis = state.getLong(KEY_DATE_MILLIS, System.currentTimeMillis())
         receiptUris = state.getStringArrayList(KEY_RECEIPTS) ?: emptyList()
         selectedCategoryLabel = state.getString(KEY_CATEGORY_LABEL, "") ?: ""
@@ -363,7 +397,7 @@ class RecordActivity : ComponentActivity() {
         val draft = ReceiptOcrPolicy.parse(rawText, categoryNames)
         draft.amount?.let { amt ->
             if (amt > 0) {
-                amountText = if (amt % 1 == 0.0) amt.toLong().toString() else amt.toString()
+                amountText = AmountExpression.prefill(amt)
             }
         }
         draft.category?.let { catName ->
@@ -419,7 +453,7 @@ class RecordActivity : ComponentActivity() {
         switchType(type, preserveCurrentDraft = false, restoreTargetDraft = false)
         val amount = intent.getDoubleExtra(PaymentNotificationPolicy.EXTRA_AMOUNT, 0.0)
         if (amount > 0) {
-            amountText = if (amount % 1 == 0.0) amount.toLong().toString() else amount.toString()
+            amountText = AmountExpression.prefill(amount)
         }
         val note = intent.getStringExtra(PaymentNotificationPolicy.EXTRA_NOTE)
         if (!note.isNullOrBlank()) {
@@ -478,7 +512,7 @@ class RecordActivity : ComponentActivity() {
         noteText = restored.noteText
         tagsText = restored.tagsText
         receiptUris = restored.receiptUris
-        accountIndex = restored.accountIndex.coerceIn(0, ACCOUNT_OPTIONS.lastIndex)
+        accountIndex = restored.accountIndex.coerceIn(0, accountOptions.lastIndex)
         selectedDateMillis = if (restored.dateMillis > 0L) restored.dateMillis else nowMillis
         selectedCategory = null
         selectedTargetLedger = null
@@ -567,6 +601,11 @@ class RecordActivity : ComponentActivity() {
             categories = outcome.categories
             selectedCategory = outcome.selectedCategory
             selectedCategoryLabel = outcome.selectedCategoryLabel
+            if (repeatLedger != null && pendingSelectedCategoryName != null && selectedCategory == null) {
+                selectedCategoryLabel = ""
+                panelVisible = false
+                Toast.makeText(this, "原分类不可用，请重新选择分类", Toast.LENGTH_LONG).show()
+            }
             pendingSelectedCategoryName = outcome.pendingCategoryName
         }, { error ->
             if (request.generation != categoryLoadCoordinator.currentGeneration() || request.type != currentType) {
@@ -639,8 +678,14 @@ class RecordActivity : ComponentActivity() {
             }
             return
         }
+        val amount = AmountExpression.result(amountText)?.toDouble()
+        if (amount == null || amount <= 0) {
+            val message = if (amount == null) "请补全算式或检查金额范围" else "金额必须大于 0"
+            Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+            return
+        }
         if (currentType == 2) {
-            saveCurrentTransfer(finishAfterSave)
+            saveCurrentTransfer(amount, finishAfterSave)
             return
         }
         val category = selectedCategory
@@ -655,23 +700,13 @@ class RecordActivity : ComponentActivity() {
             Toast.makeText(this, "请选择类目", Toast.LENGTH_SHORT).show()
             return
         }
-        val amount = try {
-            amountText.toDouble()
-        } catch (exception: NumberFormatException) {
-            Toast.makeText(this, "金额格式不正确", Toast.LENGTH_SHORT).show()
-            return
-        }
-        if (amount <= 0) {
-            Toast.makeText(this, "金额必须大于 0", Toast.LENGTH_SHORT).show()
-            return
-        }
         saveExpense(category, amount, finishAfterSave)
     }
 
     private fun saveExpense(category: Category, amount: Double, finishAfterSave: Boolean) {
         val occurredAt = Date(selectedDateMillis)
         val pendingReceipts = ArrayList(receiptUris)
-        val accountName = ACCOUNT_OPTIONS[accountIndex]
+        val accountName = accountOptions[accountIndex]
         val successMsg = getString(R.string.record_saved_snackbar, category.name)
         isSubmittingExpense = true
         viewModel?.save(currentType, amount, category.name, occurredAt, noteText, tagsText, accountName,
@@ -693,28 +728,18 @@ class RecordActivity : ComponentActivity() {
                     isSubmittingExpense = false
                     Log.e(TAG, "saveExpense failed", error)
                     Toast.makeText(this, "保存失败，请重试", Toast.LENGTH_SHORT).show()
-                })
+                }, expectedLedger = accountLedger)
     }
 
-    private fun saveCurrentTransfer(finishAfterSave: Boolean) {
+    private fun saveCurrentTransfer(amount: Double, finishAfterSave: Boolean) {
         val target = selectedTargetLedger
         if (target == null) {
             Toast.makeText(this, R.string.transfer_pick_required, Toast.LENGTH_SHORT).show()
             return
         }
-        val amount = try {
-            amountText.toDouble()
-        } catch (exception: NumberFormatException) {
-            Toast.makeText(this, "金额格式不正确", Toast.LENGTH_SHORT).show()
-            return
-        }
-        if (amount <= 0) {
-            Toast.makeText(this, "金额必须大于 0", Toast.LENGTH_SHORT).show()
-            return
-        }
         val occurredAt = Date(selectedDateMillis)
         val pendingReceipts = ArrayList(receiptUris)
-        val accountName = ACCOUNT_OPTIONS[accountIndex]
+        val accountName = accountOptions[accountIndex]
         val successMsg = getString(R.string.transfer_saved_toast)
         isSubmittingExpense = true
         viewModel?.saveTransfer(target.id, amount, occurredAt, noteText, accountName, tagsText,
@@ -735,7 +760,7 @@ class RecordActivity : ComponentActivity() {
                     isSubmittingExpense = false
                     Log.e(TAG, "saveTransfer failed", error)
                     Toast.makeText(this, "转账失败，请重试", Toast.LENGTH_SHORT).show()
-                })
+                }, expectedLedger = accountLedger)
     }
 
     /** 账单已成功入账后持久化票据；写入开始前即锁定原 expenseId（覆盖首次写与重试中重建窗口），绝不重复入账。 */
@@ -885,11 +910,7 @@ class RecordActivity : ComponentActivity() {
         var anyFilled = false
         val parsedAmount = parsed.amount
         if (parsedAmount != null && parsedAmount > 0) {
-            amountText = if (parsedAmount % 1 == 0.0) {
-                parsedAmount.toLong().toString()
-            } else {
-                parsedAmount.toString()
-            }
+            amountText = AmountExpression.prefill(parsedAmount)
             summary.append(" 金额 ").append(amountText)
             anyFilled = true
         }
@@ -951,7 +972,7 @@ class RecordActivity : ComponentActivity() {
         }
         pendingSelectedCategoryName = draft.category.ifEmpty { null }
         val amount = draft.amount
-        amountText = if (amount % 1 == 0.0) amount.toLong().toString() else amount.toString()
+        amountText = AmountExpression.prefill(amount)
         if (draft.category.isNotEmpty()) {
             selectedCategoryLabel = draft.category
             if (sameType) {
@@ -994,9 +1015,33 @@ class RecordActivity : ComponentActivity() {
     }
 
     companion object {
+        private const val EXTRA_REPEAT = "repeat_draft"
+        private const val KEY_REPEAT_LEDGER = "repeat_ledger"
+        private const val KEY_REPEAT_ACCOUNT = "repeat_account"
+
+        internal fun datedIntent(context: android.content.Context, date: Long, ledger: Long) =
+            Intent(context, RecordActivity::class.java).putExtra(KEY_DATE_MILLIS, date)
+                .putExtra(KEY_REPEAT_LEDGER, ledger)
+
+        internal fun repeatIntent(context: android.content.Context, entry: RepeatEntry): Intent {
+            val fields = Bundle().apply {
+                putLong(KEY_REPEAT_LEDGER, entry.ledgerId)
+                putString(KEY_REPEAT_ACCOUNT, entry.account)
+                putInt(KEY_TYPE, entry.type)
+                putString(KEY_AMOUNT, entry.amount)
+                putString(KEY_CATEGORY, entry.category)
+                putString(KEY_NOTE, entry.note)
+                putString(KEY_TAGS, entry.tags)
+                putBoolean(KEY_PANEL_VISIBLE, true)
+            }
+            return Intent(context, RecordActivity::class.java).putExtra(EXTRA_REPEAT, fields)
+        }
+
         private const val TAG = "RecordActivity"
         const val EXTRA_START_VOICE = "extra_start_voice"
-        val ACCOUNT_OPTIONS = listOf("微信", "支付宝", "银行卡", "现金")
+        val ACCOUNT_OPTIONS = AccountChoices.defaults
+        private const val KEY_OPTIONS = "record_options"
+        private const val KEY_OPTIONS_LEDGER = "record_options_ledger"
         private const val KEY_TYPE = "record_type"
         private const val KEY_AMOUNT = "record_amount"
         private const val KEY_NOTE = "record_note"

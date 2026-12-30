@@ -1,7 +1,7 @@
 package com.example.recordexpenses
 
 import android.os.Bundle
-import android.widget.Toast
+import android.content.Intent
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -13,8 +13,15 @@ import com.example.recordexpenses.ui.bill.BillScreen
 import com.example.recordexpenses.ui.theme.RecordExpensesTheme
 import java.util.Calendar
 
-/** 账单页（Compose 迁移版）：Ivy 风格结余卡 + 月/年收支列表。 */
 class BillActivity : AppCompatActivity() {
+    companion object {
+        const val YEAR = "bill.year"
+        const val MONTH = "bill.month"
+        private const val MONTHLY = "bill.monthly"
+    }
+
+    private var generation = 0
+    private var failed by mutableStateOf(false)
 
     private var viewModel: BillViewModel? = null
 
@@ -25,6 +32,9 @@ class BillActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        selectedYear = savedInstanceState?.getInt(YEAR) ?: intent.getIntExtra(YEAR, selectedYear)
+        isMonthBill = savedInstanceState?.getBoolean(MONTHLY) ?: true
+        val hidden = ProfileStore(this).isDetailsAmountHidden()
         val container = (application as RecordExpensesApp).container
         viewModel = ViewModelProvider(this, container.viewModelFactory)
                 .get(BillViewModel::class.java)
@@ -37,6 +47,11 @@ class BillActivity : AppCompatActivity() {
                             isMonthBill = isMonthBill,
                             rows = rows,
                             summary = summary,
+                            hidden = hidden,
+                            failed = failed,
+                            retry = ::loadBillData,
+                            onSelect = ::openPeriod,
+                            onBack = ::finish,
                             onPickYear = ::showYearPicker,
                             onSwitchMode = { mode ->
                                 if (isMonthBill != mode) {
@@ -49,7 +64,23 @@ class BillActivity : AppCompatActivity() {
             }
         }
         setContentView(composeView)
-        loadBillData()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putInt(YEAR, selectedYear)
+        outState.putBoolean(MONTHLY, isMonthBill)
+        super.onSaveInstanceState(outState)
+    }
+
+    private fun openPeriod(row: ExpenseRepository.BillRow) {
+        if (row.month < 0) {
+            selectedYear = row.year
+            isMonthBill = true
+            loadBillData()
+        } else {
+            setResult(RESULT_OK, Intent().putExtra(YEAR, row.year).putExtra(MONTH, row.month))
+            finish()
+        }
     }
 
     override fun onResume() {
@@ -61,8 +92,8 @@ class BillActivity : AppCompatActivity() {
         DatePickerDialogs.showYearPicker(
                 this,
                 selectedYear,
-                2020,
-                Calendar.getInstance().get(Calendar.YEAR),
+                minOf(selectedYear, 2020),
+                maxOf(selectedYear, Calendar.getInstance().get(Calendar.YEAR)),
                 { year ->
                     selectedYear = year
                     loadBillData()
@@ -71,11 +102,16 @@ class BillActivity : AppCompatActivity() {
     }
 
     private fun loadBillData() {
+        val request = ++generation
+        failed = false
+        summary = null
+        rows = emptyList()
         viewModel?.loadBill(isMonthBill, selectedYear, { bundle ->
+            if (request != generation) return@loadBill
             rows = bundle.rows
             summary = bundle.summary
         }, {
-            Toast.makeText(this, "账单加载失败，请重试", Toast.LENGTH_SHORT).show()
+            if (request == generation) failed = true
         })
     }
 }

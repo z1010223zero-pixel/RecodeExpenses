@@ -29,7 +29,12 @@ internal class ImageReclaimer(private val db: AppDatabase, filesDir: File) {
             val pending = mutableSetOf<String>()
             for (uri in candidates) {
                 val name = BackupArchiveManager.extractFileImageName(uri) ?: continue
-                if (URI(uri!!.trim()).path == File(dir, name).absolutePath) pending.add(name)
+                val candidate = try {
+                    File(URI(uri!!.trim()))
+                } catch (_: IllegalArgumentException) {
+                    continue
+                }
+                if (candidate == File(dir, name).absoluteFile) pending.add(name)
             }
             fun retain(uri: String?) {
                 BackupArchiveManager.extractFileImageName(uri)?.let { pending.remove(it) }

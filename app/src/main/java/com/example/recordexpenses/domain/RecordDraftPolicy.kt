@@ -85,7 +85,7 @@ object RecordDraftPolicy {
 
     /** 判断单个类型草稿是否包含尚未保存的用户输入。 */
     fun isDirty(draft: TypeDraft): Boolean {
-        return hasPositiveAmount(draft.amountText) ||
+        return hasPositiveAmount(draft.amountText) || AmountExpression.hasOperator(draft.amountText) ||
                 draft.noteText.isNotBlank() ||
                 draft.tagsText.isNotBlank() ||
                 draft.receiptUris.isNotEmpty()

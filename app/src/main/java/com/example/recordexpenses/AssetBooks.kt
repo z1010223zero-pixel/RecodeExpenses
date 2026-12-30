@@ -72,7 +72,7 @@ internal object AssetBooks {
         }
     }
 
-    private fun insert(db: AppDatabase, id: Long, opening: Opening) {
+    internal fun insert(db: AppDatabase, id: Long, opening: Opening) {
         db.ledgerDao().insertOpenings(opening.cents.map { (name, cents) ->
             AssetOpening(id, name, cents, name == opening.fallback)
         })

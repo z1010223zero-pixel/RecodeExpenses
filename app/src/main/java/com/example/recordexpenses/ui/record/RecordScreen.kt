@@ -1,7 +1,9 @@
 package com.example.recordexpenses.ui.record
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -10,6 +12,10 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import com.example.recordexpenses.domain.AmountExpression
+import com.example.recordexpenses.ui.common.AccountBadge
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -25,6 +31,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items as lazyRowItems
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -124,6 +131,7 @@ fun RecordScreen(
         onDiscardConfirm: () -> Unit = {},
         onDiscardDismiss: () -> Unit = {},
         onAccountPick: (Int) -> Unit = {},
+        onNewAccount: (String) -> Unit = {},
         onAccountPickerDismiss: () -> Unit = {},
         onReceiptRetryConfirm: () -> Unit = {},
         onReceiptRetrySkip: () -> Unit = {},
@@ -171,12 +179,13 @@ fun RecordScreen(
         listOf(CategoryHierarchy.GROUP_ALL) + CategoryHierarchy.groupNames(currentType)
     }
     val sections = remember(categories, currentType, categoryQuery, selectedGroup) {
-        CategoryHierarchy.organize(
-            categories = categories,
-            type = currentType,
-            query = categoryQuery,
-            selectedGroup = selectedGroup
-        )
+        if (categoryQuery.isBlank() && selectedGroup == CategoryHierarchy.GROUP_ALL) {
+            // Preserve the ledger-specific recent order supplied by RecordViewModel.
+            if (categories.isEmpty()) emptyList()
+            else listOf(com.example.recordexpenses.domain.CategorySection(selectedGroup, categories))
+        } else {
+            CategoryHierarchy.organize(categories, currentType, categoryQuery, selectedGroup)
+        }
     }
 
     Box(
@@ -298,11 +307,11 @@ fun RecordScreen(
                         )
                     }
                 } else {
-                    val showSectionHeaders = selectedGroup == CategoryHierarchy.GROUP_ALL || categoryQuery.isNotBlank()
+                    val showSectionHeaders = categoryQuery.isNotBlank()
                     LazyVerticalGrid(
-                            columns = GridCells.Fixed(4),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            columns = GridCells.Adaptive(minSize = 72.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                             contentPadding = PaddingValues(
                                     start = 16.dp,
                                     end = 16.dp,
@@ -368,7 +377,7 @@ fun RecordScreen(
                     selectedCategoryName = selectedCategoryName,
                     label = selectedCategoryLabel,
                     labelClickable = currentType == 2,
-                    amountDisplay = formatAmountTextForDisplay(amountText),
+                    amountInput = amountText,
                     noteText = noteText,
                     tagsText = tagsText,
                     accountName = accountName,
@@ -539,69 +548,8 @@ fun RecordScreen(
         )
     }
 
-    if (accountPickerVisible && accountOptions.isNotEmpty()) {
-        AlertDialog(
-                onDismissRequest = onAccountPickerDismiss,
-                shape = RoundedCornerShape(24.dp),
-                containerColor = MaterialTheme.colorScheme.surface,
-                title = {
-                    Text(
-                        stringResource(R.string.record_account_picker_title),
-                        fontWeight = FontWeight.Bold
-                    )
-                },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        accountOptions.forEachIndexed { index, option ->
-                            val selected = option == accountName
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (selected) {
-                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable { onAccountPick(index) }
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        option,
-                                        color = if (selected) {
-                                            MaterialTheme.colorScheme.onPrimaryContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurface
-                                        },
-                                        fontSize = 15.sp,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                    )
-                                    if (selected) {
-                                        Text(
-                                            "✓",
-                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                            fontSize = 15.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                },
-                confirmButton = {
-                    TextButton(onClick = onAccountPickerDismiss) {
-                        Text(stringResource(R.string.cancel))
-                    }
-                }
-        )
+    if (accountPickerVisible) {
+        AccountPicker(accountOptions, accountName, onAccountPick, onNewAccount, onAccountPickerDismiss)
     }
 
     if (receiptRetryCount > 0) {
@@ -676,90 +624,35 @@ fun RecordScreen(
 
 @Composable
 private fun RecordTopBar(
-        currentType: Int,
-        onTypeSwitch: (Int) -> Unit,
-        onCancel: () -> Unit
+    currentType: Int,
+    onTypeSwitch: (Int) -> Unit,
+    onCancel: () -> Unit
 ) {
+    val colors = MaterialTheme.colorScheme
     Row(
-            modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
+        Modifier.fillMaxWidth()
+            .background(Brush.verticalGradient(listOf(colors.primaryContainer, colors.primaryContainer.copy(alpha = .72f))))
+            .statusBarsPadding().padding(horizontal = 8.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier.size(40.dp)
-        ) {
-            IconButton(onClick = onCancel) {
-                Icon(
-                    imageVector = Icons.Filled.Close,
-                    contentDescription = stringResource(R.string.cancel),
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
+        IconButton(onClick = onCancel) {
+            Icon(Icons.Filled.Close, stringResource(R.string.cancel), tint = colors.onPrimaryContainer)
         }
-        Spacer(Modifier.width(12.dp))
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant,
-            modifier = Modifier
-                .weight(1f)
-                .height(44.dp)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+        listOf(R.string.expense, R.string.income, R.string.transfer).forEachIndexed { type, title ->
+            val selected = currentType == type
+            Box(
+                Modifier.weight(1f).height(48.dp).selectable(selected, role = Role.Tab) { onTypeSwitch(type) },
+                contentAlignment = Alignment.Center
             ) {
-                TypeTab(
-                        stringResource(R.string.expense),
-                        selected = currentType == 0,
-                        modifier = Modifier.weight(1f)
-                ) { onTypeSwitch(0) }
-                TypeTab(
-                        stringResource(R.string.income),
-                        selected = currentType == 1,
-                        modifier = Modifier.weight(1f)
-                ) { onTypeSwitch(1) }
-                TypeTab(
-                        stringResource(R.string.transfer),
-                        selected = currentType == 2,
-                        modifier = Modifier.weight(1f)
-                ) { onTypeSwitch(2) }
+                Text(stringResource(title), color = colors.onPrimaryContainer.copy(alpha = if (selected) 1f else .72f),
+                    fontSize = 17.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
+                if (selected) {
+                    Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 3.dp)
+                        .width(24.dp).height(3.dp).background(colors.onPrimaryContainer, CircleShape))
+                }
             }
         }
-    }
-}
-
-@Composable
-private fun TypeTab(label: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    val bgColor by animateColorAsState(
-        targetValue = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
-        label = "recordTabBg"
-    )
-    Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = bgColor,
-            shadowElevation = if (selected) 2.dp else 0.dp,
-            modifier = modifier
-                    .fillMaxHeight()
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable(onClick = onClick)
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Text(
-                    label,
-                    color = if (selected) MaterialTheme.colorScheme.onSurface
-                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 14.sp,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-            )
-        }
+        Spacer(Modifier.width(48.dp))
     }
 }
 
@@ -836,17 +729,17 @@ private fun CategoryGridCell(category: Category, selected: Boolean, onClick: () 
         Column(
                 modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 10.dp, horizontal = 4.dp),
+                        .padding(vertical = 5.dp, horizontal = 4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
         ) {
             CategoryBadge(
                 categoryName = category.name,
                 iconResId = category.iconResId,
-                size = 48.dp,
-                iconSize = 24.dp,
+                size = 42.dp,
+                iconSize = 22.dp,
                 selected = selected
             )
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(3.dp))
             Text(
                     category.name,
                     color = if (selected) MaterialTheme.colorScheme.primary
@@ -878,7 +771,7 @@ private fun AmountPanel(
         selectedCategoryName: String?,
         label: String,
         labelClickable: Boolean,
-        amountDisplay: String,
+        amountInput: String,
         noteText: String,
         tagsText: String,
         accountName: String,
@@ -929,7 +822,7 @@ private fun AmountPanel(
             Row(
                     modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 16.dp, end = 18.dp, top = 10.dp, bottom = 10.dp),
+                            .padding(start = 14.dp, end = 14.dp, top = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
@@ -975,29 +868,45 @@ private fun AmountPanel(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                 )
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable(onClick = onCycleAccount)
+                Row(
+                    Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onCycleAccount),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        "💳 $accountName",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
-                    )
+                    AccountBadge(accountName)
+                    Text(accountName.ifBlank { "未指定" }, Modifier.padding(horizontal = 6.dp).widthIn(max = 110.dp),
+                        fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Icon(Icons.Outlined.KeyboardArrowDown, "选择账户", Modifier.size(18.dp))
                 }
-                Spacer(Modifier.width(8.dp))
+            }
+
+            val calculating = AmountExpression.hasOperator(amountInput)
+            val result = remember(amountInput) { AmountExpression.result(amountInput) }
+            val display = when {
+                !calculating -> "¥" + formatAmountTextForDisplay(amountInput)
+                result != null -> "¥" + result.setScale(2).toPlainString()
+                amountInput.last() in "+-" -> "待输入"
+                else -> "超出范围"
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(Modifier.size(48.dp).clip(CircleShape).clickable(onClick = onClear), Alignment.Center) {
+                    Text(stringResource(R.string.clear), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                val scroll = rememberScrollState()
+                LaunchedEffect(amountInput, scroll.maxValue) { scroll.scrollTo(scroll.maxValue) }
                 Text(
-                        "¥$amountDisplay",
-                        color = MaterialTheme.colorScheme.onSurface,
-                        fontSize = 25.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontFamily = AmountFontFamily
+                    if (calculating) amountInput.replace("+", " + ").replace("-", " − ") else "",
+                    Modifier.weight(1f).horizontalScroll(scroll),
+                    fontFamily = AmountFontFamily, fontSize = 16.sp, maxLines = 1,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                Text(display, Modifier.padding(horizontal = 6.dp).horizontalScroll(rememberScrollState()),
+                    color = if (calculating && result != null && result.signum() <= 0)
+                        MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                    fontSize = if (display.length > 10 || result == null) 18.sp else 28.sp,
+                    fontWeight = FontWeight.ExtraBold, fontFamily = AmountFontFamily, maxLines = 1)
             }
 
             // 备注输入条 + 「再记一笔」按钮（PRD §5.1.2.3）
@@ -1147,7 +1056,7 @@ private fun AmountPanel(
 
             if (!noteFocused) {
                 Spacer(Modifier.height(8.dp))
-                AmountKeypad(onKey = onKey, onClear = onClear, onDelete = onDelete, onDone = onDone)
+                CalculationKeypad(onKey, onDelete, onDone)
             } else {
                 Spacer(Modifier.height(6.dp))
             }

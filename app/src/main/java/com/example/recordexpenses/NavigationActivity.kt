@@ -214,7 +214,7 @@ class NavigationActivity : AppCompatActivity() {
         }
         val fragment: Fragment = when (tab) {
             NavTab.DETAILS -> DetailsFragment()
-            NavTab.CHARTS -> ChartsFragment()
+            NavTab.CHARTS -> ChartsFragment.forMonth((currentFragment as? DetailsFragment)?.chartMonthOffset() ?: 0)
             NavTab.DISCOVER -> DiscoverFragment()
             NavTab.MY -> MyFragment()
         }

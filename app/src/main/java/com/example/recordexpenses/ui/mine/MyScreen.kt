@@ -64,6 +64,12 @@ fun MyScreen(
     appVersion: String
 ) {
     var showAbout by remember { mutableStateOf(false) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var hidden by remember { mutableStateOf(ProfileStore(context).isDetailsAmountHidden()) }
+    androidx.lifecycle.compose.LifecycleResumeEffect(context) {
+        hidden = ProfileStore(context).isDetailsAmountHidden()
+        onPauseOrDispose { }
+    }
 
     Column(
         modifier = Modifier
@@ -79,8 +85,8 @@ fun MyScreen(
             fontSize = 22.sp,
             fontWeight = FontWeight.ExtraBold
         )
-        AssetCards()
-        ProfileHeader(profile = profile, stats = stats, onClick = onOpenAccount)
+        AssetCards(hidden)
+        ProfileHeader(profile = profile, stats = stats, hidden = hidden, onClick = onOpenAccount)
         MenuCard(
             onOpenAccount = onOpenAccount,
             onOpenImportExport = onOpenImportExport,
@@ -122,7 +128,7 @@ fun MyScreen(
 }
 
 @Composable
-private fun ProfileHeader(profile: ProfileStore.Profile, stats: UserStats?, onClick: () -> Unit) {
+private fun ProfileHeader(profile: ProfileStore.Profile, stats: UserStats?, hidden: Boolean, onClick: () -> Unit) {
     Surface(
         shape = RoundedCornerShape(24.dp),
         color = MaterialTheme.colorScheme.surface,
@@ -228,7 +234,7 @@ private fun ProfileHeader(profile: ProfileStore.Profile, stats: UserStats?, onCl
                             .background(MaterialTheme.colorScheme.outlineVariant)
                     )
                     StatCell(
-                        value = "¥" + String.format("%,.2f", stats?.totalAmount ?: 0.0),
+                        value = if (hidden) "****" else "¥" + String.format("%,.2f", stats?.totalAmount ?: 0.0),
                         label = stringResource(R.string.total_amount),
                         modifier = Modifier.weight(1.3f)
                     )

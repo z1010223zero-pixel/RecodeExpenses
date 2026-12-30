@@ -1,7 +1,9 @@
 package com.example.recordexpenses
 
+import com.example.recordexpenses.domain.MoneyMath
 import com.example.recordexpenses.domain.MoneyMath.fromCents
 import com.example.recordexpenses.model.Expense
+import com.example.recordexpenses.model.Category
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
@@ -10,6 +12,19 @@ import java.util.Locale
 internal object StatsRepository {
     @JvmStatic fun totalCents(rows: List<Expense>): Long =
         rows.fold(0L) { total, row -> Math.addExact(total, row.amountCents) }
+
+    @JvmStatic fun rankings(rows: List<Expense>, total: Long, categories: List<Category>):
+        List<ExpenseRepository.RankingItemModel> {
+        val icons = categories.associate { it.name to it.iconResId }
+        return rows.groupBy { it.category?.takeIf(String::isNotBlank) ?: "未分类" }
+            .map { (name, records) ->
+                val cents = totalCents(records)
+                ExpenseRepository.RankingItemModel(name, fromCents(cents),
+                    if (total > 0) cents * 100.0 / total else 0.0,
+                    icons[name] ?: CategoryCatalog.getIconForName(name), records)
+            }.sortedWith(compareByDescending<ExpenseRepository.RankingItemModel> { it.amount }
+                .thenBy { it.category })
+    }
 
     private class AnnualTotals(var income: Long = 0, var expense: Long = 0)
 
@@ -27,8 +42,18 @@ internal object StatsRepository {
             }
         }
         return years.map { (year, sum) ->
-            ExpenseRepository.BillRow("${year}年", fromCents(sum.income), fromCents(sum.expense))
+            ExpenseRepository.BillRow(year, -1, fromCents(sum.income), fromCents(sum.expense))
         }
+    }
+
+    fun billSummary(rows: List<ExpenseRepository.BillRow>): ExpenseRepository.BillSummary {
+        var income = 0L
+        var expense = 0L
+        for (row in rows) {
+            income = Math.addExact(income, MoneyMath.toCents(row.income))
+            expense = Math.addExact(expense, MoneyMath.toCents(row.expense))
+        }
+        return ExpenseRepository.BillSummary(fromCents(income), fromCents(expense))
     }
 
     private fun grouped(rows: List<Expense>, format: SimpleDateFormat): Map<String, Long> {
