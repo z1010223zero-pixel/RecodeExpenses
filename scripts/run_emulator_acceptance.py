@@ -103,6 +103,19 @@ def main() -> int:
         log(f"CAPTURED {name}.png")
         return xml
 
+    def swipe_down() -> None:
+        size_out = adb("shell", "wm", "size", check=False)
+        m = re.search(r"(\d+)x(\d+)", size_out)
+        w, h = (int(m.group(1)), int(m.group(2))) if m else (480, 800)
+        adb("shell", "input", "swipe", str(w // 2), str(int(h * 0.72)), str(w // 2), str(int(h * 0.28)), "350")
+        time.sleep(0.8)
+
+    def hide_ime() -> None:
+        ime = adb("shell", "dumpsys", "input_method", check=False)
+        if "mInputShown=true" in ime:
+            adb("shell", "input", "keyevent", "4")
+            time.sleep(0.6)
+
     def pkg_info() -> dict[str, str]:
         txt = adb("shell", "dumpsys", "package", "com.example.recordexpenses")
         fields: dict[str, str] = {}
@@ -250,7 +263,9 @@ def main() -> int:
     if wait_and_tap("Open Charts", text="图表", timeout=6):
         time.sleep(1.2)
         charts_xml = snap("09-cand-charts")
-        comparison_ok = "近6个月对比" in charts_xml
+        swipe_down()
+        scrolled_xml = snap("09a-cand-charts-scrolled")
+        comparison_ok = ("近6个月对比" in charts_xml) or ("近6个月对比" in scrolled_xml)
         log(f"Charts multi-period comparison card visible (近6个月对比): {comparison_ok}")
         if wait_and_tap("Open CategorySheet 餐饮", text="餐饮", timeout=6):
             time.sleep(0.8)
@@ -294,10 +309,9 @@ def main() -> int:
                 expected_opening = "1,035.05" if "12.00" in seed_xml else "1,023.05"
                 calibrate_preview_ok = (expected_opening in prev_xml or "1,023.05" in prev_xml) and ("1,000.00" in prev_xml)
                 log(f"Asset calibration preview shows derived opening ({expected_opening}) and 1,000.00: {calibrate_preview_ok}")
-                if not wait_and_tap("Confirm calibration", text="确认校准", timeout=4):
-                    adb("shell", "input", "keyevent", "4")
-                    time.sleep(0.5)
-                    wait_and_tap("Confirm calibration after IME", text="确认校准", timeout=5)
+                hide_ime()
+                if not wait_and_tap("Confirm calibration", text="确认校准", timeout=5):
+                    log("WARN: 确认校准 button not found after hiding IME")
                 time.sleep(1.0)
                 cal_xml = snap("10d-cand-asset-calibrated")
                 calibrate_saved_ok = "1,000.00" in cal_xml
