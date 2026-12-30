@@ -492,4 +492,55 @@ class DataTransferManagerTest {
         assertEquals(2L, transfer.toLedgerId)
         assertEquals("修正后但入库失败", transfer.note)
     }
+
+    @Test
+    fun forwardTransferReferencesResolveIndependentlyOfRowOrder() {
+        val header = "日期,分类,类型,金额,备注,账本,标签"
+        val transferRow = "2026-04-01 09:00:00,转账,转账,500.0,转入:旅游账本 预算,个人账本,#旅行"
+        val expenseRow = "2026-04-01 12:00:00,交通,支出,120.0,高铁票,旅游账本,#旅行"
+
+        val forwardStore = FakeTransferStore(initialLedgers = listOf(1L to "个人账本"))
+        val forwardMgr = DataTransferManager(null, forwardStore)
+        assertEquals(2, forwardMgr.importFromCsvBytes("$header\n$transferRow\n$expenseRow".toByteArray()))
+
+        val reverseStore = FakeTransferStore(initialLedgers = listOf(1L to "个人账本"))
+        val reverseMgr = DataTransferManager(null, reverseStore)
+        assertEquals(2, reverseMgr.importFromCsvBytes("$header\n$expenseRow\n$transferRow".toByteArray()))
+
+        assertEquals(setOf("个人账本", "旅游账本"), forwardStore.ledgers.map { it.name }.toSet())
+        assertEquals(setOf("个人账本", "旅游账本"), reverseStore.ledgers.map { it.name }.toSet())
+        val fwdTransfer = forwardStore.expenses.single { it.type == CsvExpenseParser.TYPE_TRANSFER }
+        val revTransfer = reverseStore.expenses.single { it.type == CsvExpenseParser.TYPE_TRANSFER }
+        assertEquals(1L, fwdTransfer.ledgerId)
+        assertEquals(1L, revTransfer.ledgerId)
+        assertEquals(forwardStore.ledgers.single { it.name == "旅游账本" }.id, fwdTransfer.toLedgerId)
+        assertEquals(reverseStore.ledgers.single { it.name == "旅游账本" }.id, revTransfer.toLedgerId)
+    }
+
+    @Test
+    fun chainedForwardTransfersAndUndeclaredCyclesBehaveConsistently() {
+        val header = "日期,分类,类型,金额,备注,账本,标签"
+        // 链式转账：新账本A -> 新账本B -> 个人账本（倒序放置）
+        val hop1 = "2026-04-02 09:00:00,转账,转账,100.0,转入:新账本B,新账本A,"
+        val hop2 = "2026-04-02 10:00:00,转账,转账,100.0,转入:个人账本,新账本B,"
+        val chainStore = FakeTransferStore(initialLedgers = listOf(1L to "个人账本"))
+        val chainMgr = DataTransferManager(null, chainStore)
+        assertEquals(2, chainMgr.importFromCsvBytes("$header\n$hop1\n$hop2".toByteArray()))
+        assertEquals(setOf("个人账本", "新账本A", "新账本B"), chainStore.ledgers.map { it.name }.toSet())
+
+        // 无效非转账行不能作为新账本声明来源；纯未锚定环（幽灵A <-> 幽灵B）必须全部拒绝且不建空账本
+        val invalidAndCycleCsv = """
+            $header
+            2026-04-03 09:00:00,转账,转账,50.0,转入:幽灵账本,个人账本,
+            2026-04-03 10:00:00,餐饮,支出,bad_amt,坏金额,幽灵账本,
+            2026-04-03 11:00:00,转账,转账,30.0,转入:幽灵B,幽灵A,
+            2026-04-03 12:00:00,转账,转账,30.0,转入:幽灵A,幽灵B,
+        """.trimIndent()
+        val rejectStore = FakeTransferStore(initialLedgers = listOf(1L to "个人账本"))
+        val rejectMgr = DataTransferManager(null, rejectStore)
+        assertEquals(0, rejectMgr.importFromCsvBytes(invalidAndCycleCsv.toByteArray()))
+        assertEquals(4, rejectMgr.lastImportErrors.size)
+        assertEquals(listOf("个人账本"), rejectStore.ledgers.map { it.name })
+        assertTrue(rejectStore.expenses.isEmpty())
+    }
 }

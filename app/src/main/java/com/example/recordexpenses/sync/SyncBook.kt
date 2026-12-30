@@ -39,6 +39,7 @@ internal class SyncBook internal constructor(
 
     companion object {
         internal const val OPENINGS_CHECKPOINT_KEY = "__openings__"
+        internal const val OPENING_LEDGERS_CHECKPOINT_KEY = "__opening_ledgers__"
     }
 
     data class Link(val id: Long, val base: String?)
@@ -46,7 +47,10 @@ internal class SyncBook internal constructor(
         val links: Map<String, Link>,
         val rows: Map<String, String>,
         val openingBases: Map<String, String> = emptyMap(),
-        val openings: Map<String, Opening> = emptyMap()
+        val openings: Map<String, Opening> = emptyMap(),
+        val openingLedgerNames: Map<Long, String> = emptyMap(),
+        val ledgerIdsByName: Map<String, Long> = emptyMap(),
+        val ledgerNamesById: Map<Long, String> = emptyMap()
     )
 
     internal interface Store {
@@ -57,6 +61,7 @@ internal class SyncBook internal constructor(
         fun allLedgers(): List<Ledger>
         fun defaultLedger(): Ledger?
         fun insertLedger(ledger: Ledger): Long
+        fun renameLedger(id: Long, name: String, updatedAt: String) {}
         fun allExpenses(): List<Expense>
         fun insertExpense(expense: Expense): Long
         fun updateExpense(expense: Expense)
@@ -87,6 +92,8 @@ internal class SyncBook internal constructor(
         override fun allLedgers(): List<Ledger> = db.ledgerDao().allLedgers
         override fun defaultLedger(): Ledger? = db.ledgerDao().defaultLedger
         override fun insertLedger(ledger: Ledger): Long = db.ledgerDao().insertLedger(ledger)
+        override fun renameLedger(id: Long, name: String, updatedAt: String) =
+            db.ledgerDao().renameLedger(id, name, updatedAt)
         override fun prepareLegacyOpenings() {
             if (legacyOpeningsDir != null) {
                 AssetBooks.load(db, legacyOpeningsDir)
@@ -116,7 +123,11 @@ internal class SyncBook internal constructor(
             db.journalImageDao().insertJournalImage(image)
     }
 
-    private fun save(links: Map<String, Link>, openingBases: Map<String, String>) {
+    private fun save(
+        links: Map<String, Link>,
+        openingBases: Map<String, String>,
+        openingLedgerNames: Map<Long, String>
+    ) {
         val state = JSONObject()
         links.forEach { (uuid, link) ->
             state.put(uuid, JSONArray().put(link.id).put(link.base ?: JSONObject.NULL))
@@ -127,6 +138,13 @@ internal class SyncBook internal constructor(
                 openingsObj.put(ledgerName, openingBases.getValue(ledgerName))
             }
             state.put(OPENINGS_CHECKPOINT_KEY, openingsObj)
+        }
+        if (openingLedgerNames.isNotEmpty()) {
+            val ledgerNamesObj = JSONObject()
+            openingLedgerNames.keys.sorted().forEach { ledgerId ->
+                ledgerNamesObj.put(ledgerId.toString(), openingLedgerNames.getValue(ledgerId))
+            }
+            state.put(OPENING_LEDGERS_CHECKPOINT_KEY, ledgerNamesObj)
         }
         store.saveCheckpoint(SyncCheckpoint(scope, state.toString()))
     }
@@ -154,8 +172,18 @@ internal class SyncBook internal constructor(
                 }
             }
         }
+        val openingLedgerNames = mutableMapOf<Long, String>()
+        val rawLedgerNames = state.optJSONObject(OPENING_LEDGERS_CHECKPOINT_KEY)
+        if (rawLedgerNames != null) {
+            rawLedgerNames.keys().asSequence().forEach { idKey ->
+                val id = idKey.toLongOrNull()
+                if (id != null && !rawLedgerNames.isNull(idKey)) {
+                    openingLedgerNames[id] = rawLedgerNames.getString(idKey)
+                }
+            }
+        }
         val links = state.keys().asSequence()
-            .filter { it != OPENINGS_CHECKPOINT_KEY }
+            .filter { it != OPENINGS_CHECKPOINT_KEY && it != OPENING_LEDGERS_CHECKPOINT_KEY }
             .associateWith { uuid ->
                 val a = state.getJSONArray(uuid)
                 Link(a.getLong(0), if (a.isNull(1)) null else a.getString(1))
@@ -182,6 +210,12 @@ internal class SyncBook internal constructor(
         }
         val ledgers = store.allLedgers().associate { it.id to it.name }
         require(ledgers.values.distinct().size == ledgers.size) { "存在同名账本，请先重命名" }
+        val ledgerIdsByName = ledgers.entries.associate { (id, name) -> name to id }
+        if (rawLedgerNames == null && openingBases.isNotEmpty()) {
+            openingBases.keys.forEach { syncedName ->
+                ledgerIdsByName[syncedName]?.let { id -> openingLedgerNames[id] = syncedName }
+            }
+        }
         val fallbackLedgerName = store.defaultLedger()?.name
             ?: ledgers.values.firstOrNull()
             ?: "个人账本"
@@ -209,7 +243,15 @@ internal class SyncBook internal constructor(
                 .put(j.mood.orEmpty()).put(j.content.orEmpty()).put(j.createdAt.orEmpty()).put(j.updatedAt.orEmpty()))
         }
         for (uuid in links.keys) rows.putIfAbsent(uuid, "")
-        return Snapshot(links, rows, openingBases.toMap(), readOpeningsInTx())
+        return Snapshot(
+            links = links,
+            rows = rows,
+            openingBases = openingBases.toMap(),
+            openings = readOpeningsInTx(),
+            openingLedgerNames = openingLedgerNames.toMap(),
+            ledgerIdsByName = ledgerIdsByName,
+            ledgerNamesById = ledgers
+        )
     }
 
     fun prepare(remote: Map<String, String> = emptyMap()): Snapshot = store.runInTransaction {
@@ -223,7 +265,7 @@ internal class SyncBook internal constructor(
             error("本机和云端都有数据，未找到对应同步基线。请在设置 → 数据完整性检查中确认来源。")
         }
         if (old != null) store.deleteCheckpoint(old)
-        snapshot(remote).also { save(it.links, it.openingBases) }
+        snapshot(remote).also { save(it.links, it.openingBases, it.openingLedgerNames) }
     }
 
     // Explicit, non-destructive copy for a moved archive. Never guess from other accounts.
@@ -236,7 +278,11 @@ internal class SyncBook internal constructor(
             val raw = checkNotNull(store.readCheckpoint(source)) { "旧配置没有同步记录" }
             val json = JSONObject(raw)
             val known = json.keys().asSequence()
-                .filter { it != OPENINGS_CHECKPOINT_KEY && !json.getJSONArray(it).isNull(1) }
+                .filter {
+                    it != OPENINGS_CHECKPOINT_KEY &&
+                        it != OPENING_LEDGERS_CHECKPOINT_KEY &&
+                        !json.getJSONArray(it).isNull(1)
+                }
                 .toList()
             check(known.isNotEmpty() && known.all { it in remote }) { "云端记录与原配置不匹配，未更改基线" }
             raw
@@ -250,16 +296,24 @@ internal class SyncBook internal constructor(
         merged: Map<String, String>,
         accepted: Map<String, String>,
         openings: Map<String, Opening> = emptyMap(),
-        acceptedOpenings: Map<String, Opening> = openings
+        acceptedOpenings: Map<String, Opening> = openings,
+        renames: Map<Long, String> = emptyMap(),
+        removedOpeningNames: Set<String> = emptySet(),
+        acceptedLedgerRenames: Set<Long> = emptySet()
     ) {
         store.runInTransaction {
             check(snapshot() == before) { "同步期间本机记录发生变化，请重新同步" }
+            val nowTs = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
+            renames.forEach { (ledgerId, newName) ->
+                require(newName.isNotBlank())
+                store.renameLedger(ledgerId, newName, nowTs)
+            }
             val ledgers = store.allLedgers().associate { it.name to it.id }.toMutableMap()
+            require(ledgers.size == store.allLedgers().size) { "存在同名账本，请先重命名" }
             fun ledger(name: String): Long {
                 require(name.isNotBlank())
                 return ledgers.getOrPut(name) {
-                    val now = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
-                    store.insertLedger(Ledger(name, if (ledgers.isEmpty()) 1 else 0, now, now))
+                    store.insertLedger(Ledger(name, if (ledgers.isEmpty()) 1 else 0, nowTs, nowTs))
                 }
             }
             val links = before.links.toMutableMap()
@@ -348,10 +402,30 @@ internal class SyncBook internal constructor(
                 }
             }
             val nextOpeningBases = before.openingBases.toMutableMap()
+            removedOpeningNames.forEach { nextOpeningBases.remove(it) }
             acceptedOpenings.forEach { (ledgerName, opening) ->
                 nextOpeningBases[ledgerName] = SyncMerge.hash(CloudSyncManager.encodeOpening(opening))
             }
-            save(links, nextOpeningBases)
+            val nextOpeningLedgerNames = before.openingLedgerNames.toMutableMap()
+            if (removedOpeningNames.isNotEmpty()) {
+                nextOpeningLedgerNames.entries.removeAll { (_, name) ->
+                    name in removedOpeningNames && name !in acceptedOpenings
+                }
+            }
+            renames.forEach { (ledgerId, newName) ->
+                nextOpeningLedgerNames[ledgerId] = newName
+            }
+            acceptedLedgerRenames.forEach { ledgerId ->
+                before.ledgerNamesById[ledgerId]?.let { currentName ->
+                    nextOpeningLedgerNames[ledgerId] = currentName
+                }
+            }
+            acceptedOpenings.keys.forEach { ledgerName ->
+                ledgers[ledgerName]?.let { ledgerId ->
+                    nextOpeningLedgerNames[ledgerId] = ledgerName
+                }
+            }
+            save(links, nextOpeningBases, nextOpeningLedgerNames)
         }
     }
 
