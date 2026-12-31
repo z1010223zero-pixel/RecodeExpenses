@@ -22,6 +22,8 @@ RC13 emulator screenshots with sample transactions. The app interface shown is i
 
 > **This is a pre-release.** Export a backup before upgrading. If Android reports a signature conflict, stop and keep the existing installation. [Known limitations](doc/release-readiness.md)
 
+> **Public Preview Freeze (`v1.3.0-rc13`)** — This repository is currently paused at pre-release `v1.3.0-rc13` (52 suites / 310 JVM unit tests passing, `:app:lintDebug` 0 errors) while commercial GA checks remain open (multi-version real-device upgrades and live WebDAV/S3 strong-ETag conditional-write tests). Use for personal/early-adopter testing only and always keep an exported backup. See [Release Readiness](doc/release-readiness.md).
+
 ## From a receipt to a reconciled balance
 
 - **Catch up on yesterday.** Pick a date in the calendar or repeat a similar entry with a long press. Chinese receipt recognition runs on device.
