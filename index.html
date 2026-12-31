@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>记账助手 RecordExpenses · 离线记账，自己的云盘同步</title>
+  <meta name="description" content="开源 Android 记账应用。免注册，本地中文票据识别，资产校准和月度分析。支持 WebDAV、S3 同步及加密备份。">
+  <meta property="og:title" content="记账助手 · RecordExpenses">
+  <meta property="og:description" content="离线记账，自己的云盘同步。开源 Android 应用，免注册。">
+  <meta property="og:image" content="https://z1010223zero-pixel.github.io/RecodeExpenses/04-cand-calc-expr.png">
+  <link rel="icon" href="mark.svg">
+  <link rel="stylesheet" href="style.css">
+  <script src="site.js" defer></script>
+</head>
+<body>
+<header>
+  <nav class="wrap">
+    <a href="#top" class="brand"><img src="mark.svg" width="44" height="44" alt="">记账助手<small>RecordExpenses</small></a>
+    <a class="wide" href="#tour">功能预览</a><a class="wide" href="#privacy">数据与隐私</a>
+    <a class="wide" href="#faq">常见问题</a>
+    <a class="source" href="https://github.com/z1010223zero-pixel/RecodeExpenses">GitHub ↗</a>
+  </nav>
+</header>
+<main id="top">
+  <section class="hero">
+    <div class="wrap layout">
+      <div class="copy">
+        <div class="kicker"><span></span> 开源 Android 应用 · MIT</div>
+        <h1>每一笔账，<br>都在自己<span>手里<svg viewBox="0 0 160 20" aria-hidden="true"><path d="M4 14 Q74 0 155 9 M40 17 Q85 9 132 14"/></svg></span>。</h1>
+        <p>不用注册，离线就能记账。扫票据、看月报、核对余额，还能用自己的云盘同步。</p>
+        <div class="actions">
+          <a class="button" href="https://github.com/z1010223zero-pixel/RecodeExpenses/releases/download/v1.3.0-rc13/RecordExpenses-v1.3.0-rc13-release.apk">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>下载 Android APK</a>
+          <a class="more" href="#tour">看看怎么用 ↓</a>
+        </div>
+        <small>Android 7.0+ · <a href="https://github.com/z1010223zero-pixel/RecodeExpenses/releases/tag/v1.3.0-rc13">RC13 测试版</a> · <a href="https://github.com/z1010223zero-pixel/RecodeExpenses/releases/download/v1.3.0-rc13/SHA256SUMS.txt">SHA-256</a></small>
+      </div>
+      <div class="art">
+        <svg class="scribble" viewBox="0 0 520 580" aria-hidden="true">
+          <circle cx="260" cy="302" r="218" fill="#ffe986"/>
+          <path d="M35 238 Q-18 349 190 379 T498 276 Q513 220 431 219" fill="none" stroke="#19221f" stroke-width="2" stroke-dasharray="6 8"/>
+          <path d="M72 89v64m-32-32h64m-54-22 44 44m-44 0 44-44M457 419l18 5m-33 11 12 15m10-50 17-4" stroke="#19221f" stroke-width="5" stroke-linecap="round"/>
+        </svg>
+        <div class="phone"><img src="04-cand-calc-expr.png" alt="真实记账界面：键盘算式 25.8 减 3 加 0.25，实付 23.05 元"></div>
+        <div class="slip" aria-hidden="true">
+          <b>午餐小票</b><span>餐费<i>25.80</i></span><span>优惠券<i>−3.00</i></span><span>打包费<i>0.25</i></span>
+          <strong>实付<i>¥23.05</i></strong>
+        </div>
+      </div>
+    </div>
+  </section>
+  <section class="wrap tour" id="tour">
+    <div class="intro"><div class="kicker">01 / 应用实拍</div>
+      <h2>从一顿午餐，到月底对账。</h2>
+      <p>选择一个场景，看看同一个演示账本里发生了什么。</p>
+    </div>
+    <div class="gallery">
+      <div class="choices">
+        <button aria-pressed="true" data-shot="07-cand-calendar.png">按日补记<span>昨天忘了记？点日历里的日期，看当天流水，再补上一笔。</span></button>
+        <button aria-pressed="false" data-shot="06-cand-monthly-report.png">消费月报<span>12 元加上 23.05 元，这个月的两笔餐饮支出，一共 35.05 元。</span></button>
+        <button aria-pressed="false" data-shot="09-cand-charts.png">收支趋势<span>切换周、月、年，点开趋势图查看明细。转账不算收入或支出。</span></button>
+        <button aria-pressed="false" data-shot="10d-cand-asset-calibrated.png">余额校准<span>花了 35.05 元，还剩 1,000 元？反推期初 1,035.05 元，不用虚记收入。</span></button>
+        <button aria-pressed="false" data-shot="11-cand-home-dark.png">深色模式<span>晚上翻账本，换一种底色看同一份流水。</span></button>
+      </div>
+      <div class="screen"><img id="preview" loading="lazy" src="07-cand-calendar.png" alt="按日补记"><small>RC13 · 模拟器演示数据 · <a href="03-cand-home-light.png">明细页原图</a></small></div>
+    </div>
+  </section>
+  <section id="privacy"><div class="wrap">
+    <div class="kicker">02 / 数据与隐私</div>
+    <h2>账本放在哪里，你来选。</h2>
+    <div class="columns">
+      <article><h3>只存在手机</h3><p>日常记账无需登录。中文票据识别在设备上完成。云服务和可选 AI 功能需要联网。</p></article>
+      <article><h3>同步到自己的存储</h3><p>可选 WebDAV 或兼容 S3 的存储。第二台设备建议从空账本开始，先拉取，再同步。</p></article>
+      <article><h3>另外留一份备份</h3><p>同步不能代替备份。可导出加密的 .rebk 文件，也能启用 Google Drive 每日快照。口令请单独保存。</p></article>
+    </div>
+  </div></section>
+  <section class="wrap" id="faq">
+    <div class="kicker">03 / 常见问题</div>
+    <h2>安装之前</h2>
+    <details open><summary>下载哪个文件？</summary><p>页面顶部直接下载签名的 release.apk。RC13 是公开测试版，建议先用演示数据体验。无需安装 Debug APK 或 AAB。<a href="https://github.com/z1010223zero-pixel/RecodeExpenses/releases">查看所有版本 ↗</a></p></details>
+    <details><summary>怎么保留已有账本？</summary><p>先导出加密备份，保管好口令，再用同包名、同签名的新版覆盖安装。如果遇到签名冲突，先停止安装，不要卸载旧版或清除数据。</p></details>
+    <details><summary>可以导出数据吗？</summary><p>用 CSV 表格分析明细，换机则用完整加密备份。CSV 不包含期初余额。<a href="https://github.com/z1010223zero-pixel/RecodeExpenses/blob/main/README_ZH.md">阅读中文说明 ↗</a></p></details>
+  </section>
+</main>
+<footer class="wrap"><a class="brand" href="#top"><img src="mark.svg" width="32" height="32" alt="">记账助手</a><a href="https://github.com/z1010223zero-pixel/RecodeExpenses/issues/new/choose">反馈问题 ↗</a><a href="https://github.com/z1010223zero-pixel/RecodeExpenses">Source · MIT ↗</a></footer>
+</body>
+</html>
