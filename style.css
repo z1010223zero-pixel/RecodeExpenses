@@ -80,3 +80,26 @@ footer{border-top:1px solid #cfcfc2}
 @media(prefers-reduced-motion:reduce){
   html{scroll-behavior:auto}.slip{animation:none}.button{transition:none}
 }
+.notice{display:block;margin-top:4px}
+:lang(en) h1{letter-spacing:-.055em;line-height:1.06}
+:lang(en) h1 svg{bottom:-21%}
+:lang(en) h2{letter-spacing:-.035em}
+@media(max-width:950px){nav{gap:14px}.brand small{display:none}}
+@media(max-width:840px){
+  html[lang=en] .choices{padding-bottom:110px}
+  html[lang=en] .choices button[aria-pressed=true] span{min-height:102px}
+}
+@media(max-width:480px){
+  nav{gap:10px;font-size:14px}.brand{gap:5px;font-size:17px}
+  nav img{width:32px;height:32px}.source{padding:5px 10px}
+  html[lang=en] .actions{gap:14px}
+  html[lang=en] .button{padding:12px}
+}
+nav a{white-space:nowrap}
+@media(max-width:370px){
+  nav.wrap{width:94%;gap:6px;font-size:13px}
+  nav .brand{font-size:14px;gap:3px}
+  nav .source{padding:4px 6px;font-size:13px}
+  html[lang=en] .actions{gap:10px;font-size:14px}
+  html[lang=en] .button{padding:12px 9px;gap:6px}
+}

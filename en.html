@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>RecordExpenses | Offline Android expense tracker with WebDAV and S3 sync</title>
+  <meta name="description" content="Track expenses offline without signing up. Scan Chinese receipts on device, reconcile balances and sync to your own WebDAV or S3 storage. Open source for Android.">
+  <meta property="og:title" content="RecordExpenses · Offline expense tracker">
+  <meta property="og:description" content="No sign-up. On-device Chinese receipt scanning. Optional sync to your own storage.">
+  <link rel="canonical" href="https://z1010223zero-pixel.github.io/RecodeExpenses/en.html">
+  <link rel="alternate" hreflang="zh-CN" href="https://z1010223zero-pixel.github.io/RecodeExpenses/">
+  <link rel="alternate" hreflang="en" href="https://z1010223zero-pixel.github.io/RecodeExpenses/en.html">
+  <link rel="alternate" hreflang="x-default" href="https://z1010223zero-pixel.github.io/RecodeExpenses/">
+  <meta name="theme-color" content="#ffda48">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="RecordExpenses">
+  <meta property="og:url" content="https://z1010223zero-pixel.github.io/RecodeExpenses/en.html">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:image" content="https://z1010223zero-pixel.github.io/RecodeExpenses/share-en.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="RecordExpenses: Android calculator with a sample lunch receipt">
+  <meta name="twitter:card" content="summary_large_image">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "MobileApplication",
+    "name": "RecordExpenses",
+    "alternateName": "记账助手",
+    "url": "https://z1010223zero-pixel.github.io/RecodeExpenses/en.html",
+    "inLanguage": "zh-CN",
+    "operatingSystem": "Android 7.0+",
+    "applicationCategory": "FinanceApplication",
+    "license": "https://github.com/z1010223zero-pixel/RecodeExpenses/blob/main/LICENSE",
+    "screenshot": "https://z1010223zero-pixel.github.io/RecodeExpenses/04-cand-calc-expr.png",
+    "offers": {"@type": "Offer", "price": "0", "priceCurrency": "CNY"}
+  }
+  </script>
+  <link rel="icon" href="mark.svg">
+  <link rel="stylesheet" href="style.css">
+  <script src="site.js" defer></script>
+</head>
+<body>
+<header>
+  <nav class="wrap">
+    <a href="#top" class="brand"><img src="mark.svg" width="44" height="44" alt="">RecordExpenses</a>
+    <a class="wide" href="#tour">App tour</a><a class="wide" href="#privacy">Privacy</a>
+    <a class="wide" href="#faq">FAQ</a>
+    <a href="./" hreflang="zh-CN" lang="zh-CN">中文</a>
+    <a class="source" href="https://github.com/z1010223zero-pixel/RecodeExpenses">GitHub ↗</a>
+  </nav>
+</header>
+<main id="top">
+  <section class="hero">
+    <div class="wrap layout">
+      <div class="copy">
+        <div class="kicker"><span></span> Open source for Android · MIT</div>
+        <h1>Your ledger.<br>Your <span>storage<svg viewBox="0 0 160 20" aria-hidden="true"><path d="M4 14 Q74 0 155 9 M40 17 Q85 9 132 14"/></svg></span>.</h1>
+        <p>Track spending offline without an account. Scan Chinese receipts on your phone and sync to your own server if you want to.</p>
+        <div class="actions">
+          <a class="button" href="https://github.com/z1010223zero-pixel/RecodeExpenses/releases/download/v1.3.0-rc13/RecordExpenses-v1.3.0-rc13-release.apk">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>Download APK</a>
+          <a class="more" href="#tour">Take a tour ↓</a>
+        </div>
+        <small>Android 7.0+ · <a href="https://github.com/z1010223zero-pixel/RecodeExpenses/releases/tag/v1.3.0-rc13">RC13 preview</a> · <a href="https://github.com/z1010223zero-pixel/RecodeExpenses/releases/download/v1.3.0-rc13/SHA256SUMS.txt">SHA-256</a></small><small class="notice">The app interface is in Chinese.</small>
+      </div>
+      <div class="art">
+        <svg class="scribble" viewBox="0 0 520 580" aria-hidden="true">
+          <circle cx="260" cy="302" r="218" fill="#ffe986"/>
+          <path d="M35 238 Q-18 349 190 379 T498 276 Q513 220 431 219" fill="none" stroke="#19221f" stroke-width="2" stroke-dasharray="6 8"/>
+          <path d="M72 89v64m-32-32h64m-54-22 44 44m-44 0 44-44M457 419l18 5m-33 11 12 15m10-50 17-4" stroke="#19221f" stroke-width="5" stroke-linecap="round"/>
+        </svg>
+        <div class="phone"><img src="04-cand-calc-expr.png" alt="Entering a lunch payment of 25.80 minus 3 plus 0.25 in the Chinese app"></div>
+        <div class="slip" aria-hidden="true">
+          <b>Lunch receipt</b><span>Meal<i>25.80</i></span><span>Coupon<i>−3.00</i></span><span>Box<i>0.25</i></span>
+          <strong>Paid<i>¥23.05</i></strong>
+        </div>
+      </div>
+    </div>
+  </section>
+  <section class="wrap tour" id="tour">
+    <div class="intro"><div class="kicker">01 / App tour</div>
+      <h2>From lunch to your monthly report.</h2>
+      <p>Pick a view to follow two payments through a sample ledger.</p>
+    </div>
+    <div class="gallery">
+      <div class="choices">
+        <button aria-pressed="true" data-shot="07-cand-calendar.png">Calendar<span>Forgot yesterday’s lunch? Pick the date, check existing entries and add the missing one.</span></button>
+        <button aria-pressed="false" data-shot="06-cand-monthly-report.png">Monthly report<span>Two meals, ¥12 and ¥23.05, add up to ¥35.05 this month.</span></button>
+        <button aria-pressed="false" data-shot="09-cand-charts.png">Trends<span>Explore a week, month or year. Transfers stay out of income and spending.</span></button>
+        <button aria-pressed="false" data-shot="10d-cand-asset-calibrated.png">Balances<span>Spent ¥35.05 and have ¥1,000 left? Set the opening balance to ¥1,035.05 without logging extra income.</span></button>
+        <button aria-pressed="false" data-shot="11-cand-home-dark.png">Dark mode<span>Review the same transactions in a darker palette at night.</span></button>
+      </div>
+      <div class="screen"><img id="preview" loading="lazy" src="07-cand-calendar.png" alt="Calendar"><small>RC13 · Sample data · <a href="03-cand-home-light.png">View home screen</a></small></div>
+    </div>
+  </section>
+  <section id="privacy"><div class="wrap">
+    <div class="kicker">02 / Privacy</div>
+    <h2>Choose where your records live.</h2>
+    <div class="columns">
+      <article><h3>On your phone</h3><p>No login for everyday use. Chinese receipt recognition runs on your device. Cloud and optional AI features use the network.</p></article>
+      <article><h3>On your own storage</h3><p>Sync over WebDAV or to an S3-compatible bucket. On a second device, start with an empty ledger and pull first.</p></article>
+      <article><h3>In a separate backup</h3><p>Sync is not a backup. Export encrypted .rebk files or enable daily Google Drive snapshots. Store the passphrase separately.</p></article>
+    </div>
+  </div></section>
+  <section class="wrap" id="faq">
+    <div class="kicker">03 / FAQ</div>
+    <h2>Before installing</h2>
+    <details open><summary>Which file do I need?</summary><p>The button above downloads the signed release APK for Android 7.0 or later. RC13 is a preview. Try it with sample data first. You do not need the debug APK or AAB. <a href="https://github.com/z1010223zero-pixel/RecodeExpenses/releases">All releases ↗</a></p></details>
+    <details><summary>How do I keep my entries when upgrading?</summary><p>Export an encrypted backup and keep its passphrase safe. Upgrade in place with the same package and signing certificate. If signatures conflict, stop. Do not uninstall or clear app data.</p></details>
+    <details><summary>Can I export my data?</summary><p>Use CSV for spreadsheet analysis. Use an encrypted full backup when moving phones, as CSV excludes opening balances. <a href="https://github.com/z1010223zero-pixel/RecodeExpenses/blob/main/README.md">Read the guide ↗</a></p></details>
+  </section>
+</main>
+<footer class="wrap"><a class="brand" href="#top"><img src="mark.svg" width="32" height="32" alt="">RecordExpenses</a><a href="https://github.com/z1010223zero-pixel/RecodeExpenses/issues/new/choose">Report an issue ↗</a><a href="https://github.com/z1010223zero-pixel/RecodeExpenses">Source · MIT ↗</a></footer>
+</body>
+</html>
