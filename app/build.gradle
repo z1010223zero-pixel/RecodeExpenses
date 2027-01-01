@@ -102,7 +102,7 @@ dependencies {
     implementation 'com.google.android.material:material:1.14.0'
     implementation 'androidx.constraintlayout:constraintlayout:2.2.2'
     implementation 'androidx.activity:activity:1.9.0'
-    implementation 'androidx.viewpager2:viewpager2:1.0.0'
+    implementation 'androidx.viewpager2:viewpager2:1.1.0'
 
     // Jetpack Compose + Material 3（UI 迁移目标栈，版本由 BOM 统一管理）
     implementation platform('androidx.compose:compose-bom:2024.12.01')
