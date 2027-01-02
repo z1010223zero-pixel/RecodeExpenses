@@ -1,7 +1,5 @@
 package com.example.recordexpenses
 
-import android.app.DatePickerDialog
-import android.app.TimePickerDialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.os.Bundle
@@ -28,6 +26,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.example.recordexpenses.domain.AiEntryPolicy
 import com.example.recordexpenses.domain.AnomalyPolicy
+import com.example.recordexpenses.domain.NoteSuggestionPolicy
 import com.example.recordexpenses.domain.PaymentNotificationPolicy
 import com.example.recordexpenses.domain.ReceiptOcrPolicy
 import com.example.recordexpenses.domain.RecordDraftPolicy
@@ -41,6 +40,7 @@ import com.example.recordexpenses.model.Ledger
 import com.example.recordexpenses.notify.ReminderNotifier
 import com.example.recordexpenses.sync.CloudSyncWorker
 import com.example.recordexpenses.ui.RecordViewModel
+import com.example.recordexpenses.ui.common.DateTimePickerSheet
 import com.example.recordexpenses.ui.record.RecordScreen
 import com.example.recordexpenses.ui.record.enterAmountKey
 import com.example.recordexpenses.domain.AmountExpression
@@ -91,7 +91,11 @@ class RecordActivity : ComponentActivity() {
     private var transferPickerVisible by mutableStateOf(false)
     private var discardDialogVisible by mutableStateOf(false)
     private var accountPickerVisible by mutableStateOf(false)
+    private var dateTimePickerVisible by mutableStateOf(false)
     private var pendingOtherDirtyType by mutableIntStateOf(-1)
+    private var noteStats by mutableStateOf<List<NoteSuggestionPolicy.NoteStat>>(emptyList())
+    private var hiddenNotes by mutableStateOf<Set<String>>(emptySet())
+    private var noteLoadGeneration = 0L
 
     // 票据写入及失败重试状态机（账单入库后即持有原 expenseId，覆盖首次写入/重试中旋转重建窗口，绝不重复入账）
     private var receiptSaveSession by mutableStateOf(RecordDraftPolicy.ReceiptSaveSession())
@@ -116,6 +120,7 @@ class RecordActivity : ComponentActivity() {
         viewModel = ViewModelProvider(this, container.viewModelFactory)
                 .get(RecordViewModel::class.java)
         profileStore = ProfileStore(this)
+        hiddenNotes = profileStore?.getHiddenNoteSuggestions() ?: emptySet()
         val repeat = intent.getBundleExtra(EXTRA_REPEAT)
         repeatLedger = repeat?.getLong(KEY_REPEAT_LEDGER) ?: intent.getLongExtra(KEY_REPEAT_LEDGER, -1L).takeIf { it > 0 }
         val sourceAccount = repeat?.getString(KEY_REPEAT_ACCOUNT)
@@ -143,6 +148,16 @@ class RecordActivity : ComponentActivity() {
         val composeView = ComposeView(this).apply {
             setContent {
                 RecordExpensesTheme {
+                    val noteSuggestions = androidx.compose.runtime.remember(
+                        noteStats, selectedCategory?.name, noteText, hiddenNotes, currentType
+                    ) {
+                        NoteSuggestionPolicy.suggest(
+                            stats = noteStats,
+                            selectedCategory = if (currentType == 2) null else selectedCategory?.name,
+                            query = noteText,
+                            hiddenNotes = hiddenNotes
+                        )
+                    }
                     RecordScreen(
                             currentType = currentType,
                             categories = categories,
@@ -150,6 +165,7 @@ class RecordActivity : ComponentActivity() {
                             selectedCategoryLabel = selectedCategoryLabel,
                             amountText = amountText,
                             noteText = noteText,
+                            noteSuggestions = noteSuggestions,
                             tagsText = tagsText,
                             accountName = accountOptions[accountIndex],
                             selectedDate = Date(selectedDateMillis),
@@ -202,10 +218,17 @@ class RecordActivity : ComponentActivity() {
                             onCycleAccount = {
                                 accountPickerVisible = true
                             },
-                            onPickDateTime = ::pickRecordDateTime,
+                            onPickDateTime = { dateTimePickerVisible = true },
                             onSaveAndContinue = { saveCurrentExpense(finishAfterSave = false) },
                             onNoteChange = { text ->
                                 noteText = text
+                            },
+                            onNoteSuggestionClick = { chosen ->
+                                noteText = chosen
+                            },
+                            onHideNoteSuggestion = { target ->
+                                profileStore?.hideNoteSuggestion(target)
+                                hiddenNotes = profileStore?.getHiddenNoteSuggestions() ?: emptySet()
                             },
                             onNoteDone = {
                                 applyCategoryRecommendation(noteText)
@@ -252,6 +275,16 @@ class RecordActivity : ComponentActivity() {
                             onDelete = { amountText = deleteAmountCharacter(amountText) },
                             onDone = { saveCurrentExpense(finishAfterSave = true) }
                     )
+                    if (dateTimePickerVisible) {
+                        DateTimePickerSheet(
+                            initialMillis = selectedDateMillis,
+                            onDismiss = { dateTimePickerVisible = false },
+                            onConfirm = { pickedMillis ->
+                                selectedDateMillis = pickedMillis
+                                dateTimePickerVisible = false
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -274,6 +307,7 @@ class RecordActivity : ComponentActivity() {
             intent.removeExtra(EXTRA_START_VOICE)
             startVoiceRecognition()
         }
+        loadFrequentNotes(currentType)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -345,35 +379,14 @@ class RecordActivity : ComponentActivity() {
         applyPaymentNoticePrefill(null)
     }
 
-    /** 记账日期/时间选择（支持通勤补录昨日或历史任意时刻账单，PRD §3.2.2 / §5.1.4）。 */
-    private fun pickRecordDateTime() {
-        val calendar = Calendar.getInstance().apply { timeInMillis = selectedDateMillis }
-        DatePickerDialog(
-            this,
-            { _, year, month, dayOfMonth ->
-                TimePickerDialog(
-                    this,
-                    { _, hourOfDay, minute ->
-                        val picked = Calendar.getInstance().apply {
-                            set(Calendar.YEAR, year)
-                            set(Calendar.MONTH, month)
-                            set(Calendar.DAY_OF_MONTH, dayOfMonth)
-                            set(Calendar.HOUR_OF_DAY, hourOfDay)
-                            set(Calendar.MINUTE, minute)
-                            set(Calendar.SECOND, 0)
-                            set(Calendar.MILLISECOND, 0)
-                        }
-                        selectedDateMillis = picked.timeInMillis
-                    },
-                    calendar.get(Calendar.HOUR_OF_DAY),
-                    calendar.get(Calendar.MINUTE),
-                    true
-                ).show()
-            },
-            calendar.get(Calendar.YEAR),
-            calendar.get(Calendar.MONTH),
-            calendar.get(Calendar.DAY_OF_MONTH)
-        ).show()
+    private fun loadFrequentNotes(type: Int) {
+        val requestGen = ++noteLoadGeneration
+        noteStats = emptyList()
+        viewModel?.loadFrequentNotes(type) { stats ->
+            if (requestGen == noteLoadGeneration && currentType == type) {
+                noteStats = stats
+            }
+        }
     }
 
     private fun onReceiptsPicked(uris: List<android.net.Uri>) {
@@ -530,6 +543,7 @@ class RecordActivity : ComponentActivity() {
             transferLoadGeneration++
             loadCategories()
         }
+        loadFrequentNotes(type)
     }
 
     private fun typeLabelOrNull(type: Int): String? {
@@ -864,6 +878,7 @@ class RecordActivity : ComponentActivity() {
         if (currentType != 2) {
             loadCategories()
         }
+        loadFrequentNotes(currentType)
     }
 
     /** 保存后即时撤销提示（PRD §5.1.3.2）：点「撤销」将刚记的账单移入回收站。 */

@@ -12,6 +12,23 @@ class DetailsViewModel(private val repository: ExpenseRepository) : ViewModel() 
             { repository.getAccountNames(ledgerId) }) { loaded(it) }
     }
 
+    fun loadFrequentNotes(
+        ledgerId: Long,
+        type: Int,
+        loaded: (List<com.example.recordexpenses.domain.NoteSuggestionPolicy.NoteStat>) -> Unit
+    ) {
+        launchIo(Consumer { android.util.Log.w("Details", "Frequent notes unavailable", it) }, {
+            repository.frequentNotes(ledgerId, type, 120).map {
+                com.example.recordexpenses.domain.NoteSuggestionPolicy.NoteStat(
+                    it.note.orEmpty(),
+                    it.category.orEmpty(),
+                    it.useCount,
+                    it.lastUsedAt
+                )
+            }
+        }) { loaded(it) }
+    }
+
     fun loadMonth(
         year: Int,
         month: Int,

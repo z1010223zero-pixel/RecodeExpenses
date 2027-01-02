@@ -1,7 +1,13 @@
 # RecodeExpenses 进展文档
 
-- 更新时间：2026-12-31
-- 当前版本：`1.3.0-rc13`（`versionCode = 15`）· Room Schema `v10` · 分支策略：`main` 受保护（工作分支 `ai-team/*` / `feature/*`）
+- 更新时间：2027-01-02
+- 当前版本：`1.3.0-rc14`（`versionCode = 16`）· Room Schema `v10` · 分支策略：`main` 受保护（工作分支 `ai-team/*` / `feature/*`）
+
+## RC13 → RC14 常用备注与统一 Material 3 选择器（2027-01-02）
+
+- **历史常用备注一键点选**（零数据库迁移）：新增 `NoteFrequency`、`ExpenseDao.frequentNotes`、`NoteSuggestionPolicy`（分类优先 Top 5、频次+最近时间排序、过滤空串/超 24 字、实时输入联想、长按隐藏并持久化至 `ProfileStore`）及 `NoteSuggestionPolicyTest`，接入记账页 `AmountPanel` 与首页编辑备注弹窗。
+- **全应用统一 Material 3 选择器与底部 Sheet**（删除 `DatePickerDialogs.java`，全仓清零 `DatePickerDialog` / `TimePickerDialog` / `NumberPicker` / `appcompat.AlertDialog`）：新增 `DatePickerPolicy` + `DatePickerPolicyTest` 与 `ui/common/DateTimePickerSheets.kt`（`MonthPickerSheet`、`YearPickerSheet`、一体化 `DateTimePickerSheet`），并统一设置页提醒时间、我的页账本切换、首页切账本/长按菜单及记账转账目标为圆角 `ModalBottomSheet`。
+- **依赖与验证**：合并 PR `#70`（`androidx.viewpager2 1.1.0`），关闭 PR `#71`（AGP 9.5.3）并添加 `.github/dependabot.yml` 忽略规则；本地通过 **54 套 / 318 项 JVM 单测（0 失败/错误/跳过）**、Lint **0 错误**（133 警告 / 14 提示）、Kotlin **0 警告**；验收脚本新增 `MonthPickerSheet`、`"Coffee"` 备注胶囊与 `DateTimePickerSheet` 校验。
 
 ## RC12 draft → RC13 视觉审校修复（2026-12-31）
 

@@ -6,7 +6,7 @@
 
 **English** · [简体中文](README_ZH.md) · Android 7.0+ · [MIT](LICENSE) · [Changelog](CHANGELOG.md)
 
-**[Download signed APK · RC13 preview](https://github.com/z1010223zero-pixel/RecodeExpenses/releases/download/v1.3.0-rc13/RecordExpenses-v1.3.0-rc13-release.apk)** · [SHA-256](https://github.com/z1010223zero-pixel/RecodeExpenses/releases/download/v1.3.0-rc13/SHA256SUMS.txt) · [All releases](https://github.com/z1010223zero-pixel/RecodeExpenses/releases)
+**[Download signed APK · RC14 preview](https://github.com/z1010223zero-pixel/RecodeExpenses/releases/download/v1.3.0-rc14/RecordExpenses-v1.3.0-rc14-release.apk)** · [SHA-256](https://github.com/z1010223zero-pixel/RecodeExpenses/releases/download/v1.3.0-rc14/SHA256SUMS.txt) · [All releases](https://github.com/z1010223zero-pixel/RecodeExpenses/releases)
 
 </div>
 
@@ -22,7 +22,7 @@ RC13 emulator screenshots with sample transactions. The app interface shown is i
 
 > **This is a pre-release.** Export a backup before upgrading. If Android reports a signature conflict, stop and keep the existing installation. [Known limitations](doc/release-readiness.md)
 
-> **Public Preview Freeze (`v1.3.0-rc13`)** — This repository is currently paused at pre-release `v1.3.0-rc13` (52 suites / 310 JVM unit tests passing, `:app:lintDebug` 0 errors) while commercial GA checks remain open (multi-version real-device upgrades and live WebDAV/S3 strong-ETag conditional-write tests). Use for personal/early-adopter testing only and always keep an exported backup. See [Release Readiness](doc/release-readiness.md).
+> **Public Preview (`v1.3.0-rc14`)** — Current pre-release **`v1.3.0-rc14`** (`versionCode = 16`, 54 suites / 318 JVM unit tests passing, `:app:lintDebug` 0 errors) adds history-backed quick-note suggestions and replaces all legacy Android date/time/month/year dialogs with unified Material 3 bottom sheets. Commercial GA checks remain open (multi-version real-device upgrades and live WebDAV/S3 strong-ETag conditional-write tests). Use for personal/early-adopter testing only and always keep an exported backup. See [Release Readiness](doc/release-readiness.md).
 
 ## From a receipt to a reconciled balance
 
@@ -51,7 +51,7 @@ Entries live on your device. Export CSV for analysis or create an encrypted `.re
 2. Verify the SHA-256 checksum and APK signature before installing:
    ```bash
    sha256sum -c SHA256SUMS.txt --ignore-missing
-   apksigner verify --verbose --print-certs RecordExpenses-v1.3.0-rc13-release.apk
+   apksigner verify --verbose --print-certs RecordExpenses-v1.3.0-rc14-release.apk
    ```
 3. Install on Android 7.0+ (API 24–36). Note that the debug package uses the `.debug` applicationId suffix so it installs alongside the release package without sharing data.
 
@@ -66,10 +66,10 @@ Entries live on your device. Export CSV for analysis or create an encrypted `.re
 
 ## Privacy, Data Boundaries & Known Limitations
 
-- **Pre-Release Candidate Scope (`1.3.0-rc13`)**: Intended for internal/early-adopter testing; not yet cleared for commercial paid distribution. See [Release Readiness](doc/release-readiness.md) for full test evidence.
+- **Pre-Release Candidate Scope (`1.3.0-rc14`)**: Intended for internal/early-adopter testing; not yet cleared for commercial paid distribution. See [Release Readiness](doc/release-readiness.md) for full test evidence.
 - **ML Kit & Optional Network Services**: Receipt OCR uses the bundled Chinese ML Kit model; images and extracted text are processed locally, while Google ML Kit SDK may transmit usage and performance metrics per [ML Kit Terms](https://developers.google.com/ml-kit/terms) — therefore this app should **not** be described as 100% network-silent. Optional AI parsing, system speech recognition, and WebDAV/S3 sync only connect when explicitly configured and triggered. Settings provides storage paths, network disclosures, and a system Clear Data entry.
 - **Backup Scope & Limits**: Local `.rebk` (`REBK0002`) enforces 512 MiB decompressed total, 8 MiB per text entry, and 4,096 entries; cloud `.sync-v1` still uses the RC2 archive format (32 MiB compressed / 64 MiB decompressed cap). Backups exclude budgets, reminders, recycle bin, unused empty ledgers, custom category definitions, and app settings. The local Room database is not SQLCipher-encrypted.
-- **Pending GA Validation**: Multi-version physical device coverage (Android 7/13/15/16) including `1.3.0-rc11` → `rc13` in-place upgrades, tilted/glare real-world receipt OCR, near-512 MiB low-storage backup recovery, and live WebDAV/S3 strong-ETag conditional-write (`If-Match` / `If-None-Match`) verification remain on the GA checklist. Some secondary UI/CSV/statistics interfaces still pass `Double` wrappers over the integer-cents database.
+- **Pending GA Validation**: Multi-version physical device coverage (Android 7/13/15/16) including `1.3.0-rc13` → `rc14` in-place upgrades, tilted/glare real-world receipt OCR, near-512 MiB low-storage backup recovery, and live WebDAV/S3 strong-ETag conditional-write (`If-Match` / `If-None-Match`) verification remain on the GA checklist. Some secondary UI/CSV/statistics interfaces still pass `Double` wrappers over the integer-cents database.
 
 ---
 
@@ -106,7 +106,7 @@ Requires **JDK 17+** and **Android SDK Platform `36.1`** (`ANDROID_HOME` set, or
 git clone https://github.com/z1010223zero-pixel/RecodeExpenses.git
 cd RecodeExpenses
 
-# Run lint & all 52 JVM unit test suites (310 tests)
+# Run lint & all 54 JVM unit test suites (318 tests)
 ./gradlew --no-daemon :app:lintDebug :app:testDebugUnitTest
 
 # Build Debug APK, signed/unsigned Release APK & Release AAB
@@ -126,7 +126,7 @@ Place `keystore.properties` and your `.jks` in the repo root (both gitignored) o
 
 <div align="center">
 
-![RecordExpenses v1.3.0-rc13 System Architecture — Jetpack Compose M3 UI, ViewModel & Pure Domain Policies, Room v10 & Android Keystore, ML Kit / Tink / BYOC Sync](docs/assets/architecture-overview.png)
+![RecordExpenses v1.3.0-rc14 System Architecture — Jetpack Compose M3 UI, ViewModel & Pure Domain Policies, Room v10 & Android Keystore, ML Kit / Tink / BYOC Sync](docs/assets/architecture-overview.png)
 
 *Layered single-module architecture (`Java 17 + Kotlin 2.2.21`): `Activity/Fragment` lifecycle hosts, Compose M3 screens, `ViewModel (launchIo)` + testable pure `domain/*Policy` rules, Room v10 integer-cents storage, and `CredentialStore` Keystore AES-GCM.*
 
@@ -165,7 +165,7 @@ flowchart LR
 
 ## Verification & Quality
 
-- **JVM Unit Tests (`:app:testDebugUnitTest` — 52 suites / 310 tests passing)**: Covers pure `domain/*Policy` rules, `Pbkdf2Sha256` RFC 8018 compatibility, `MoneyMath` cents arithmetic, `AmountExpression`, `AccountChoices`, `RepeatEntry`, `AssetOverview` (including target-balance calibration), `SpendingReport`, `LedgerMonth`, `EntrySelection`, `StatsRepository` bucket counts / multi-period comparisons & drill-down sorting, `BudgetPolicy`, `AppUpdatePolicy`, `PaymentNotificationPolicy` deduplication, `CsvExpenseParser` / `CsvRetryEngine` / `DataTransferManager` import/export & retry, `Migration5To6Test`–`Migration9To10Test` schema & migration integrity, `ArchiveIO` / `BackupCipher` / `StreamingBackupTest` / `BackupSyncResilienceTest` / Google Drive durable backup state & ledger rename sync tests, and `LedgerAndDayRangeTest`.
+- **JVM Unit Tests (`:app:testDebugUnitTest` — 54 suites / 318 tests passing)**: Covers pure `domain/*Policy` rules (including `NoteSuggestionPolicy` and `DatePickerPolicy`), `Pbkdf2Sha256` RFC 8018 compatibility, `MoneyMath` cents arithmetic, `AmountExpression`, `AccountChoices`, `RepeatEntry`, `AssetOverview` (including target-balance calibration), `SpendingReport`, `LedgerMonth`, `EntrySelection`, `StatsRepository` bucket counts / multi-period comparisons & drill-down sorting, `BudgetPolicy`, `AppUpdatePolicy`, `PaymentNotificationPolicy` deduplication, `CsvExpenseParser` / `CsvRetryEngine` / `DataTransferManager` import/export & retry, `Migration5To6Test`–`Migration9To10Test` schema & migration integrity, `ArchiveIO` / `BackupCipher` / `StreamingBackupTest` / `BackupSyncResilienceTest` / Google Drive durable backup state & ledger rename sync tests, and `LedgerAndDayRangeTest`.
 - **Instrumentation Tests (`:app:connectedDebugAndroidTest` — 4 suites)**: `DatabaseMigrationTest` (`1→10` Room migration chain), `CommercialReadinessTest`, `ReceiptRecognitionTest`, and `SyncIntegrationTest`.
 - **GitHub Actions Workflows**:
   - [`android-ci.yml`](.github/workflows/android-ci.yml) runs `:app:testDebugUnitTest :app:assembleDebug` on every `push` (`main`, `ai-team/**`) and `pull_request`, uploading test reports and Debug APKs.
@@ -205,7 +205,7 @@ flowchart LR
         │   ├── notify/                        # DailyReminderWorker, CycleReminderWorker, PaymentNotificationListener
         │   ├── widget/                        # 4×1 QuickRecordWidgetProvider
         │   └── ui/                            # 100% Jetpack Compose M3 screens & ViewModels
-        ├── test/                              # 52 JVM unit test suites (310 tests)
+        ├── test/                              # 54 JVM unit test suites (318 tests)
         └── androidTest/                       # 4 Android instrumentation suites
 ```
 
@@ -217,7 +217,7 @@ flowchart LR
 
 - [x] **v1.0.0 – v1.1.0**: PRD V1/V1.5/V2 closure, `ViewModel + launchIo` async consolidation, full Jetpack Compose M3 migration, salted PBKDF2 PIN lock & `FLAG_SECURE`
 - [x] **v1.2.0**: Per-ledger monthly budgets, All-Ledgers view, historical chart navigator & donut chart, 7-column mood calendar, 7-column CSV scoped export, 4×1 AppWidget, R8 + Android 15/16 Edge-to-Edge, initial WebDAV/S3 sync
-- [x] **v1.3.0-rc1 – rc13**: Keystore AES-GCM `CredentialStore`, Room v10 `amountCents` + `asset_openings` + `sync_checkpoint`, ledger calendar & monthly spending report, cross-month search, repeat entry, annual/monthly bill & charts trend-count/multi-period comparison/drill-down sorting, narrow-screen header & calculator expression & chart X-axis polish, asset balance calibration & single-line opening subtitle & account history, searchable custom account picker, `+/-` calculation keypad with draft persistence, payment-notification dedupe & CSV 3-pass ledger resolution & sync ledger rename handling, draft-gated release & before/after emulator acceptance workflow, fail-closed in-app GitHub Releases updater, on-device ML Kit Chinese receipt OCR, Tink `REBK0002` streaming encryption (512 MiB), Android 7 PBKDF2 fallback, CI & open-source standardization
+- [x] **v1.3.0-rc1 – rc14**: Keystore AES-GCM `CredentialStore`, Room v10 `amountCents` + `asset_openings` + `sync_checkpoint`, ledger calendar & monthly spending report, cross-month search, repeat entry, history-backed quick-note suggestions, unified M3 `MonthPickerSheet` / `YearPickerSheet` / `DateTimePickerSheet` (legacy view pickers eradicated), annual/monthly bill & charts trend-count/multi-period comparison/drill-down sorting, narrow-screen header & calculator expression & chart X-axis polish, asset balance calibration & single-line opening subtitle & account history, searchable custom account picker, `+/-` calculation keypad with draft persistence, payment-notification dedupe & CSV 3-pass ledger resolution & sync ledger rename handling, draft-gated release & before/after emulator acceptance workflow, fail-closed in-app GitHub Releases updater, on-device ML Kit Chinese receipt OCR, Tink `REBK0002` streaming encryption (512 MiB), Android 7 PBKDF2 fallback, CI & open-source standardization
 - [ ] **v1.3.0 GA**: Multi-version physical device regression (Android 7–16), real-world glare/tilted receipt OCR & low-storage 512 MiB recovery drills, live WebDAV/S3 strong-ETag & conditional-write matrix, per-item conflict picker & tombstone GC, and store privacy policy publication
 
 </details>

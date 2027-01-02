@@ -1,7 +1,5 @@
 package com.example.recordexpenses
 
-import android.app.DatePickerDialog
-import android.app.TimePickerDialog
 import android.content.Intent
 import android.os.Bundle
 import android.util.Log
@@ -19,7 +17,10 @@ import androidx.fragment.app.Fragment
 import androidx.lifecycle.ViewModelProvider
 import com.example.recordexpenses.model.Expense
 import com.example.recordexpenses.model.Ledger
+import com.example.recordexpenses.domain.NoteSuggestionPolicy
 import com.example.recordexpenses.ui.DetailsViewModel
+import com.example.recordexpenses.ui.common.DateTimePickerSheet
+import com.example.recordexpenses.ui.common.MonthPickerSheet
 import com.example.recordexpenses.ui.details.DetailsScreen
 import com.example.recordexpenses.ui.details.ExpenseDetailUi
 import com.example.recordexpenses.ui.details.ExpenseEditorState
@@ -76,8 +77,12 @@ class DetailsFragment : Fragment() {
     private var searchRequest = 0
     private var searchFailed by mutableStateOf(false)
     private var ledgerPickerVisible by mutableStateOf(false)
+    private var monthPickerVisible by mutableStateOf(false)
+    private var editorDateTimePickerVisible by mutableStateOf(false)
     private var budgetDialogVisible by mutableStateOf(false)
     private var editorState by mutableStateOf<ExpenseEditorState?>(null)
+    private var editorNoteStats by mutableStateOf<List<NoteSuggestionPolicy.NoteStat>>(emptyList())
+    private var hiddenNotes by mutableStateOf<Set<String>>(emptySet())
     private var detailState by mutableStateOf<ExpenseDetailUi?>(null)
     private var actionsExpense by mutableStateOf<Expense?>(null)
     private var deleteTarget by mutableStateOf<Expense?>(null)
@@ -94,6 +99,7 @@ class DetailsFragment : Fragment() {
                 .get(DetailsViewModel::class.java)
         profileStore = ProfileStore(requireContext())
         amountsHidden = profileStore?.isDetailsAmountHidden() ?: false
+        hiddenNotes = profileStore?.getHiddenNoteSuggestions() ?: emptySet()
 
         val calendar = Calendar.getInstance()
         if (savedInstanceState != null) {
@@ -141,6 +147,17 @@ class DetailsFragment : Fragment() {
                             }
                         }
                     }
+                    val editorNoteSuggestions = androidx.compose.runtime.remember(
+                        editorState, editorState?.categoryName, editorState?.note, editorNoteStats, hiddenNotes
+                    ) {
+                        val current = editorState ?: return@remember emptyList()
+                        NoteSuggestionPolicy.suggest(
+                            stats = editorNoteStats,
+                            selectedCategory = if (current.expense.type == ExpenseRepository.TYPE_TRANSFER) null else current.categoryName,
+                            query = current.note,
+                            hiddenNotes = hiddenNotes
+                        )
+                    }
                     DetailsScreen(
                             year = selectedYear,
                             month = selectedMonth,
@@ -164,8 +181,9 @@ class DetailsFragment : Fragment() {
                             actionsExpense = actionsExpense,
                             deleteTarget = deleteTarget,
                             editorNoteVisible = editorNoteVisible,
+                            editorNoteSuggestions = editorNoteSuggestions,
                             editorTagsVisible = editorTagsVisible,
-                            onSelectMonth = ::showMonthPicker,
+                            onSelectMonth = { monthPickerVisible = true },
                             onOpenLedgerPicker = { ledgerPickerVisible = true },
                             onDismissLedgerPicker = { ledgerPickerVisible = false },
                             onSwitchLedger = ::switchLedger,
@@ -207,8 +225,15 @@ class DetailsFragment : Fragment() {
                             onEditorCategoryClick = { category ->
                                 editorState?.categoryName = category.name
                             },
-                            onEditorPickTime = ::pickEditorDateTime,
-                            onEditorEditNote = { editorNoteVisible = true },
+                            onEditorPickTime = { editorDateTimePickerVisible = true },
+                            onEditorEditNote = {
+                                editorNoteVisible = true
+                                editorState?.let { current ->
+                                    viewModel?.loadFrequentNotes(current.expense.ledgerId, current.expense.type) { stats ->
+                                        if (editorState === current) editorNoteStats = stats
+                                    }
+                                }
+                            },
                             onEditorNoteConfirm = { text ->
                                 editorState?.note = text
                                 editorNoteVisible = false
@@ -241,6 +266,37 @@ class DetailsFragment : Fragment() {
                                 target?.let(::deleteExpense)
                             }
                     )
+                    if (monthPickerVisible) {
+                        val now = Calendar.getInstance()
+                        MonthPickerSheet(
+                            initialYear = selectedYear,
+                            initialMonth = selectedMonth,
+                            minYear = minOf(selectedYear, 2020),
+                            maxYear = now.get(Calendar.YEAR),
+                            currentYear = now.get(Calendar.YEAR),
+                            currentMonth = now.get(Calendar.MONTH),
+                            onDismiss = { monthPickerVisible = false },
+                            onSelect = { year, month ->
+                                monthPickerVisible = false
+                                selectedYear = year
+                                selectedMonth = month
+                                refresh()
+                            }
+                        )
+                    }
+                    val currentEditor = editorState
+                    if (editorDateTimePickerVisible && currentEditor != null) {
+                        DateTimePickerSheet(
+                            initialMillis = currentEditor.date.time,
+                            onDismiss = { editorDateTimePickerVisible = false },
+                            onConfirm = { millis ->
+                                editorDateTimePickerVisible = false
+                                if (editorState === currentEditor) {
+                                    currentEditor.date = Date(millis)
+                                }
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -317,24 +373,6 @@ class DetailsFragment : Fragment() {
         context?.let { com.example.recordexpenses.widget.QuickRecordWidgetProvider.updateAllWidgets(it) }
     }
 
-    private fun showMonthPicker() {
-        val calendar = Calendar.getInstance()
-        DatePickerDialogs.showMonthPicker(
-                requireActivity(),
-                selectedYear,
-                selectedMonth,
-                2020,
-                calendar.get(Calendar.YEAR),
-                calendar.get(Calendar.YEAR),
-                calendar.get(Calendar.MONTH),
-                { year, month ->
-                    selectedYear = year
-                    selectedMonth = month
-                    refresh()
-                }
-        )
-    }
-
     private fun showPreviousMonth() {
         val calendar = Calendar.getInstance()
         calendar.set(selectedYear, selectedMonth, 1)
@@ -401,8 +439,12 @@ class DetailsFragment : Fragment() {
                 initialAccountName = expense.accountName.orEmpty()
         )
         val editor = editorState ?: return
+        editorNoteStats = emptyList()
         viewModel?.loadAccountNames(expense.ledgerId) { names ->
             if (editorState === editor) editor.appendAccounts(names)
+        }
+        viewModel?.loadFrequentNotes(expense.ledgerId, expense.type) { stats ->
+            if (editorState === editor) editorNoteStats = stats
         }
     }
 
@@ -437,39 +479,6 @@ class DetailsFragment : Fragment() {
                 state.tags,
                 state.accountName
         )
-    }
-
-    private fun pickEditorDateTime() {
-        val state = editorState ?: return
-        val calendar = Calendar.getInstance()
-        calendar.time = state.date
-        DatePickerDialog(
-                requireActivity(),
-                { _, year, month, dayOfMonth ->
-                    TimePickerDialog(
-                            requireActivity(),
-                            { _, hourOfDay, minute ->
-                                val picked = Calendar.getInstance().apply {
-                                    time = editorState?.date ?: state.date
-                                    set(Calendar.YEAR, year)
-                                    set(Calendar.MONTH, month)
-                                    set(Calendar.DAY_OF_MONTH, dayOfMonth)
-                                    set(Calendar.HOUR_OF_DAY, hourOfDay)
-                                    set(Calendar.MINUTE, minute)
-                                    set(Calendar.SECOND, 0)
-                                    set(Calendar.MILLISECOND, 0)
-                                }
-                                editorState?.date = picked.time
-                            },
-                            calendar.get(Calendar.HOUR_OF_DAY),
-                            calendar.get(Calendar.MINUTE),
-                            true
-                    ).show()
-                },
-                calendar.get(Calendar.YEAR),
-                calendar.get(Calendar.MONTH),
-                calendar.get(Calendar.DAY_OF_MONTH)
-        ).show()
     }
 
     private fun saveEditedExpense(

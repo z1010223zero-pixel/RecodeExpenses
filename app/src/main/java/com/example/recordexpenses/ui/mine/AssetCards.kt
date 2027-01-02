@@ -10,6 +10,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.ArrowDropDown
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
@@ -96,14 +97,6 @@ internal fun AssetCards(hidden: Boolean) {
                                     fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 if (books.size > 1) Icon(Icons.Outlined.ArrowDropDown, "切换账本", tint = ink)
                             }
-                            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                                books.forEach { option ->
-                                    DropdownMenuItem(text = { Text(option.name) }, onClick = {
-                                        selected = option.id
-                                        menu = false
-                                    })
-                                }
-                            }
                         }
                         TextButton(onClick = { expanded = !expanded }) {
                             Text(if (expanded) "收起账户" else "账户明细", color = ink)
@@ -153,6 +146,18 @@ internal fun AssetCards(hidden: Boolean) {
     history?.takeUnless { hidden }?.let { account ->
         AccountHistory(book, account, store, dismiss = { history = null })
     }
+    if (menu && books.size > 1) {
+        AssetLedgerPickerSheet(
+            books = books,
+            selectedId = book.id,
+            hidden = hidden,
+            onDismiss = { menu = false },
+            onSelect = { id ->
+                selected = id
+                menu = false
+            }
+        )
+    }
     editing?.takeUnless { hidden }?.let { (original, account) ->
         OpeningEditor(original, account, saving, dismiss = { editing = null }) { cents ->
             if (saving) return@OpeningEditor
@@ -168,6 +173,87 @@ internal fun AssetCards(hidden: Boolean) {
                 } finally {
                     editing = null
                     saving = false
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AssetLedgerPickerSheet(
+    books: List<AssetOverview>,
+    selectedId: Long,
+    hidden: Boolean,
+    onDismiss: () -> Unit,
+    onSelect: (Long) -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = colors.surface,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                "切换资产账本",
+                fontSize = 19.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = colors.onSurface,
+                modifier = Modifier.padding(bottom = 4.dp)
+            )
+            books.forEach { option ->
+                val active = option.id == selectedId
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (active) colors.primaryContainer
+                    else colors.surfaceVariant.copy(alpha = 0.55f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onSelect(option.id) }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Outlined.AccountBalanceWallet,
+                            null,
+                            modifier = Modifier.size(18.dp),
+                            tint = if (active) colors.onPrimaryContainer else colors.onSurfaceVariant
+                        )
+                        Text(
+                            option.name,
+                            modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
+                            fontSize = 15.sp,
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                            color = colors.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            if (hidden) "****" else yuan(option.total),
+                            fontFamily = AmountFontFamily,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.onSurfaceVariant
+                        )
+                        if (active) {
+                            Spacer(Modifier.width(6.dp))
+                            Icon(
+                                Icons.Outlined.Check,
+                                "当前账本",
+                                modifier = Modifier.size(18.dp),
+                                tint = colors.primary
+                            )
+                        }
+                    }
                 }
             }
         }

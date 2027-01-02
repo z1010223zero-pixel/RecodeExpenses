@@ -197,6 +197,16 @@ def main() -> int:
     home_upgraded_xml = snap("03-cand-home-light")
     log(f"Candidate preserved baseline entry (12.00): {'12.00' in home_upgraded_xml}")
 
+    # 2b. Verify new M3 MonthPickerSheet on Home top-right month button
+    month_picker_ok = False
+    if wait_and_tap("Open MonthPickerSheet", desc="选择月份", timeout=6):
+        time.sleep(0.8)
+        mp_xml = snap("03b-cand-month-picker")
+        month_picker_ok = ("选择月份" in mp_xml) and any(f'text="{m}月"' in mp_xml for m in range(1, 13))
+        log(f"MonthPickerSheet opened cleanly (title + month grid): {month_picker_ok}")
+        adb("shell", "input", "keyevent", "4")
+        time.sleep(0.6)
+
     # 3. Verify calculator expression 25.8 - 3 + 0.25 = 23.05, switch type, restore, save once, check monthly report
     if not (wait_and_tap("Candidate FAB", desc="记账", timeout=10) or wait_and_tap("Candidate FAB fallback", desc="记一笔", timeout=4)):
         size_out = adb("shell", "wm", "size")
@@ -226,6 +236,12 @@ def main() -> int:
     has_restored = "23.05" in restored_xml
     log(f"Calculator draft restored after type switch (shows 23.05): {has_restored}")
 
+    # Enter a reusable note ("Coffee") before saving so we can verify quick-note suggestion chips next
+    if wait_and_tap("Focus note input", contains="备注", timeout=5):
+        adb("shell", "input", "text", "Coffee")
+        time.sleep(0.5)
+        hide_ime()
+
     # Save exactly once
     wait_and_tap("Save entry", text="完成", timeout=6)
     time.sleep(1.8)
@@ -233,6 +249,37 @@ def main() -> int:
     # Check Home contains 23.05 and open Monthly Report
     home_after_save = dump_ui("05b-cand-home-after-save")
     log(f"Home occurrences of '23.05': {home_after_save.count('23.05')}")
+
+    # 3b. Re-open RecordScreen to verify Quick-Note suggestion chip ("Coffee") and unified M3 DateTimePickerSheet
+    note_chip_ok = False
+    datetime_picker_ok = False
+    if wait_and_tap("Re-open Record FAB for notes & date picker", desc="记账", timeout=8):
+        time.sleep(0.8)
+        if wait_and_tap("Select 餐饮 for note suggestions", text="餐饮", timeout=8):
+            time.sleep(0.8)
+            ns_xml = snap("04b-cand-note-suggestions")
+            note_chip_ok = "Coffee" in ns_xml
+            log(f"Quick-note suggestion chip 'Coffee' visible: {note_chip_ok}")
+            if note_chip_ok:
+                wait_and_tap("Tap suggestion chip Coffee", text="Coffee", timeout=5)
+                time.sleep(0.4)
+            if wait_and_tap("Open DateTimePickerSheet", contains="今天", timeout=5):
+                time.sleep(0.8)
+                dt_xml = snap("04c-cand-datetime-picker")
+                datetime_picker_ok = ("选择日期与时间" in dt_xml) and ("昨天" in dt_xml)
+                log(f"DateTimePickerSheet opened cleanly (title + quick chips): {datetime_picker_ok}")
+                adb("shell", "input", "keyevent", "4")
+                time.sleep(0.5)
+        # Exit RecordScreen cleanly without saving a duplicate entry (discard draft if prompted)
+        adb("shell", "input", "keyevent", "4")
+        time.sleep(0.5)
+        xml_exit = dump_ui()
+        if "放弃退出" in xml_exit:
+            wait_and_tap("Discard temp draft", text="放弃退出", timeout=4)
+            time.sleep(0.5)
+        elif "退出" in xml_exit:
+            wait_and_tap("Confirm exit", contains="退出", timeout=4)
+            time.sleep(0.5)
     report_ok = False
     if wait_and_tap("Open Monthly Report", text="月报", timeout=6):
         time.sleep(1.0)
@@ -345,8 +392,12 @@ def main() -> int:
 
     if fatal:
         raise RuntimeError("Fatal exception found in logcat!")
+    if not month_picker_ok:
+        raise RuntimeError("MonthPickerSheet assertion failed!")
     if not has_preview or not has_restored or not has_full_expr:
         raise RuntimeError(f"Calculator assertion failed: preview={has_preview}, restored={has_restored}, full_expr={has_full_expr}")
+    if not note_chip_ok or not datetime_picker_ok:
+        raise RuntimeError(f"Note/DateTime picker assertion failed: note_chip={note_chip_ok}, datetime_picker={datetime_picker_ok}")
     if not comparison_ok:
         raise RuntimeError("Charts multi-period comparison card assertion failed!")
     if not drilldown_ok:

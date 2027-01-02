@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -55,14 +56,17 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -83,6 +87,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.res.stringResource
@@ -273,6 +279,7 @@ fun DetailsScreen(
         actionsExpense: Expense?,
         deleteTarget: Expense?,
         editorNoteVisible: Boolean,
+        editorNoteSuggestions: List<String> = emptyList(),
         editorTagsVisible: Boolean = false,
         onSelectMonth: () -> Unit,
         onOpenLedgerPicker: () -> Unit = {},
@@ -407,7 +414,7 @@ fun DetailsScreen(
     }
 
     if (ledgerPickerVisible) {
-        LedgerQuickPickerDialog(
+        LedgerQuickPickerSheet(
             activeLedgerId = activeLedgerId,
             ledgers = ledgers,
             onDismiss = onDismissLedgerPicker,
@@ -442,6 +449,7 @@ fun DetailsScreen(
                 title = stringResource(R.string.note_title),
                 initialValue = editorState.note,
                 placeholder = stringResource(R.string.note_hint),
+                suggestions = editorNoteSuggestions,
                 onDismiss = onEditorNoteDismiss,
                 onConfirm = onEditorNoteConfirm
         )
@@ -462,59 +470,12 @@ fun DetailsScreen(
     }
 
     actionsExpense?.let { target ->
-        AlertDialog(
-                onDismissRequest = onActionsDismiss,
-                shape = RoundedCornerShape(24.dp),
-                containerColor = MaterialTheme.colorScheme.surface,
-                title = {
-                    Text(
-                        stringResource(R.string.expense_actions_title),
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 18.sp
-                    )
-                },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        val actions = buildList {
-                            add(Triple(0, stringResource(R.string.expense_action_detail), Icons.Outlined.Info))
-                            if (!amountsHidden && RepeatEntry.from(target, activeLedgerId) != null) {
-                                add(Triple(3, "照此记一笔", Icons.Filled.Add))
-                            }
-                            add(Triple(1, stringResource(R.string.expense_action_edit), Icons.Outlined.Edit))
-                            add(Triple(2, stringResource(R.string.expense_action_delete), Icons.Outlined.Delete))
-                        }
-                        actions.forEach { (index, label, icon) ->
-                            val isDanger = index == 2
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable { onActionSelected(target, index) }
-                                    .padding(horizontal = 12.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = icon,
-                                    contentDescription = label,
-                                    tint = if (isDanger) MaterialTheme.colorScheme.error
-                                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Spacer(Modifier.width(12.dp))
-                                Text(
-                                    label,
-                                    color = if (isDanger) MaterialTheme.colorScheme.error
-                                    else MaterialTheme.colorScheme.onSurface,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Medium
-                                )
-                            }
-                        }
-                    }
-                },
-                confirmButton = {
-                    TextButton(onClick = onActionsDismiss) { Text(stringResource(R.string.cancel)) }
-                }
+        ExpenseActionsSheet(
+            target = target,
+            activeLedgerId = activeLedgerId,
+            amountsHidden = amountsHidden,
+            onDismiss = onActionsDismiss,
+            onActionSelected = { index -> onActionSelected(target, index) }
         )
     }
 
@@ -584,8 +545,13 @@ private fun DetailsHeader(
                 Icon(Icons.Outlined.ArrowDropDown, null, tint = ink, modifier = Modifier.size(18.dp))
             }
             if (!searching) {
-                Row(Modifier.clickable(onClick = onSelectMonth).padding(horizontal = 4.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier
+                        .clickable(onClick = onSelectMonth)
+                        .semantics { contentDescription = "选择月份" }
+                        .padding(horizontal = 4.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(stringResource(R.string.details_month_title, year, month + 1),
                         color = ink, fontSize = 13.sp, fontWeight = FontWeight.Bold,
                         maxLines = 1, softWrap = false)
@@ -877,110 +843,178 @@ private fun BudgetConfigDialog(
     )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun LedgerQuickPickerDialog(
+private fun LedgerQuickPickerSheet(
     activeLedgerId: Long,
     ledgers: List<Ledger>,
     onDismiss: () -> Unit,
     onSelectLedger: (Long, String) -> Unit,
     onOpenManage: () -> Unit
 ) {
-    AlertDialog(
+    val colors = MaterialTheme.colorScheme
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(24.dp),
-        containerColor = MaterialTheme.colorScheme.surface,
-        title = {
-            Text(
-                "切换统计账本",
-                fontWeight = FontWeight.Bold,
-                fontSize = 18.sp
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                val isAllSelected = activeLedgerId == ExpenseRepository.ALL_LEDGERS_ID
+        containerColor = colors.surface,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "切换统计账本",
+                    modifier = Modifier.weight(1f),
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 19.sp,
+                    color = colors.onSurface
+                )
+                TextButton(onClick = onOpenManage) {
+                    Text("管理/新建", fontWeight = FontWeight.Bold)
+                }
+            }
+            val isAllSelected = activeLedgerId == ExpenseRepository.ALL_LEDGERS_ID
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = if (isAllSelected) colors.primaryContainer
+                else colors.surfaceVariant.copy(alpha = 0.55f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable { onSelectLedger(ExpenseRepository.ALL_LEDGERS_ID, "全部账本") }
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "全部账本（汇总视图）",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = colors.onSurface
+                        )
+                        Text(
+                            "汇总展示名下所有账本的收入与支出",
+                            fontSize = 11.sp,
+                            color = colors.onSurfaceVariant
+                        )
+                    }
+                    if (isAllSelected) {
+                        Text(
+                            "当前",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = colors.primary
+                        )
+                    }
+                }
+            }
+            ledgers.forEach { ledger ->
+                val selected = ledger.id == activeLedgerId
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = if (isAllSelected) MaterialTheme.colorScheme.primaryContainer
-                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    color = if (selected) colors.primaryContainer
+                    else colors.surfaceVariant.copy(alpha = 0.55f),
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
-                        .clickable { onSelectLedger(ExpenseRepository.ALL_LEDGERS_ID, "全部账本") }
+                        .clickable { onSelectLedger(ledger.id, ledger.name) }
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                "全部账本（汇总视图）",
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                "汇总展示名下所有账本的收入与支出",
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        if (isAllSelected) {
+                        Text(
+                            ledger.name,
+                            modifier = Modifier.weight(1f),
+                            fontSize = 15.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = colors.onSurface
+                        )
+                        if (selected) {
                             Text(
                                 "当前",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
+                                color = colors.primary
                             )
                         }
                     }
                 }
-                ledgers.forEach { ledger ->
-                    val selected = ledger.id == activeLedgerId
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (selected) MaterialTheme.colorScheme.primaryContainer
-                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable { onSelectLedger(ledger.id, ledger.name) }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                ledger.name,
-                                modifier = Modifier.weight(1f),
-                                fontSize = 15.sp,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            if (selected) {
-                                Text(
-                                    "当前",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onOpenManage) {
-                Text("管理/新建账本", fontWeight = FontWeight.SemiBold)
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.cancel))
             }
         }
-    )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ExpenseActionsSheet(
+    target: Expense,
+    activeLedgerId: Long,
+    amountsHidden: Boolean,
+    onDismiss: () -> Unit,
+    onActionSelected: (Int) -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = colors.surface,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                stringResource(R.string.expense_actions_title),
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 19.sp,
+                color = colors.onSurface,
+                modifier = Modifier.padding(bottom = 6.dp)
+            )
+            val actions = buildList {
+                add(Triple(0, stringResource(R.string.expense_action_detail), Icons.Outlined.Info))
+                if (!amountsHidden && RepeatEntry.from(target, activeLedgerId) != null) {
+                    add(Triple(3, "照此记一笔", Icons.Filled.Add))
+                }
+                add(Triple(1, stringResource(R.string.expense_action_edit), Icons.Outlined.Edit))
+                add(Triple(2, stringResource(R.string.expense_action_delete), Icons.Outlined.Delete))
+            }
+            actions.forEach { (index, label, icon) ->
+                val isDanger = index == 2
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { onActionSelected(index) }
+                        .padding(horizontal = 12.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = label,
+                        tint = if (isDanger) colors.error else colors.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        label,
+                        color = if (isDanger) colors.error else colors.onSurface,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -1589,6 +1623,7 @@ internal fun TextInputDialog(
         placeholder: String,
         singleLine: Boolean = true,
         minLines: Int = 1,
+        suggestions: List<String> = emptyList(),
         onDismiss: () -> Unit,
         onConfirm: (String) -> Unit
 ) {
@@ -1605,15 +1640,41 @@ internal fun TextInputDialog(
                 )
             },
             text = {
-                OutlinedTextField(
-                        value = text,
-                        onValueChange = { text = it },
-                        placeholder = { Text(placeholder) },
-                        singleLine = singleLine,
-                        minLines = minLines,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth()
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                            value = text,
+                            onValueChange = { text = it },
+                            placeholder = { Text(placeholder) },
+                            singleLine = singleLine,
+                            minLines = minLines,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                    )
+                    if (suggestions.isNotEmpty()) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(suggestions, key = { it }) { item ->
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable { text = item }
+                                ) {
+                                    Text(
+                                        item,
+                                        modifier = Modifier
+                                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                                            .widthIn(max = 128.dp),
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             },
             dismissButton = {
                 TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
