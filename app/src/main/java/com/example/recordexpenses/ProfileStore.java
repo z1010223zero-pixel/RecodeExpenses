@@ -34,6 +34,7 @@ public class ProfileStore implements LedgerPreferences {
     private static final String KEY_ACTIVE_LEDGER_ID = "active_ledger_id";
     private static final String KEY_DETAILS_AMOUNT_HIDDEN = "details_amount_hidden";
     private static final String KEY_IMPORTED_CSV_HASHES = "imported_csv_hashes";
+    private static final String KEY_HIDDEN_NOTE_SUGGESTIONS = "hidden_note_suggestions";
     private static final String KEY_MONTHLY_BUDGET_PREFIX = "monthly_budget_";
 
     // 云端同步配置项
@@ -337,6 +338,24 @@ public class ProfileStore implements LedgerPreferences {
         Set<String> updated = existing == null ? new HashSet<>() : new HashSet<>(existing);
         updated.add(sha256);
         preferences.edit().putStringSet(KEY_IMPORTED_CSV_HASHES, updated).apply();
+    }
+
+    public Set<String> getHiddenNoteSuggestions() {
+        Set<String> existing = preferences.getStringSet(KEY_HIDDEN_NOTE_SUGGESTIONS, null);
+        return existing == null ? new HashSet<>() : new HashSet<>(existing);
+    }
+
+    public void hideNoteSuggestion(String note) {
+        if (note == null) {
+            return;
+        }
+        String clean = note.trim();
+        if (clean.isEmpty()) {
+            return;
+        }
+        Set<String> updated = getHiddenNoteSuggestions();
+        updated.add(clean);
+        preferences.edit().putStringSet(KEY_HIDDEN_NOTE_SUGGESTIONS, updated).apply();
     }
 
     public void resetProfile() {

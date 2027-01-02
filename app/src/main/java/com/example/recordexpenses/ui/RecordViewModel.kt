@@ -64,6 +64,25 @@ class RecordViewModel(
         }) { onResult.accept(it) }
     }
 
+    fun loadFrequentNotes(
+        type: Int,
+        onLoaded: (List<com.example.recordexpenses.domain.NoteSuggestionPolicy.NoteStat>) -> Unit
+    ) {
+        launchIo(Consumer { error ->
+            Log.w("RecordViewModel", "loadFrequentNotes failed", error)
+        }, {
+            val ledgerId = repository.resolveWriteLedgerId()
+            repository.frequentNotes(ledgerId, type, FREQUENT_NOTE_LIMIT).map {
+                com.example.recordexpenses.domain.NoteSuggestionPolicy.NoteStat(
+                    it.note.orEmpty(),
+                    it.category.orEmpty(),
+                    it.useCount,
+                    it.lastUsedAt
+                )
+            }
+        }) { onLoaded(it) }
+    }
+
     /** 保存账单票据图片（P5-4）：NonCancellable——记账成功即返回首页，Activity 销毁后仍需完成写入。 */
     fun saveReceipts(expenseId: Long, uris: List<String>, onDone: Runnable, onError: Consumer<Throwable>) {
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
@@ -238,6 +257,7 @@ class RecordViewModel(
 
     private companion object {
         const val RECENT_CATEGORY_LIMIT = 8
+        const val FREQUENT_NOTE_LIMIT = 120
         const val TYPE_TRANSFER = 2
         const val HISTORY_LIMIT = 200
     }

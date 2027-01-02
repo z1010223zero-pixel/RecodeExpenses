@@ -9,6 +9,7 @@ import com.example.recordexpenses.dao.ExpenseDao;
 import com.example.recordexpenses.dao.ExpenseImageDao;
 import com.example.recordexpenses.dao.LedgerDao;
 import com.example.recordexpenses.dao.NoteCategoryPair;
+import com.example.recordexpenses.dao.NoteFrequency;
 import com.example.recordexpenses.dao.RecentCategoryUse;
 import com.example.recordexpenses.database.AppDatabase;
 import com.example.recordexpenses.database.DatabaseProvider;
@@ -550,6 +551,11 @@ public class ExpenseRepository {
     public List<NoteCategoryPair> recentNoteCategoryPairs(long ledgerId, int type, int limit) {
         long targetId = ledgerId == ALL_LEDGERS_ID ? resolveWriteLedgerId() : ledgerId;
         return expenseDao.recentNoteCategoryPairs(targetId, type, limit);
+    }
+
+    public List<NoteFrequency> frequentNotes(long ledgerId, int type, int limit) {
+        long targetId = ledgerId == ALL_LEDGERS_ID ? resolveWriteLedgerId() : ledgerId;
+        return expenseDao.frequentNotes(targetId, type, limit);
     }
 
     public List<DeletedTransaction> listRecycleBin() { return bin.listRecycleBin(); }
