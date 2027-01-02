@@ -41,6 +41,13 @@ updates:
       - dependency-name: "androidx.work:work-runtime"
         versions:
           - ">= 2.11.0"
+      # AGP 9.x is a breaking major upgrade; stay on AGP 8.x until a dedicated migration.
+      - dependency-name: "com.android.application"
+        versions:
+          - ">= 9.0.0"
+      - dependency-name: "com.android.library"
+        versions:
+          - ">= 9.0.0"
 
   - package-ecosystem: "github-actions"
     directory: "/"

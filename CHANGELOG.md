@@ -1,5 +1,39 @@
 # RecordExpenses Changelog
 
+## v1.3.0-rc14 · 2027-01-02
+
+### English
+
+- **Quick-Note History Suggestions (`NoteFrequency`, `NoteSuggestionPolicy`, `RecordScreen`, `DetailsScreen`)**:
+  - Zero Room schema change: aggregates existing history from `expenses` (`TRIM(note)`, count + latest timestamp) per ledger and transaction type.
+  - Prioritizes the active category's Top 5 frequent notes and backfills with global frequent notes up to 5; filters blanks and long entries (`> 24` chars), supports live typing filtering (prefix matches first, exact match hidden), and lets users long-press to hide a suggestion (`ProfileStore`) without deleting real transactions.
+  - Available both beneath the note input bar in `RecordScreen` and inside the `DetailsScreen` edit-note dialog.
+- **Unified Material 3 Pickers & Bottom Sheets (Legacy View Pickers Eradicated)**:
+  - Removed `DatePickerDialogs.java` and every remaining `android.app.DatePickerDialog`, `TimePickerDialog`, `NumberPicker`, and `androidx.appcompat.app.AlertDialog` across `app/src/main/`.
+  - Added pure `DatePickerPolicy` (`DatePickerPolicyTest`) and shared Compose M3 sheets (`ui/common/DateTimePickerSheets.kt`): `MonthPickerSheet` (year arrows, `Return to current month`, 4×3 month grid), `YearPickerSheet` (3-column card grid + `This year`), and unified `DateTimePickerSheet` (`Now / Today / Yesterday / Day before`, Monday-start calendar grid, inline hour/minute steppers + `TimeInput` keyboard toggle).
+  - Harmonized remaining selection dialogs to rounded `ModalBottomSheet`s: daily reminder time picker in `SettingsScreen` (`20:00 / 21:00 / 22:00` presets + `TimeInput / TimePicker` toggle), ledger switcher in `AssetCards`, ledger quick picker & long-press action menu in `DetailsScreen`, and transfer target picker in `RecordScreen`.
+- **Dependencies & Verification**:
+  - Merged Dependabot PR `#70` (`androidx.viewpager2 1.0.0 → 1.1.0`); closed PR `#71` (`AGP 9.5.3`) and added `.github/dependabot.yml` ignore rules for `com.android.application` / `com.android.library >= 9.0.0`.
+  - **54 suites / 318 JVM unit tests passing** (0 failures/errors/skipped), `:app:lintDebug` **0 errors** (133 warnings, 14 hints), **0 Kotlin warnings**.
+  - Upgraded `scripts/run_emulator_acceptance.py` (`RC13 -> RC14`) to verify `MonthPickerSheet`, `"Coffee"` quick-note suggestion chip reuse, and `DateTimePickerSheet`.
+
+### 中文
+
+- **历史常用备注留存与一键点选（`NoteFrequency`、`NoteSuggestionPolicy`、`RecordScreen`、`DetailsScreen`）**：
+  - 零数据库迁移：直接按账本与收支类型聚合 Room `expenses` 已有历史备注（频次降序、最近时间优先）。
+  - 当前分类优先取 Top 5（不足用同类型全局高频备注补齐至最多 5 条），自动过滤空串与超 24 字长文本，支持输入实时联想（前缀优先、隐藏完全匹配），长按胶囊可「隐藏此建议」（持久化至 `ProfileStore`，不影响真实账单）。
+  - 同步接入记账页 `AmountPanel` 备注框下方与首页编辑备注弹窗。
+- **全应用统一 Material 3 选择器与底部 Sheet（彻底清零系统老控件）**：
+  - 删除 `DatePickerDialogs.java`，全仓清零 `android.app.DatePickerDialog`、`TimePickerDialog`、`NumberPicker` 与 `androidx.appcompat.app.AlertDialog`。
+  - 新增纯函数 `DatePickerPolicy`（配 `DatePickerPolicyTest`）及统一组件 [DateTimePickerSheets.kt](app/src/main/java/com/example/recordexpenses/ui/common/DateTimePickerSheets.kt)：`MonthPickerSheet`（年份切换、「回本月」、4×3 月份网格）、`YearPickerSheet`（3 列卡片网格 + 「今年」快捷按钮）、一体化 `DateTimePickerSheet`（`现在 / 今天 / 昨天 / 前天`、周一起始月历、同屏时/分步进与 `TimeInput` 键盘输入切换）。
+  - 顺手统一其余 4 处选择交互为圆角 `ModalBottomSheet`：设置页每日提醒时间（`20:00 / 21:00 / 22:00` 预设 + `TimeInput / TimePicker` 切换）、我的页资产账本切换、首页切换账本/长按操作菜单及记账页转账目标选择。
+- **依赖与测试**：
+  - 合并 Dependabot PR `#70`（`androidx.viewpager2 1.0.0 → 1.1.0`）；关闭 PR `#71`（AGP 9.5.3）并在 `.github/dependabot.yml` 忽略 `com.android.application` / `com.android.library >= 9.0.0`。
+  - **54 套 / 318 项 JVM 单测全绿**（0 失败/错误/跳过），`:app:lintDebug` **0 错误**（133 警告 / 14 提示），Kotlin **0 警告**。
+  - `scripts/run_emulator_acceptance.py`（`RC13 -> RC14`）新增 `MonthPickerSheet`、`"Coffee"` 常用备注胶囊与 `DateTimePickerSheet` 截图及断言。
+
+---
+
 ## v1.3.0-rc13 · 2026-12-31
 
 > Note: Draft `v1.3.0-rc12` (`versionCode = 14`) was intentionally held back and superseded before publication after draft emulator screenshot review caught clipped X-axis month labels in `PeriodComparisonCard` and a two-line wrap on `期初 ¥1,035.05` in `AssetCards`.
