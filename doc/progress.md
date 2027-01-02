@@ -1,15 +1,21 @@
 # RecodeExpenses 进展文档
 
 - 更新时间：2027-01-02
-- 当前版本：`1.3.0-rc15`（`versionCode = 17`）· Room Schema `v10` · 分支策略：`main` 受保护（工作分支 `ai-team/*` / `feature/*`）
+- 当前版本：`1.3.0-rc16`（`versionCode = 18`）· Room Schema `v10` · 分支策略：`main` 受保护（工作分支 `ai-team/*` / `feature/*`）
 
-## RC14 draft → RC15 视觉审校修复（2027-01-02）
+## RC15 draft → RC16 验收门禁修复（2027-01-02）
+
+- `v1.3.0-rc15`（`versionCode = 17`）draft 模拟器验收拦截到两项真实问题，已保留不可变 tag 并废弃未发布 draft，升级为 `v1.3.0-rc16`（`versionCode = 18`）：
+  - `RecordScreen`：移除 `if (!noteFocused)` 分支中误重复渲染的第二份 `noteSuggestions` 胶囊行（保证 `隐藏常用备注` 仅出现 1 处）；在 `AmountPanel` 新增 `BackHandler(enabled = noteFocused)` 与备注框 `.onPreviewKeyEvent`（处理 `Key.Enter` / `Key.NumPadEnter`），按实体回车或返回键即可清除焦点、触发分类推荐并恢复键盘与「完成」按钮。
+  - `scripts/run_emulator_acceptance.py`：移除 `KEYCODE_ENTER` 后多余的 `hide_ime()`，并将 `04b-cand-note-suggestions` 断言收紧为 `text="Coffee"` 严格出现 `1` 次。
+
+## RC14 draft → RC15 视觉审校修复（2027-01-02，随 RC16 一并发布）
 
 - `v1.3.0-rc14`（`versionCode = 16`）draft 截图审校发现 `DateTimePickerSheet` 标题孤字折行（`选择日期与时` / `间`），已保留不可变 tag 并废弃未发布 draft，升级为 `v1.3.0-rc15`（`versionCode = 17`）：
   - `DateTimePickerSheet`：实时时间预览移至单行标题「选择日期与时间」下方作为副标题，快捷日期胶囊行增加横向滚动防折行。
   - `scripts/run_emulator_acceptance.py`：改用 `android.widget.EditText` 定位备注输入框并发送 `KEYCODE_ENTER`，完成 `"Coffee"` 常用备注胶囊闭环断言。
 
-## RC13 → RC14 常用备注与统一 Material 3 选择器（2027-01-02，随 RC15 一并发布）
+## RC13 → RC14 常用备注与统一 Material 3 选择器（2027-01-02，随 RC16 一并发布）
 
 - **历史常用备注一键点选**（零数据库迁移）：新增 `NoteFrequency`、`ExpenseDao.frequentNotes`、`NoteSuggestionPolicy`（分类优先 Top 5、频次+最近时间排序、过滤空串/超 24 字、实时输入联想、长按隐藏并持久化至 `ProfileStore`）及 `NoteSuggestionPolicyTest`，接入记账页 `AmountPanel` 与首页编辑备注弹窗。
 - **全应用统一 Material 3 选择器与底部 Sheet**（删除 `DatePickerDialogs.java`，全仓清零 `DatePickerDialog` / `TimePickerDialog` / `NumberPicker` / `appcompat.AlertDialog`）：新增 `DatePickerPolicy` + `DatePickerPolicyTest` 与 `ui/common/DateTimePickerSheets.kt`（`MonthPickerSheet`、`YearPickerSheet`、一体化 `DateTimePickerSheet`），并统一设置页提醒时间、我的页账本切换、首页切账本/长按菜单及记账转账目标为圆角 `ModalBottomSheet`。

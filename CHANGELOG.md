@@ -1,6 +1,30 @@
 # RecordExpenses Changelog
 
-## v1.3.0-rc15 · 2027-01-02
+## v1.3.0-rc16 · 2027-01-02
+
+> Note: Drafts `v1.3.0-rc14` (`versionCode = 16`) and `v1.3.0-rc15` (`versionCode = 17`) were intentionally held back and superseded before publication by the draft acceptance gate (`rc14`: orphan character wrap in `DateTimePickerSheet` header; `rc15`: duplicate quick-note suggestion row on `RecordScreen` and hardware Enter / Back leaving `noteFocused = true`).
+
+### English
+
+- **Note Focus & Suggestion Deduplication (`RecordScreen`)**:
+  - Removed the accidentally duplicated `noteSuggestions` chip row rendered inside `if (!noteFocused)`, ensuring exactly one row of quick-note suggestion chips appears directly beneath the note input bar.
+  - Added `BackHandler(enabled = noteFocused)` and `.onPreviewKeyEvent` handling `Key.Enter` / `Key.NumPadEnter` on the note `BasicTextField` so pressing hardware Enter or Back clears focus, triggers category recommendation, and restores the keypad & `完成` button instead of triggering the discard-draft dialog.
+  - `scripts/run_emulator_acceptance.py`: Removed the redundant `hide_ime()` fallback after `KEYCODE_ENTER` and tightened the `04b-cand-note-suggestions` assertion to require `text="Coffee"` count == `1`.
+- **Included Changes Since Published `v1.3.0-rc13`**:
+  - All `DateTimePickerSheet` header polish, quick-note suggestions, unified Material 3 picker/sheet, dependency, and test additions detailed under `v1.3.0-rc15` and `v1.3.0-rc14` below.
+
+### 中文
+
+- **备注焦点回收与推荐胶囊去重（`RecordScreen`）**：
+  - 移除 `if (!noteFocused)` 分支中误重复渲染的第二份 `noteSuggestions` 胶囊行，确保备注框下方始终只显示一行常用备注建议。
+  - 在备注 `BasicTextField` 所在 `AmountPanel` 新增 `BackHandler(enabled = noteFocused)` 与 `.onPreviewKeyEvent`（处理 `Key.Enter` / `Key.NumPadEnter`），按实体回车或返回键时清除焦点、触发分类推荐并恢复数字键盘与「完成」按钮，避免误弹「放弃未保存的草稿？」。
+  - `scripts/run_emulator_acceptance.py`：移除 `KEYCODE_ENTER` 后多余的 `hide_ime()`，并收紧 `04b-cand-note-suggestions` 断言为 `text="Coffee"` 出现次数严格等于 `1`。
+- **合并自已发布 `v1.3.0-rc13` 以来的全部变更**：
+  - 包含下方 `v1.3.0-rc15` 与 `v1.3.0-rc14` 列出的全部 `DateTimePickerSheet` 排版修复、常用备注、统一 Material 3 选择器/底部 Sheet、依赖与单测升级。
+
+---
+
+## v1.3.0-rc15 (draft superseded) · 2027-01-02
 
 > Note: Draft `v1.3.0-rc14` (`versionCode = 16`) was intentionally held back and superseded before publication after draft emulator screenshot review caught an orphan character wrap (`选择日期与时` / `间`) in the `DateTimePickerSheet` header.
 

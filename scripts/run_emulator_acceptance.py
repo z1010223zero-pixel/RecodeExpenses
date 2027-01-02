@@ -260,12 +260,10 @@ def main() -> int:
         tap_node(note_edit)
         adb("shell", "input", "text", "Coffee")
         time.sleep(0.4)
-        # KEYCODE_ENTER triggers ImeAction.Done so the keypad & 完成 button reappear immediately;
-        # only fall back to hide_ime() if 完成 is not yet visible (avoids stray BACK opening discard dialog).
+        # KEYCODE_ENTER clears BasicTextField focus via onPreviewKeyEvent and restores the keypad & 完成 button;
+        # no hide_ime() BACK here so a stray BACK can never trigger the discard-draft dialog.
         adb("shell", "input", "keyevent", "66")
         time.sleep(0.8)
-        if "完成" not in dump_ui():
-            hide_ime()
     else:
         log("WARN: could not find EditText node for note input")
 
@@ -285,8 +283,9 @@ def main() -> int:
         if wait_and_tap("Select 餐饮 for note suggestions", text="餐饮", timeout=8):
             time.sleep(0.8)
             ns_xml = snap("04b-cand-note-suggestions")
-            note_chip_ok = "Coffee" in ns_xml
-            log(f"Quick-note suggestion chip 'Coffee' visible: {note_chip_ok}")
+            coffee_count = ns_xml.count('text="Coffee"')
+            note_chip_ok = coffee_count == 1
+            log(f"Quick-note suggestion chip 'Coffee' visible exactly once (count={coffee_count}): {note_chip_ok}")
             if note_chip_ok:
                 wait_and_tap("Tap suggestion chip Coffee", text="Coffee", timeout=5)
                 time.sleep(0.4)

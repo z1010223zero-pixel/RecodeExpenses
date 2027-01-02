@@ -1,5 +1,6 @@
 package com.example.recordexpenses.ui.record
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.semantics.Role
@@ -82,6 +83,11 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -903,6 +909,11 @@ private fun AmountPanel(
 
             // 备注输入条 + 「再记一笔」按钮（PRD §5.1.2.3）
             var noteFocused by remember { mutableStateOf(false) }
+            val noteFocusManager = LocalFocusManager.current
+            BackHandler(enabled = noteFocused) {
+                noteFocusManager.clearFocus()
+                onNoteDone()
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -910,7 +921,6 @@ private fun AmountPanel(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val noteFocusManager = LocalFocusManager.current
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
@@ -956,6 +966,17 @@ private fun AmountPanel(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .onFocusChanged { noteFocused = it.isFocused }
+                                    .onPreviewKeyEvent { event ->
+                                        if (event.key == Key.Enter || event.key == Key.NumPadEnter) {
+                                            if (event.type == KeyEventType.KeyUp) {
+                                                noteFocusManager.clearFocus()
+                                                onNoteDone()
+                                            }
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    }
                             )
                         }
                         if (noteText.isNotEmpty()) {
@@ -1108,67 +1129,7 @@ private fun AmountPanel(
             }
 
             if (!noteFocused) {
-                if (noteSuggestions.isNotEmpty()) {
-                var pendingHideNote by remember { mutableStateOf<String?>(null) }
-                Spacer(Modifier.height(6.dp))
-                LazyRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentPadding = PaddingValues(horizontal = 14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    lazyRowItems(noteSuggestions, key = { it }) { suggestion ->
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                            modifier = Modifier
-                                .height(28.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .combinedClickable(
-                                    onClick = { onNoteSuggestionClick(suggestion) },
-                                    onLongClick = { pendingHideNote = suggestion }
-                                )
-                        ) {
-                            Box(
-                                modifier = Modifier.padding(horizontal = 10.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    suggestion,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    fontSize = 12.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.widthIn(max = 128.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-                pendingHideNote?.let { target ->
-                    AlertDialog(
-                        onDismissRequest = { pendingHideNote = null },
-                        shape = RoundedCornerShape(24.dp),
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        title = { Text("隐藏常用备注", fontWeight = FontWeight.Bold) },
-                        text = { Text("隐藏常用备注「$target」？不会删除已保存的账单记录。") },
-                        dismissButton = {
-                            TextButton(onClick = { pendingHideNote = null }) {
-                                Text(stringResource(R.string.cancel))
-                            }
-                        },
-                        confirmButton = {
-                            TextButton(onClick = {
-                                pendingHideNote = null
-                                onHideNoteSuggestion(target)
-                            }) {
-                                Text("隐藏", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(8.dp))
                 CalculationKeypad(onKey, onDelete, onDone)
             } else {
                 Spacer(Modifier.height(6.dp))
