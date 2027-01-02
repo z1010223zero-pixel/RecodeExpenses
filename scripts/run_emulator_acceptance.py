@@ -260,10 +260,12 @@ def main() -> int:
         tap_node(note_edit)
         adb("shell", "input", "text", "Coffee")
         time.sleep(0.4)
-        # KEYCODE_ENTER triggers ImeAction.Done so the keypad & 完成 button reappear immediately
+        # KEYCODE_ENTER triggers ImeAction.Done so the keypad & 完成 button reappear immediately;
+        # only fall back to hide_ime() if 完成 is not yet visible (avoids stray BACK opening discard dialog).
         adb("shell", "input", "keyevent", "66")
-        time.sleep(0.4)
-        hide_ime()
+        time.sleep(0.8)
+        if "完成" not in dump_ui():
+            hide_ime()
     else:
         log("WARN: could not find EditText node for note input")
 
