@@ -237,10 +237,35 @@ def main() -> int:
     log(f"Calculator draft restored after type switch (shows 23.05): {has_restored}")
 
     # Enter a reusable note ("Coffee") before saving so we can verify quick-note suggestion chips next
-    if wait_and_tap("Focus note input", contains="备注", timeout=5):
+    note_edit = None
+    try:
+        root = ET.fromstring(restored_xml)
+        for node in root.iter("node"):
+            if node.attrib.get("class") == "android.widget.EditText":
+                note_edit = node
+                break
+    except ET.ParseError:
+        pass
+    if note_edit is None:
+        fresh_xml = dump_ui()
+        try:
+            root = ET.fromstring(fresh_xml)
+            for node in root.iter("node"):
+                if node.attrib.get("class") == "android.widget.EditText":
+                    note_edit = node
+                    break
+        except ET.ParseError:
+            pass
+    if note_edit is not None:
+        tap_node(note_edit)
         adb("shell", "input", "text", "Coffee")
-        time.sleep(0.5)
+        time.sleep(0.4)
+        # KEYCODE_ENTER triggers ImeAction.Done so the keypad & 完成 button reappear immediately
+        adb("shell", "input", "keyevent", "66")
+        time.sleep(0.4)
         hide_ime()
+    else:
+        log("WARN: could not find EditText node for note input")
 
     # Save exactly once
     wait_and_tap("Save entry", text="完成", timeout=6)

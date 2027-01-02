@@ -3,6 +3,7 @@ package com.example.recordexpenses.ui.common
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -389,28 +390,31 @@ fun DateTimePickerSheet(
                 .padding(bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
                     "选择日期与时间",
-                    modifier = Modifier.weight(1f),
                     fontSize = 18.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    color = colors.onSurface
+                    color = colors.onSurface,
+                    maxLines = 1
                 )
                 Text(
                     previewText,
                     fontFamily = AmountFontFamily,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = colors.primary
+                    color = colors.primary,
+                    maxLines = 1
                 )
             }
 
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 FilterChip(
