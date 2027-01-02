@@ -27,17 +27,29 @@ for (const [language, path] of Object.entries(pages)) {
   const url = html.match(/href="([^"]+-release\.apk)"/)[1];
   const prefix = url.slice(0, url.lastIndexOf('/') + 1);
   const tag = prefix.split('/').at(-2);
+  assert(html.includes('/releases/tag/' + tag + '"'));
   assert.equal(url, prefix + 'RecordExpenses-' + tag + '-release.apk');
   assert(html.includes('href="' + prefix + 'SHA256SUMS.txt"'));
   assert.equal(url, apk ?? url);
   apk = url;
 }
 if (process.argv.includes('--online')) {
+  // Include previews: GitHub's /latest endpoint skips release candidates.
+  const response = await fetch('https://api.github.com/repos/z1010223zero-pixel/RecodeExpenses/releases?per_page=100');
+  assert(response.ok, 'Release lookup returned ' + response.status);
+  const release = (await response.json())
+    .filter(r => !r.draft && r.published_at)
+    .sort((a, b) => b.published_at.localeCompare(a.published_at))[0];
+  const asset = release?.assets.find(a => a.name.endsWith('-release.apk'));
+  assert(asset, 'Latest release has no signed APK asset');
+  assert.equal(apk, asset.browser_download_url, 'Site download differs from newest public release');
   const sums = await fetch(new URL('SHA256SUMS.txt', apk));
   assert(sums.ok);
   const filename = apk.split('/').pop();
-  assert((await sums.text()).split('\n').some(line =>
-    /^[a-f0-9]{64} /.test(line) && line.trim().split(/\s+/).pop() === filename));
+  const checksum = (await sums.text()).split('\n').find(line =>
+    /^[a-f0-9]{64} /.test(line) && line.trim().split(/\s+/).pop() === filename);
+  assert(checksum, 'Signed APK missing from SHA256SUMS.txt');
+  if (asset.digest) assert.equal('sha256:' + checksum.slice(0, 64), asset.digest);
   assert((await fetch(apk, {method: 'HEAD'})).ok);
 }
 console.log('Verified both pages:', apk);
