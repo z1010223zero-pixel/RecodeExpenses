@@ -1,6 +1,28 @@
 # RecordExpenses Changelog
 
-## v1.3.0-rc14 · 2027-01-02
+## v1.3.0-rc15 · 2027-01-02
+
+> Note: Draft `v1.3.0-rc14` (`versionCode = 16`) was intentionally held back and superseded before publication after draft emulator screenshot review caught an orphan character wrap (`选择日期与时` / `间`) in the `DateTimePickerSheet` header.
+
+### English
+
+- **Visual Polish from RC14 Draft Review**:
+  - `DateTimePickerSheet`: Stacked the live timestamp preview cleanly beneath the single-line `"选择日期与时间"` title and enabled horizontal scrolling on the quick-date chips (`现在 / 今天 / 昨天 / 前天`) to prevent wrapping on narrow screens or large font scales.
+  - `scripts/run_emulator_acceptance.py`: Focused the `RecordScreen` note input via `android.widget.EditText` and dispatched `KEYCODE_ENTER` (`ImeAction.Done`) so `"Coffee"` quick-note suggestion chip acceptance runs end-to-end.
+- **Included Changes Since Published `v1.3.0-rc13`**:
+  - All quick-note suggestion, unified Material 3 picker/sheet, dependency, and test additions detailed under `v1.3.0-rc14` below.
+
+### 中文
+
+- **RC14 预发布截图审校修复**：
+  - `DateTimePickerSheet`：将实时时间预览移至单行「选择日期与时间」标题下方作为副标题，并为快捷日期胶囊行（`现在 / 今天 / 昨天 / 前天`）增加横向滚动，彻底消除窄屏与大字号下的标题孤字折行。
+  - `scripts/run_emulator_acceptance.py`：改用 `android.widget.EditText` 定位备注输入框并发送 `KEYCODE_ENTER`（触发 `ImeAction.Done` 收回输入法恢复键盘），完整闭环验收 `"Coffee"` 常用备注胶囊复用。
+- **合并自已发布 `v1.3.0-rc13` 以来的全部变更**：
+  - 包含下方 `v1.3.0-rc14` 列出的全部常用备注、统一 Material 3 选择器/底部 Sheet、依赖与单测升级。
+
+---
+
+## v1.3.0-rc14 (draft superseded) · 2027-01-02
 
 ### English
 
