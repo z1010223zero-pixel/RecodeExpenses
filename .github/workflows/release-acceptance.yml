@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       candidate_tag:
-        description: "Candidate release tag (e.g. v1.3.0-rc15)"
+        description: "Candidate release tag (e.g. v1.3.0-rc16)"
         required: true
-        default: "v1.3.0-rc15"
+        default: "v1.3.0-rc16"
       apk_source:
         description: "Where to download the candidate release APK"
         type: choice
