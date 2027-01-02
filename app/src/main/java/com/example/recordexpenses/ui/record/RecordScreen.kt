@@ -9,8 +9,10 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -55,14 +57,17 @@ import androidx.compose.material.icons.outlined.LocalOffer
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -109,6 +114,7 @@ fun RecordScreen(
         selectedCategoryLabel: String,
         amountText: String,
         noteText: String,
+        noteSuggestions: List<String> = emptyList(),
         tagsText: String,
         accountName: String = "微信",
         selectedDate: Date = Date(),
@@ -144,6 +150,8 @@ fun RecordScreen(
         onPickDateTime: () -> Unit = {},
         onSaveAndContinue: () -> Unit = {},
         onNoteChange: (String) -> Unit,
+        onNoteSuggestionClick: (String) -> Unit = {},
+        onHideNoteSuggestion: (String) -> Unit = {},
         onNoteDone: () -> Unit = {},
         onTagsClick: () -> Unit,
         onTagsConfirm: (String) -> Unit,
@@ -379,6 +387,7 @@ fun RecordScreen(
                     labelClickable = currentType == 2,
                     amountInput = amountText,
                     noteText = noteText,
+                    noteSuggestions = noteSuggestions,
                     tagsText = tagsText,
                     accountName = accountName,
                     selectedDate = selectedDate,
@@ -389,6 +398,8 @@ fun RecordScreen(
                     onPickDateTime = onPickDateTime,
                     onSaveAndContinue = onSaveAndContinue,
                     onNoteChange = onNoteChange,
+                    onNoteSuggestionClick = onNoteSuggestionClick,
+                    onHideNoteSuggestion = onHideNoteSuggestion,
                     onNoteDone = onNoteDone,
                     onReceiptClick = onReceiptClick,
                     onTagsClick = onTagsClick,
@@ -474,43 +485,10 @@ fun RecordScreen(
     }
 
     if (transferPickerVisible) {
-        AlertDialog(
-                onDismissRequest = onTransferPickerDismiss,
-                shape = RoundedCornerShape(24.dp),
-                containerColor = MaterialTheme.colorScheme.surface,
-                title = {
-                    Text(
-                        stringResource(R.string.transfer_pick_target),
-                        fontWeight = FontWeight.Bold
-                    )
-                },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        transferTargets.forEach { ledger ->
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable { onTransferPick(ledger) }
-                            ) {
-                                Text(
-                                        ledger.name,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
-                                )
-                            }
-                        }
-                    }
-                },
-                confirmButton = {
-                    TextButton(onClick = onTransferPickerDismiss) {
-                        Text(stringResource(R.string.cancel))
-                    }
-                }
+        TransferTargetPickerSheet(
+            transferTargets = transferTargets,
+            onDismiss = onTransferPickerDismiss,
+            onPick = onTransferPick
         )
     }
 
@@ -765,6 +743,7 @@ private fun formatRecordDateLabel(date: Date): String {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun AmountPanel(
         currentType: Int,
@@ -773,6 +752,7 @@ private fun AmountPanel(
         labelClickable: Boolean,
         amountInput: String,
         noteText: String,
+        noteSuggestions: List<String>,
         tagsText: String,
         accountName: String,
         selectedDate: Date,
@@ -783,6 +763,8 @@ private fun AmountPanel(
         onPickDateTime: () -> Unit,
         onSaveAndContinue: () -> Unit,
         onNoteChange: (String) -> Unit,
+        onNoteSuggestionClick: (String) -> Unit,
+        onHideNoteSuggestion: (String) -> Unit,
         onNoteDone: () -> Unit,
         onReceiptClick: () -> Unit,
         onTagsClick: () -> Unit,
@@ -1018,6 +1000,66 @@ private fun AmountPanel(
                 }
             }
 
+            if (noteSuggestions.isNotEmpty()) {
+                var pendingHideNote by remember { mutableStateOf<String?>(null) }
+                Spacer(Modifier.height(6.dp))
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    lazyRowItems(noteSuggestions, key = { it }) { suggestion ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                            modifier = Modifier
+                                .height(28.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .combinedClickable(
+                                    onClick = { onNoteSuggestionClick(suggestion) },
+                                    onLongClick = { pendingHideNote = suggestion }
+                                )
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(horizontal = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    suggestion,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 128.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+                pendingHideNote?.let { target ->
+                    AlertDialog(
+                        onDismissRequest = { pendingHideNote = null },
+                        shape = RoundedCornerShape(24.dp),
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        title = { Text("隐藏常用备注", fontWeight = FontWeight.Bold) },
+                        text = { Text("隐藏常用备注「$target」？不会删除已保存的账单记录。") },
+                        dismissButton = {
+                            TextButton(onClick = { pendingHideNote = null }) {
+                                Text(stringResource(R.string.cancel))
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                pendingHideNote = null
+                                onHideNoteSuggestion(target)
+                            }) {
+                                Text("隐藏", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    )
+                }
+            }
+
             Spacer(Modifier.height(8.dp))
 
             // 五个辅助工具胶囊（日期时间 / 票据 / 标签 / 语音 / AI，支持窄屏横向滚动防截断）
@@ -1066,10 +1108,119 @@ private fun AmountPanel(
             }
 
             if (!noteFocused) {
-                Spacer(Modifier.height(8.dp))
+                if (noteSuggestions.isNotEmpty()) {
+                var pendingHideNote by remember { mutableStateOf<String?>(null) }
+                Spacer(Modifier.height(6.dp))
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    lazyRowItems(noteSuggestions, key = { it }) { suggestion ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                            modifier = Modifier
+                                .height(28.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .combinedClickable(
+                                    onClick = { onNoteSuggestionClick(suggestion) },
+                                    onLongClick = { pendingHideNote = suggestion }
+                                )
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(horizontal = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    suggestion,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 128.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+                pendingHideNote?.let { target ->
+                    AlertDialog(
+                        onDismissRequest = { pendingHideNote = null },
+                        shape = RoundedCornerShape(24.dp),
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        title = { Text("隐藏常用备注", fontWeight = FontWeight.Bold) },
+                        text = { Text("隐藏常用备注「$target」？不会删除已保存的账单记录。") },
+                        dismissButton = {
+                            TextButton(onClick = { pendingHideNote = null }) {
+                                Text(stringResource(R.string.cancel))
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                pendingHideNote = null
+                                onHideNoteSuggestion(target)
+                            }) {
+                                Text("隐藏", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
                 CalculationKeypad(onKey, onDelete, onDone)
             } else {
                 Spacer(Modifier.height(6.dp))
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TransferTargetPickerSheet(
+    transferTargets: List<Ledger>,
+    onDismiss: () -> Unit,
+    onPick: (Ledger) -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = colors.surface,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                stringResource(R.string.transfer_pick_target),
+                fontSize = 19.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = colors.onSurface,
+                modifier = Modifier.padding(bottom = 4.dp)
+            )
+            transferTargets.forEach { ledger ->
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = colors.surfaceVariant.copy(alpha = 0.55f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { onPick(ledger) }
+                ) {
+                    Text(
+                        ledger.name,
+                        color = colors.onSurface,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)
+                    )
+                }
             }
         }
     }

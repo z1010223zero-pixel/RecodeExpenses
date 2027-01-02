@@ -19,10 +19,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -31,7 +34,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimeInput
 import androidx.compose.material3.TimePicker
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -435,31 +440,94 @@ fun SettingsScreen(
 
     if (showTimePicker) {
         val initial = reminderTime.split(":")
-        val timePickerState = rememberTimePickerState(
-            initialHour = initial.getOrNull(0)?.toIntOrNull() ?: 20,
-            initialMinute = initial.getOrNull(1)?.toIntOrNull() ?: 0,
-            is24Hour = true
-        )
-        AlertDialog(
+        var initHour by remember(reminderTime) {
+            mutableIntStateOf(initial.getOrNull(0)?.toIntOrNull() ?: 20)
+        }
+        var initMinute by remember(reminderTime) {
+            mutableIntStateOf(initial.getOrNull(1)?.toIntOrNull() ?: 0)
+        }
+        var useDial by remember { mutableStateOf(false) }
+        var syncKey by remember { mutableIntStateOf(0) }
+        val timePickerState = androidx.compose.runtime.key(syncKey, useDial) {
+            rememberTimePickerState(
+                initialHour = initHour,
+                initialMinute = initMinute,
+                is24Hour = true
+            )
+        }
+        ModalBottomSheet(
             onDismissRequest = { showTimePicker = false },
-            shape = RoundedCornerShape(24.dp),
             containerColor = MaterialTheme.colorScheme.surface,
-            title = { Text(stringResource(R.string.reminder_time), fontWeight = FontWeight.Bold) },
-            text = { TimePicker(state = timePickerState) },
-            confirmButton = {
-                TextButton(onClick = {
-                    showTimePicker = false
-                    onReminderTimeChange(
-                        String.format("%02d:%02d", timePickerState.hour, timePickerState.minute)
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        stringResource(R.string.reminder_time),
+                        modifier = Modifier.weight(1f),
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.ExtraBold
                     )
-                }) { Text(stringResource(R.string.confirm), fontWeight = FontWeight.Bold) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showTimePicker = false }) {
-                    Text(stringResource(R.string.cancel))
+                    TextButton(onClick = {
+                        initHour = timePickerState.hour
+                        initMinute = timePickerState.minute
+                        useDial = !useDial
+                    }) {
+                        Text(if (useDial) "数字输入" else "表盘选择")
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(20 to 0, 21 to 0, 22 to 0).forEach { (h, m) ->
+                        val label = String.format("%02d:%02d", h, m)
+                        FilterChip(
+                            selected = timePickerState.hour == h && timePickerState.minute == m,
+                            onClick = {
+                                initHour = h
+                                initMinute = m
+                                syncKey++
+                            },
+                            label = { Text(label) }
+                        )
+                    }
+                }
+                androidx.compose.foundation.layout.Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (useDial) {
+                        TimePicker(state = timePickerState)
+                    } else {
+                        TimeInput(state = timePickerState)
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)
+                ) {
+                    TextButton(onClick = { showTimePicker = false }) {
+                        Text(stringResource(R.string.cancel))
+                    }
+                    Button(onClick = {
+                        showTimePicker = false
+                        onReminderTimeChange(
+                            String.format("%02d:%02d", timePickerState.hour, timePickerState.minute)
+                        )
+                    }) {
+                        Text(stringResource(R.string.confirm), fontWeight = FontWeight.Bold)
+                    }
                 }
             }
-        )
+        }
     }
 
     if (showSetPinDialog) {

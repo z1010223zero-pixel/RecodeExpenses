@@ -10,6 +10,7 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.lifecycle.ViewModelProvider
 import com.example.recordexpenses.ui.BillViewModel
 import com.example.recordexpenses.ui.bill.BillScreen
+import com.example.recordexpenses.ui.common.YearPickerSheet
 import com.example.recordexpenses.ui.theme.RecordExpensesTheme
 import java.util.Calendar
 
@@ -30,6 +31,7 @@ class BillActivity : AppCompatActivity() {
     private var hidden by mutableStateOf(false)
     private var rows by mutableStateOf<List<ExpenseRepository.BillRow>>(emptyList())
     private var summary by mutableStateOf<ExpenseRepository.BillSummary?>(null)
+    private var yearPickerVisible by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -53,7 +55,7 @@ class BillActivity : AppCompatActivity() {
                             retry = ::loadBillData,
                             onSelect = ::openPeriod,
                             onBack = ::finish,
-                            onPickYear = ::showYearPicker,
+                            onPickYear = { yearPickerVisible = true },
                             onSwitchMode = { mode ->
                                 if (isMonthBill != mode) {
                                     isMonthBill = mode
@@ -61,6 +63,21 @@ class BillActivity : AppCompatActivity() {
                                 }
                             }
                     )
+                    if (yearPickerVisible) {
+                        val currentYear = Calendar.getInstance().get(Calendar.YEAR)
+                        YearPickerSheet(
+                            initialYear = selectedYear,
+                            minYear = minOf(selectedYear, 2020),
+                            maxYear = maxOf(selectedYear, currentYear),
+                            currentYear = currentYear,
+                            onDismiss = { yearPickerVisible = false },
+                            onSelect = { year ->
+                                selectedYear = year
+                                yearPickerVisible = false
+                                loadBillData()
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -88,19 +105,6 @@ class BillActivity : AppCompatActivity() {
         super.onResume()
         hidden = ProfileStore(this).isDetailsAmountHidden()
         loadBillData()
-    }
-
-    private fun showYearPicker() {
-        DatePickerDialogs.showYearPicker(
-                this,
-                selectedYear,
-                minOf(selectedYear, 2020),
-                maxOf(selectedYear, Calendar.getInstance().get(Calendar.YEAR)),
-                { year ->
-                    selectedYear = year
-                    loadBillData()
-                }
-        )
     }
 
     private fun loadBillData() {
